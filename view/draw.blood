@@ -14,11 +14,11 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
     let root = v.style(ui.Style { bg: .Some(ink(th.bg)) })
     let chrome = v.style(ui.Style { bg: .Some(ink(th.side)), clip_children: true })
     let area = v.style(ui.Style { bg: .Some(ink(th.bg)), clip_children: true })
-    let height = code_h(s)
+    let height = body_h(s)
     let width = s.w
     let tabs_left = tabs_x(s)
     let tab_wide = tab_w(s)
-    let open_tabs: u64 = if s.docs[n].blank && s.docs.len() == 1u64 { 0u64 } else { s.docs.len() }
+    let open_tabs: u64 = if s.panes.len() > 1u64 || (s.docs[n].blank && s.docs.len() == 1u64) { 0u64 } else { s.docs.len() }
     let top = s.docs[n].top
     let left = s.docs[n].left
     let dragging = s.dragging
@@ -97,6 +97,16 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
             let pw = pane_w(s)
             let active_pane = s.pane
             let divider = v.style(ui.Style { bg: .Some(ink(edge(th))) })
+            let ptops: [f32; 3] = [0.0, 0.0, 0.0]
+            let plefts: [u64; 3] = [0u64, 0u64, 0u64]
+            if split_n > 1u64 {
+                let pi: u64 = 0
+                while pi < split_n && pi < 3u64 {
+                    ptops[pi] = if pi == active_pane { s.docs[n].top } else { s.panes[pi].top }
+                    plefts[pi] = if pi == active_pane { s.docs[n].left } else { s.panes[pi].left }
+                    pi += 1u64
+                }
+            }
             v.col("code", ui.Box { h: .Fill, style: area }) { mut v =>
                 if split_n <= 1u64 {
                     paint_code(mut v, s, cw)
@@ -107,13 +117,17 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                             if pk > 0u64 {
                                 v.col("div_${pk}", ui.Box { w: .Fixed(1.0), h: .Fill, style: divider }) { mut _v => }
                             }
-                            let p = s.panes[pk]
                             let is_act = pk == active_pane
-                            let ptop = if is_act { s.docs[n].top } else { p.top }
-                            let pleft = if is_act { s.docs[n].left } else { p.left }
-                            let pdoc = if is_act { n } else { p.doc }
+                            let ptop = ptops[pk]
+                            let pleft = plefts[pk]
+                            let pdoc = if is_act { n } else { pane_doc(s, pk) }
                             v.col("pane_${pk}", ui.Box { w: .Fixed(pw), h: .Fill, style: area }) { mut v =>
-                                paint_code_pane(mut v, s, pdoc, ptop, pleft, pw, is_act, cw)
+                                v.col("ptabs_${pk}", ui.Box { h: .Fixed(PANE_TAB_H), style: chrome }) { mut v =>
+                                    paint_pane_tabs(mut v, s, pk, pw, is_act)
+                                }
+                                v.col("pcode_${pk}", ui.Box { h: .Fill, style: area }) { mut v =>
+                                    paint_code_pane(mut v, s, pdoc, ptop, pleft, pw, is_act, cw)
+                                }
                             }
                             pk += 1u64
                         }
@@ -126,8 +140,12 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                 let y = ev.y
                 let hit_pane: u64 = if split_n <= 1u64 { 0u64 } else { std.num.min((std.f32.max(x, 0.0) / (pw + 1.0)).to_u64(), split_n - 1u64) }
                 let px = if split_n <= 1u64 { x } else { x - hit_pane.to_f32() * (pw + 1.0) }
-                let line = (std.f32.max(y + top, 0.0) / lh).to_u64()
-                let col = (std.f32.max(px - gut, 0.0) / cw + 0.5).to_u64() + left
+                let on_ptab = split_n > 1u64 && y >= 0.0 && y < PANE_TAB_H
+                let py = if split_n > 1u64 { std.f32.max(y - PANE_TAB_H, 0.0) } else { y }
+                let p_top = if split_n > 1u64 && hit_pane < 3u64 { ptops[hit_pane] } else { top }
+                let p_left = if split_n > 1u64 && hit_pane < 3u64 { plefts[hit_pane] } else { left }
+                let line = (std.f32.max(py + p_top, 0.0) / lh).to_u64()
+                let col = (std.f32.max(px - gut, 0.0) / cw + 0.5).to_u64() + p_left
                 let on_panel = palette && x >= pal_left_in && x < pal_left_in + pal_wide && y >= 0.0 && y < PAL_Y + pal_tall
                 let down = y - PAL_Y - PAL_HEAD
                 let on_row = on_panel && down >= 0.0 && down < rows.to_f32() * PAL_ROW
@@ -136,6 +154,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                     .Down { clicks, .. } => {
                         if on_row { .Send(.Pick(row)) }
                         else if on_panel { .Take }
+                        else if on_ptab { .Send(.PaneTabHit(hit_pane, px)) }
                         else if split_n > 1u64 && hit_pane != active_pane { .Send(.PaneClick(hit_pane, line, col, ev.mods.shift, clicks)) }
                         else if px < gut && !ev.mods.cmd && !ev.mods.shift && !ev.mods.opt { .Send(.FoldClick(line)) }
                         else if ev.mods.cmd { .Send(.AddCursor(line, col)) }

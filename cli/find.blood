@@ -38,8 +38,36 @@ fn has_multiline_state(text: str, l: Lang) -> bool {
     }
 }
 
+/// Walk backwards from line start `line_start` in `text` to find the nearest enclosing declaration
+/// name without indexing the whole file.
+fn enclosing_symbol_near(text: str, line_start: u64, lang: Lang) -> str {
+    let tb: [u8] = text
+    let n = text.len()
+    let md = lang == .Markdown
+    let cur = line_start
+    let steps: u64 = 0
+    while steps < 256u64 {
+        let end = std.bytes.find_byte(text, cur, n, 10u8)
+        if end > cur && tb[end - 1u64] == 13u8 { end -= 1u64 }
+        let i = cur
+        while i < end && (tb[i] == 32u8 || tb[i] == 9u8) { i += 1u64 }
+        if i < end {
+            let is_decl = if md { i == cur && tb[i] == '#' } else { declares(text, i, end) }
+            if is_decl {
+                return sym_full_name(text[i..end], md)
+            }
+        }
+        if cur == 0u64 { break }
+        let prev = cur - 1u64
+        while prev > 0u64 && tb[prev - 1u64] != 10u8 { prev -= 1u64 }
+        cur = prev
+        steps += 1u64
+    }
+    copy_str("")
+}
+
 /// Search one file `text` and append compact grouped hits to `out`.
-/// Returns how many hits were emitted.
+/// Zero-copy: never clones `text`, never builds a full `Doc` or full symbol table.
 fn find_in_text(path: str, text: str, q: str, opts: FindOpts, remaining: u64, mut out: std.bytes.Bytes) -> u64 {
     let n = text.len()
     let qn = q.len()
@@ -48,54 +76,54 @@ fn find_in_text(path: str, text: str, q: str, opts: FindOpts, remaining: u64, mu
     let exact = opts.force_exact || exact_case(q)
     let k = pivot(q)
 
-    // Fast path: check for a first SIMD hit before building any Doc or symbol table.
+    // Fast path: check for a first SIMD hit before doing any line counting or lexing.
     let first = scan_from(text, 0u64, n, q, exact, k)
     if first >= n { return 0u64 }
 
-    let d = new_doc(path, copy_str(text))
-    let syms: Vec<SymSpan> = []
-    scan_sym_spans(d, mut syms)
-
+    let lang = Lang.from_name(path)
+    let tb: [u8] = text
     let need_lex = opts.no_comments || opts.no_strings
-    let stateful = need_lex && has_multiline_state(d.text, d.lang)
-    let st = LexState.start(d.lang)
-    let lexed_to: u64 = 0
+    let stateful = need_lex && has_multiline_state(text, lang)
+    let st = LexState.start(lang)
+    let lex_pos: u64 = 0
     let spans: Vec<TokSpan> = []
     let raw: Vec<syntax.Span> = []
 
     let header_written = false
     let emitted: u64 = 0
-    let last_line: u64 = 0xFFFFFFFFu64
+    let last_line_start: u64 = 0xFFFFFFFFFFFFFFFFu64
+    let counted_pos: u64 = 0
+    let counted_line: u64 = 0
     let pos = first
     while pos < n && emitted < remaining {
-        let l = line_of(d, pos)
-        let a = d.lines[l]
-        let b = line_end(d, l)
-        let next_search = if b < n { b + 1u64 } else { n }
+        let a = pos
+        while a > 0u64 && tb[a - 1u64] != 10u8 { a -= 1u64 }
+        let nl = std.bytes.find_byte(text, pos, n, 10u8)
+        let b = if nl > a && tb[nl - 1u64] == 13u8 { nl - 1u64 } else { nl }
+        let next_search = if nl < n { nl + 1u64 } else { n }
 
-        if l != last_line {
+        if a != last_line_start {
             let keep = true
             if opts.defs_only {
-                let tb: [u8] = d.text
                 let p = a
                 while p < b && (tb[p] == 32u8 || tb[p] == 9u8) { p += 1u64 }
-                keep = if d.lang == .Markdown { p == a && p < b && tb[p] == '#' } else { p < b && declares(d.text, p, b) }
+                keep = if lang == .Markdown { p == a && p < b && tb[p] == '#' } else { p < b && declares(text, p, b) }
             }
             if keep && need_lex {
+                let cap_b = if b - a <= LINE_CAP { b } else { a + LINE_CAP }
                 if stateful {
-                    // Advance lexer state monotonically up to line `l`.
-                    while lexed_to <= l {
-                        let la = d.lines[lexed_to]
-                        let lb = shown_end(d, lexed_to)
-                        lex_line(mut st, d.lang, d.text[la..lb], mut spans, mut raw)
-                        lexed_to += 1u64
+                    while lex_pos <= a {
+                        let lnl = std.bytes.find_byte(text, lex_pos, n, 10u8)
+                        let lb = if lnl > lex_pos && tb[lnl - 1u64] == 13u8 { lnl - 1u64 } else { lnl }
+                        let lcap = if lb - lex_pos <= LINE_CAP { lb } else { lex_pos + LINE_CAP }
+                        lex_line(mut st, lang, text[lex_pos..lcap], mut spans, mut raw)
+                        if lnl >= n { lex_pos = n; break }
+                        lex_pos = lnl + 1u64
                     }
                 } else {
-                    // No multi-line comments/strings in file: lex only line `l` directly.
-                    let line_st = LexState.start(d.lang)
-                    lex_line(mut line_st, d.lang, d.text[a..shown_end(d, l)], mut spans, mut raw)
+                    let line_st = LexState.start(lang)
+                    lex_line(mut line_st, lang, text[a..cap_b], mut spans, mut raw)
                 }
-                // Check every match on this line; keep line if any match passes token filter.
                 let hit = pos
                 let any_ok = false
                 while hit < b {
@@ -103,17 +131,24 @@ fn find_in_text(path: str, text: str, q: str, opts: FindOpts, remaining: u64, mu
                     let t = tone_at(spans, col)
                     let bad = (opts.no_comments && (t is .Comment)) || (opts.no_strings && (t is .StringLit))
                     if !bad { any_ok = true; break }
-                    hit = scan_from(d.text, hit + qn, b, q, exact, k)
+                    hit = scan_from(text, hit + qn, b, q, exact, k)
                 }
                 keep = any_ok
             }
             if keep {
+                while counted_pos < a {
+                    let cn = std.bytes.find_byte(text, counted_pos, a, 10u8)
+                    if cn >= a { counted_pos = a; break }
+                    counted_line += 1u64
+                    counted_pos = cn + 1u64
+                }
+                let l = counted_line
                 if !header_written {
                     out.push_str(path)
                     out.push_byte('\n')
                     header_written = true
                 }
-                let enc = enclosing_symbol(syms, l)
+                let enc = enclosing_symbol_near(text, a, lang)
                 out.push_str("  ")
                 if enc.len() > 0u64 {
                     out.push_byte('[')
@@ -122,18 +157,17 @@ fn find_in_text(path: str, text: str, q: str, opts: FindOpts, remaining: u64, mu
                 }
                 out.push_u64(l + 1u64)
                 out.push_byte(':')
-                push_line_hash(mut out, d.text, a, b)
+                push_line_hash(mut out, text, a, b)
                 out.push_byte('|')
                 let lead = a
-                let tb: [u8] = d.text
                 while lead < b && (tb[lead] == 32u8 || tb[lead] == 9u8) { lead += 1u64 }
-                push_clamped_around(mut out, d.text, lead, b, pos, opts.max_line)
+                push_clamped_around(mut out, text, lead, b, pos, opts.max_line)
                 out.push_byte('\n')
                 emitted += 1u64
-                last_line = l
+                last_line_start = a
             }
         }
-        pos = scan_from(d.text, next_search, n, q, exact, k)
+        pos = scan_from(text, next_search, n, q, exact, k)
     }
     emitted
 }

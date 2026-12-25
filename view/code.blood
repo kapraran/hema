@@ -307,10 +307,6 @@ fn paint_code_pane(mut v: ui.View<Msg>, s: State, n: u64, top: f32, view_left: u
         }
         y += lh
     }
-    // Active split pane top accent indicator.
-    if active && s.panes.len() > 1u64 {
-        fill(mut v, 0.0, 0.0, wide, 2.0, ink(th.accent))
-    }
     // A thin bar along the bottom, only while something on screen runs past the edge.
     if active && !s.wrap {
         let fit = text_cols(s)

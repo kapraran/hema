@@ -25,7 +25,11 @@ fn gutter(s: State) -> f32 {
     std.f32.round(std.f32.max(s.size * GUTTER / 13.0, need))
 }
 
-fn code_h(s: State) -> f32 { std.f32.max(s.h - TAB_H - STATUS_H, LINE_H) }
+fn code_h(s: State) -> f32 {
+    let base = std.f32.max(s.h - TAB_H - STATUS_H, LINE_H)
+    if s.panes.len() > 1u64 { std.f32.max(base - PANE_TAB_H, LINE_H) } else { base }
+}
+fn body_h(s: State) -> f32 { std.f32.max(s.h - TAB_H - STATUS_H, LINE_H) }
 fn code_w(s: State) -> f32 { std.f32.max(s.w - side_w(s) - map_w(s), 160.0) }
 fn pane_w(s: State) -> f32 {
     let pc = pane_count(s)

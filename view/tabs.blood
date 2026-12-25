@@ -11,6 +11,8 @@ fn paint_top(mut v: ui.View<Msg>, s: State) {
     label_mid(mut v, GLYPH_MENU, 8.0, 5.0, 30.0, TAB_H - 10.0, ink(if lit { th.fg } else { soft(th) }), glyph(14.0))
     if open { paint_titles(mut v, s); return }
     if s.side { label(mut v, base_name(s.root), MENU_BTN + 2.0, 0.0, SIDE_W - MENU_BTN - 12.0, TAB_H, ink(soft(th)), sans()) }
+    // When split into 2-3 panes, each pane renders its own tab bar.
+    if s.panes.len() > 1u64 { return }
     let width = tab_w(s)
     let k: u64 = 0
     while k < s.docs.len() && !s.docs[k].blank {
@@ -24,6 +26,37 @@ fn paint_top(mut v: ui.View<Msg>, s: State) {
             round_fill(mut v, x + width - 21.0, TAB_H / 2.0 - 3.5, 7.0, 7.0, 3.5, ink(th.accent))
         } else if on || hover {
             label_mid(mut v, GLYPH_CLOSE, x + width - 28.0, 0.0, 20.0, TAB_H, ink(if hover { th.fg } else { faint(th) }), glyph(9.0))
+        }
+        k += 1u64
+    }
+}
+
+/// Tab bar for one split pane (`p`), showing only the tabs belonging to that pane.
+fn paint_pane_tabs(mut v: ui.View<Msg>, s: State, p: u64, wide: f32, active_pane: bool) {
+    let th = theme(s.theme)
+    fill(mut v, 0.0, PANE_TAB_H - 1.0, wide, 1.0, ink(edge(th)))
+    if p >= s.panes.len() { return }
+    let tw = pane_tab_w(s, p, wide)
+    let act = s.panes[p].active
+    let k: u64 = 0
+    while k < s.panes[p].tabs.len() {
+        let d = s.panes[p].tabs[k]
+        if d >= s.docs.len() { k += 1u64; continue }
+        let x = k.to_f32() * tw
+        let on = k == act
+        if on {
+            round_fill(mut v, x + 2.0, 3.0, tw - 4.0, PANE_TAB_H - 6.0, 6.0, ink(if active_pane { raised(th) } else { hovered(th) }))
+            if active_pane { fill(mut v, x + 6.0, 0.0, tw - 12.0, 2.0, ink(th.accent)) }
+        }
+        let label_col = if s.docs[d].preview { if on && active_pane { dimmed(th) } else { faint(th) } }
+            else if on && active_pane { th.fg }
+            else if on { soft(th) }
+            else { dimmed(th) }
+        label(mut v, base_name(s.docs[d].path), x + 10.0, 0.0, std.f32.max(tw - 34.0, 12.0), PANE_TAB_H, ink(label_col), sans())
+        if s.docs[d].dirty {
+            round_fill(mut v, x + tw - 18.0, PANE_TAB_H / 2.0 - 3.5, 7.0, 7.0, 3.5, ink(th.accent))
+        } else if on {
+            label_mid(mut v, GLYPH_CLOSE, x + tw - 24.0, 0.0, 18.0, PANE_TAB_H, ink(faint(th)), glyph(8.5))
         }
         k += 1u64
     }

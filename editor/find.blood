@@ -153,13 +153,24 @@ fn scan_from(t: str, from: u64, to: u64, q: str, exact: bool, k: u64) -> u64 {
     let max_start = std.num.min(to, n - qn + 1u64)
     let end = max_start + k
     let i = from + k
-    while i < end {
-        i = std.bytes.find_byte2(t, i, end, a, b)
-        if i >= end { break }
-        let at = i - k
-        let g = tb[at + k2]
-        if (g == g_lo || g == g_hi) && found_at(t, at, q, false) { return at }
-        i += 1u64
+    if a == b {
+        while i < end {
+            i = std.bytes.find_byte(t, i, end, a)
+            if i >= end { break }
+            let at = i - k
+            let g = tb[at + k2]
+            if (g == g_lo || g == g_hi) && found_at(t, at, q, false) { return at }
+            i += 1u64
+        }
+    } else {
+        while i < end {
+            i = std.bytes.find_byte2(t, i, end, a, b)
+            if i >= end { break }
+            let at = i - k
+            let g = tb[at + k2]
+            if (g == g_lo || g == g_hi) && found_at(t, at, q, false) { return at }
+            i += 1u64
+        }
     }
     n
 }

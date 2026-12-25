@@ -4,6 +4,8 @@ namespace aima
 
 /// The one bar on top: the menu button, the folder and the tabs.
 const TAB_H: f32 = 38.0
+/// Height of each split pane's own tab bar (only shown when split into 2-3 panes).
+const PANE_TAB_H: f32 = 30.0
 const MENU_BTN: f32 = 44.0
 const STATUS_H: f32 = 26.0
 const SIDE_W: f32 = 230.0
@@ -88,6 +90,8 @@ pub enum Msg {
     FoldClick(u64)
     /// Click inside split pane `p` (pane, line, col, shift, clicks)
     PaneClick(u64, u64, u64, bool, u32)
+    /// Click inside split pane `p`'s tab strip at local x coordinate `px`
+    PaneTabHit(u64, f32)
     /// Scroll wheel inside split pane `p`
     PaneWheel(u64, f32)
     Drag(u64, u64)

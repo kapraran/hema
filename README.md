@@ -48,7 +48,7 @@ Medians from `blood bench` (`-O3`) on one desktop PC, tested on a **5 MB (60,000
 | Emit 200 hash-anchored lines (`read`) | **17 µs** | 2-char FNV-1a line hashes |
 | SIMD search across 5 MB, no match (`find`) | **57 µs** | zero lexing on non-matching files |
 | Outline 60,000 lines with symbol ranges (`outline`) | **1.78 ms** | brace / indent / Markdown spans |
-| Lexer-filtered `--code` hit on line 59,999 (`find --code`) | **5.12 ms** | skips comments & strings, adds enclosing symbol |
+| Lexer-filtered `--code` hit on line 59,999 (`find --code`) | **0.61 ms** | zero-copy SIMD, skips comments & strings, adds enclosing symbol |
 
 ## Agent CLI
 

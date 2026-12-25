@@ -48,15 +48,31 @@ fn command(mut s: State, key: ui.KeyIn, shift: bool) {
             else if c == 111u32 { close_palette(mut s); s.request = if shift { .PickFolder } else { .PickFile } }
             else if c == 103u32 { open_palette(mut s, .Goto); s.query = copy_str(":") }
             else if c == 110u32 { new_tab(mut s) }
-            else if c == 119u32 { close_tab(mut s, i) }
+            else if c == 119u32 {
+                if !s.panes.is_empty() {
+                    let p = s.pane
+                    let act = s.panes[p].active
+                    close_pane_tab(mut s, p, act)
+                } else { close_tab(mut s, i) }
+            }
             else if c == 115u32 { s.request = .Save }
             else if c == 122u32 && !shift { undo(mut s.docs[i]); reveal(mut s) }
             else if c == 122u32 || c == 121u32 { redo(mut s.docs[i]); reveal(mut s) }
             else if c == 113u32 { request_quit(mut s) }
         }
         .Tab => {
-            let n = s.docs.len()
-            s.cur = if shift { (i + n - 1u64) % n } else { (i + 1u64) % n }
+            if !s.panes.is_empty() {
+                let p = s.pane
+                let tn = s.panes[p].tabs.len()
+                if tn > 1u64 {
+                    let act = s.panes[p].active
+                    let next = if shift { (act + tn - 1u64) % tn } else { (act + 1u64) % tn }
+                    select_pane_tab(mut s, p, next)
+                }
+            } else {
+                let n = s.docs.len()
+                s.cur = if shift { (i + n - 1u64) % n } else { (i + 1u64) % n }
+            }
         }
         .Left => move_all(mut s, .WordLeft, shift)
         .Right => move_all(mut s, .WordRight, shift)

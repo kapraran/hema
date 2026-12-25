@@ -123,12 +123,25 @@ pub fn update(mut s: State, move msg: Msg) {
             if clicks == 2u32 { select_word(mut s.docs[ci]) }
             if clicks > 2u32 { select_line(mut s.docs[ci]) }
         }
+        .PaneTabHit(p, px) => {
+            s.refocus = true
+            close_palette(mut s)
+            s.armed = 0u64
+            if p < s.panes.len() && !s.panes[p].tabs.is_empty() {
+                let tw = pane_tab_w(s, p, pane_w(s))
+                let t = (std.f32.max(px, 0.0) / tw).to_u64()
+                if t < s.panes[p].tabs.len() {
+                    if px - t.to_f32() * tw > tw - 26.0 { close_pane_tab(mut s, p, t) }
+                    else { select_pane_tab(mut s, p, t) }
+                }
+            }
+        }
         .PaneWheel(p, dy) => {
             if p == s.pane || s.panes.is_empty() {
                 let y = s.docs[i].top + dy
                 scroll_to(mut s, y)
             } else if p < s.panes.len() {
-                let d = s.panes[p].doc
+                let d = pane_doc(s, p)
                 let max_t = std.f32.max(visible_line_count(s.docs[d]).to_f32() * line_h(s) - line_h(s), 0.0)
                 s.panes[p].top = std.f32.min(std.f32.max(s.panes[p].top + dy, 0.0), max_t)
             }
@@ -219,7 +232,7 @@ pub fn update(mut s: State, move msg: Msg) {
     if !s.panes.is_empty() {
         let pk: u64 = 0
         while pk < s.panes.len() {
-            let pd = s.panes[pk].doc
+            let pd = pane_doc(s, pk)
             if pd != c && pd < s.docs.len() { ensure_ckpts(mut s.docs[pd], lh) }
             pk += 1u64
         }

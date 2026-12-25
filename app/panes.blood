@@ -1,12 +1,13 @@
 namespace aima
 
-// Split panes (2-3 side-by-side columns sharing `State.docs`).
-// When `s.panes` is empty, the editor is in single-pane mode using `s.cur` directly.
+// Split panes (2-3 side-by-side columns), each with its own tab strip and scroll state.
+// When `s.panes` is empty, the editor is in single-pane mode using `s.cur` and the top bar.
 
 const MAX_PANES: u64 = 3
 
-@derive(Copy, Eq) pub struct Pane {
-    pub doc: u64 = 0
+pub struct Pane {
+    pub tabs: Vec<u64> = []
+    pub active: u64 = 0
     pub top: f32 = 0.0
     pub left: u64 = 0
 }
@@ -15,11 +16,33 @@ fn pane_count(s: State) -> u64 {
     if s.panes.is_empty() { 1u64 } else { s.panes.len() }
 }
 
+/// Active document index of pane `p`.
+fn pane_doc(s: State, p: u64) -> u64 {
+    if s.panes.is_empty() || p >= s.panes.len() || s.panes[p].tabs.is_empty() { return s.cur }
+    let a = std.num.min(s.panes[p].active, s.panes[p].tabs.len() - 1u64)
+    std.num.min(s.panes[p].tabs[a], s.docs.len() - 1u64)
+}
+
 /// Sync the active pane's stored doc & scroll from `s.cur` and `s.docs[s.cur]`.
 fn sync_active_pane(mut s: State) {
     if s.panes.is_empty() || s.pane >= s.panes.len() { return }
+    let p = s.pane
     let c = s.cur
-    s.panes[s.pane] = Pane { doc: c, top: s.docs[c].top, left: s.docs[c].left }
+    // Ensure `c` is in the active pane's tab list and selected.
+    let found = s.panes[p].tabs.len()
+    let k: u64 = 0
+    while k < s.panes[p].tabs.len() {
+        if s.panes[p].tabs[k] == c { found = k; break }
+        k += 1u64
+    }
+    if found < s.panes[p].tabs.len() {
+        s.panes[p].active = found
+    } else {
+        s.panes[p].tabs.push(c)
+        s.panes[p].active = s.panes[p].tabs.len() - 1u64
+    }
+    s.panes[p].top = s.docs[c].top
+    s.panes[p].left = s.docs[c].left
 }
 
 /// Switch focus to pane `p`, saving the previous pane's scroll and restoring `p`'s scroll.
@@ -27,24 +50,62 @@ fn focus_pane(mut s: State, p: u64) {
     if s.panes.is_empty() || p >= s.panes.len() || p == s.pane { return }
     sync_active_pane(mut s)
     s.pane = p
-    let d = std.num.min(s.panes[p].doc, s.docs.len() - 1u64)
-    s.panes[p].doc = d
+    let d = pane_doc(s, p)
     s.cur = d
     s.docs[d].top = s.panes[p].top
     s.docs[d].left = s.panes[p].left
 }
 
-/// Ctrl+\: split the editor into 2 or 3 side-by-side panes.
+/// Switch pane `p` to its `tab_idx`-th tab and focus pane `p`.
+fn select_pane_tab(mut s: State, p: u64, tab_idx: u64) {
+    if s.panes.is_empty() || p >= s.panes.len() || tab_idx >= s.panes[p].tabs.len() { return }
+    if p != s.pane { sync_active_pane(mut s) }
+    s.pane = p
+    s.panes[p].active = tab_idx
+    let d = pane_doc(s, p)
+    if s.cur == d { s.docs[d].preview = false }
+    s.cur = d
+    s.panes[p].top = s.docs[d].top
+    s.panes[p].left = s.docs[d].left
+}
+
+/// Width of one tab in pane `p`'s tab strip.
+fn pane_tab_w(s: State, p: u64, wide: f32) -> f32 {
+    if s.panes.is_empty() || p >= s.panes.len() || s.panes[p].tabs.is_empty() { return wide }
+    std.f32.min(TAB_W, std.f32.max(wide, 1.0) / s.panes[p].tabs.len().to_f32())
+}
+
+/// Ctrl+\: split the editor into 2 or 3 side-by-side panes, each with its own tab bar.
 fn split_pane(mut s: State) {
     let c = s.cur
     if s.panes.is_empty() {
-        s.panes.push(Pane { doc: c, top: s.docs[c].top, left: s.docs[c].left })
-        let other = if s.docs.len() > 1u64 { (c + 1u64) % s.docs.len() } else { c }
-        s.panes.push(Pane { doc: other, top: s.docs[other].top, left: s.docs[other].left })
-        s.pane = 1u64
-        s.cur = other
-        s.docs[other].top = s.panes[1u64].top
-        s.docs[other].left = s.panes[1u64].left
+        let p0_tabs: Vec<u64> = []
+        let p1_tabs: Vec<u64> = []
+        let p0_act: u64 = 0
+        if s.docs.len() > 1u64 {
+            // Move the next tab into the new right pane so both panes show distinct files.
+            let move_doc = (c + 1u64) % s.docs.len()
+            let k: u64 = 0
+            while k < s.docs.len() {
+                if k == move_doc { p1_tabs.push(k) }
+                else {
+                    if k == c { p0_act = p0_tabs.len() }
+                    p0_tabs.push(k)
+                }
+                k += 1u64
+            }
+            s.panes.push(Pane { tabs: move p0_tabs, active: p0_act, top: s.docs[c].top, left: s.docs[c].left })
+            s.panes.push(Pane { tabs: move p1_tabs, active: 0u64, top: s.docs[move_doc].top, left: s.docs[move_doc].left })
+            s.pane = 1u64
+            s.cur = move_doc
+        } else {
+            p0_tabs.push(c)
+            p1_tabs.push(c)
+            s.panes.push(Pane { tabs: move p0_tabs, active: 0u64, top: s.docs[c].top, left: s.docs[c].left })
+            s.panes.push(Pane { tabs: move p1_tabs, active: 0u64, top: s.docs[c].top, left: s.docs[c].left })
+            s.pane = 1u64
+            s.cur = c
+        }
         return
     }
     if s.panes.len() >= MAX_PANES {
@@ -52,16 +113,46 @@ fn split_pane(mut s: State) {
         return
     }
     sync_active_pane(mut s)
-    let next_doc = if s.docs.len() > 1u64 { (c + 1u64) % s.docs.len() } else { c }
-    s.panes.push(Pane { doc: next_doc, top: s.docs[next_doc].top, left: s.docs[next_doc].left })
+    let ap = s.pane
+    let new_tabs: Vec<u64> = []
+    let new_doc = c
+    if s.panes[ap].tabs.len() > 1u64 {
+        // Move the active tab of the active pane into the new pane.
+        let act = s.panes[ap].active
+        new_doc = s.panes[ap].tabs[act]
+        let j = act
+        while j + 1u64 < s.panes[ap].tabs.len() {
+            s.panes[ap].tabs.swap(j, j + 1u64)
+            j += 1u64
+        }
+        s.panes[ap].tabs.truncate(j)
+        if s.panes[ap].active >= s.panes[ap].tabs.len() { s.panes[ap].active = s.panes[ap].tabs.len() - 1u64 }
+        new_tabs.push(new_doc)
+    } else {
+        // Find a doc not yet shown in the new pane, else share current doc.
+        let pick = if s.docs.len() > 1u64 { (c + 1u64) % s.docs.len() } else { c }
+        new_doc = pick
+        new_tabs.push(new_doc)
+    }
+    s.panes.push(Pane { tabs: move new_tabs, active: 0u64, top: s.docs[new_doc].top, left: s.docs[new_doc].left })
     s.pane = s.panes.len() - 1u64
-    s.cur = next_doc
+    s.cur = new_doc
 }
 
-/// Ctrl+Shift+\: close the active split pane.
-fn close_pane(mut s: State) {
+/// Close split pane `idx`, merging any unique tabs into the surviving neighbor pane.
+fn close_pane_at(mut s: State, idx: u64) {
     if s.panes.len() <= 1u64 { s.panes.clear(); s.pane = 0u64; return }
-    let idx = s.pane
+    if idx >= s.panes.len() { return }
+    let neighbor = if idx > 0u64 { idx - 1u64 } else { 1u64 }
+    // Keep any tabs from the closing pane in the neighbor pane (avoiding duplicates).
+    let k: u64 = 0
+    while k < s.panes[idx].tabs.len() {
+        let d = s.panes[idx].tabs[k]
+        let has = false
+        for t in s.panes[neighbor].tabs { if t == d { has = true; break } }
+        if !has { s.panes[neighbor].tabs.push(d) }
+        k += 1u64
+    }
     let j = idx
     while j + 1u64 < s.panes.len() {
         s.panes.swap(j, j + 1u64)
@@ -69,21 +160,80 @@ fn close_pane(mut s: State) {
     }
     s.panes.truncate(j)
     if s.pane >= s.panes.len() { s.pane = s.panes.len() - 1u64 }
-    let d = std.num.min(s.panes[s.pane].doc, s.docs.len() - 1u64)
+    let d = pane_doc(s, s.pane)
     s.cur = d
     s.docs[d].top = s.panes[s.pane].top
     s.docs[d].left = s.panes[s.pane].left
     if s.panes.len() == 1u64 { s.panes.clear(); s.pane = 0u64 }
 }
 
-/// Adjust pane document indices after tab `removed` is dropped.
+/// Ctrl+Shift+\: close the active split pane.
+fn close_pane(mut s: State) {
+    let idx = s.pane
+    close_pane_at(mut s, idx)
+}
+
+/// Close tab `tab_idx` in pane `p`. If no other pane holds that doc, close the doc too.
+fn close_pane_tab(mut s: State, p: u64, tab_idx: u64) {
+    if s.panes.is_empty() || p >= s.panes.len() || tab_idx >= s.panes[p].tabs.len() { return }
+    let d = s.panes[p].tabs[tab_idx]
+    // Check if another pane also references `d`.
+    let shared = false
+    let pk: u64 = 0
+    while pk < s.panes.len() {
+        if pk != p {
+            for t in s.panes[pk].tabs { if t == d { shared = true; break } }
+        }
+        pk += 1u64
+    }
+    if !shared {
+        // Protect unsaved edits via `close_tab` (first press arms, second drops).
+        if unsaved(s.docs[d]) && s.armed != d + 1u64 {
+            s.armed = d + 1u64
+            return
+        }
+        s.armed = 0u64
+        drop_tab(mut s, d)
+        return
+    }
+    // Shared doc: just remove it from pane `p`'s tab strip.
+    let j = tab_idx
+    while j + 1u64 < s.panes[p].tabs.len() {
+        s.panes[p].tabs.swap(j, j + 1u64)
+        j += 1u64
+    }
+    s.panes[p].tabs.truncate(j)
+    if s.panes[p].tabs.is_empty() {
+        close_pane_at(mut s, p)
+        return
+    }
+    if s.panes[p].active >= s.panes[p].tabs.len() { s.panes[p].active = s.panes[p].tabs.len() - 1u64 }
+    if p == s.pane { s.cur = pane_doc(s, p) }
+}
+
+/// Adjust pane tab indices after tab `removed` is dropped from `s.docs`.
 fn panes_after_drop(mut s: State, removed: u64) {
     if s.panes.is_empty() { return }
-    let max_d = s.docs.len() - 1u64
-    let k: u64 = 0
-    while k < s.panes.len() {
-        if s.panes[k].doc > removed { s.panes[k].doc -= 1u64 }
-        else if s.panes[k].doc > max_d { s.panes[k].doc = max_d }
-        k += 1u64
+    let pk: u64 = 0
+    while pk < s.panes.len() {
+        let kept: Vec<u64> = []
+        let k: u64 = 0
+        while k < s.panes[pk].tabs.len() {
+            let t = s.panes[pk].tabs[k]
+            if t < removed { kept.push(t) }
+            else if t > removed { kept.push(t - 1u64) }
+            k += 1u64
+        }
+        s.panes[pk].tabs = move kept
+        if s.panes[pk].tabs.is_empty() {
+            close_pane_at(mut s, pk)
+            if s.panes.is_empty() { return }
+            continue
+        }
+        if s.panes[pk].active >= s.panes[pk].tabs.len() {
+            s.panes[pk].active = s.panes[pk].tabs.len() - 1u64
+        }
+        pk += 1u64
     }
+    if !s.panes.is_empty() { s.cur = pane_doc(s, s.pane) }
 }

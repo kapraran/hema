@@ -95,7 +95,7 @@ footer { padding-top: 88px; padding-bottom: 48px; color: var(--dim) }
         <dt>17 µs</dt><dd>emit 200 hash-anchored lines (<code>aima read</code>)</dd>
         <dt>57 µs</dt><dd>SIMD scan across 5 MB with no match (<code>aima find</code>)</dd>
         <dt>1.78 ms</dt><dd>outline 60,000 lines with symbol ranges (<code>aima outline</code>)</dd>
-        <dt>5.12 ms</dt><dd>lexer-filtered <code>--code</code> hit on line 59,999 + enclosing symbol</dd>
+        <dt>0.61 ms</dt><dd>lexer-filtered <code>--code</code> hit on line 59,999 + enclosing symbol</dd>
       </dl>
       <p class="small">medians from <code>blood bench</code> (-O3) on one desktop PC. disk and GPU time not included.</p>
     </div>

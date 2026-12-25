@@ -1,6 +1,6 @@
 namespace aima
 
-test "split panes create up to 3 columns, switch focus, and close cleanly" {
+test "split panes have independent tab lists, switch focus, and close cleanly" {
     let s = State { docs: [blank_doc()], query: "", note: "", open_next: "" }
     show_doc(mut s, "a.blood", copy_str("alpha\n"))
     show_doc(mut s, "b.blood", copy_str("beta\n"))
@@ -8,7 +8,14 @@ test "split panes create up to 3 columns, switch focus, and close cleanly" {
     split_pane(mut s)
     assert(pane_count(s) == 2u64)
     assert(s.pane == 1u64)
-    focus_pane(mut s, 0u64)
+    // Pane 0 and Pane 1 hold distinct files in their own tab lists.
+    assert(pane_doc(s, 0u64) != pane_doc(s, 1u64))
+    assert(s.panes[0u64].tabs.len() == 1u64 && s.panes[1u64].tabs.len() == 1u64)
+    // Opening a third file while Pane 1 is focused adds it to Pane 1's tab list only.
+    show_doc(mut s, "c.blood", copy_str("gamma\n"))
+    sync_active_pane(mut s)
+    assert(s.panes[1u64].tabs.len() == 2u64 && s.panes[0u64].tabs.len() == 1u64)
+    select_pane_tab(mut s, 0u64, 0u64)
     assert(s.pane == 0u64)
     split_pane(mut s)
     assert(pane_count(s) == 3u64)
