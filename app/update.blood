@@ -42,7 +42,10 @@ fn right_click(mut s: State, x: f32, y: f32) {
         let inside = y - top - SIDE_HEAD
         let row = (std.f32.max(inside + s.side_top, 0.0) / SIDE_ROW).to_u64()
         if inside >= 0.0 && row < s.tree.len() {
-            open_menu(mut s, if s.tree[row].dir { .SideFolder } else { .SideFile }, x, y)
+            let m = if s.tree[row].dir { Menu.SideFolder }
+                else if Lang.from_name(s.tree[row].path) == .Markdown { Menu.SideFileMd }
+                else { Menu.SideFile }
+            open_menu(mut s, m, x, y)
             s.target = copy_str(s.tree[row].path)
         } else if s.no_folder {
             close_menu(mut s)

@@ -63,8 +63,25 @@ fn open_path(mut s: State, named: str) needs { std.sys.Fs, std.sys.Clock } {
 }
 
 fn open_path_mode(mut s: State, named: str, preview: bool) needs { std.sys.Fs, std.sys.Clock } {
+    open_path_ex(mut s, named, preview, false, false)
+}
+
+fn open_path_ex(mut s: State, named: str, preview: bool, copy: bool, md_preview: bool) needs { std.sys.Fs, std.sys.Clock } {
     let timer = std.time.Timer.start()
     let path = local_path(s.root, named)
+    if !copy {
+        // Already open: the tab is kept in step with the file, so there is nothing to read.
+        let k: u64 = 0
+        while k < s.docs.len() {
+            if s.docs[k].path == path {
+                s.cur = k
+                if !preview { s.docs[k].preview = false }
+                if md_preview { s.docs[k].view_mode = .Markdown }
+                return
+            }
+            k += 1u64
+        }
+    }
     let st_stamp = Stamp {}
     let st_len: u64 = 0
     try {
@@ -90,9 +107,11 @@ fn open_path_mode(mut s: State, named: str, preview: bool) needs { std.sys.Fs, s
         } else if has_nul_bytes(text) {
             open_unopened(mut s, path, preview, "Binary file cannot be displayed as text", st.len, st_stamp)
         } else {
-            show_doc_mode(mut s, path, move text, preview)
+            if copy { show_doc_copy(mut s, path, move text, preview) }
+            else { show_doc_mode(mut s, path, move text, preview) }
             let c = s.cur
             s.docs[c].stamp = st_stamp
+            if md_preview { s.docs[c].view_mode = .Markdown }
             spread_from(mut s, c)
             read_rules(mut s, c)
             let lh = line_h(s)
@@ -504,8 +523,12 @@ fn perform(mut s: State, mut cmds: ui.Cmds<Msg>, host: u64) needs { std.sys.Fs, 
         .OpenPick => {
             let p = copy_str(s.open_next)
             let prev = s.open_preview
+            let copy = s.open_copy
+            let md_prev = s.open_md_preview
             s.open_preview = false
-            open_path_mode(mut s, p, prev)
+            s.open_copy = false
+            s.open_md_preview = false
+            open_path_ex(mut s, p, prev, copy, md_prev)
             let c = s.cur
             if s.docs[c].path.len() > 0u64 { record_recent_file(mut s, s.docs[c].path) }
             if s.goto_line > 0u64 && s.docs[c].path == s.open_next && !is_readonly_doc(s.docs[c]) {

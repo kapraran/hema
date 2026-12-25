@@ -20,6 +20,8 @@ const SIDE_NEW_FOLDER: u64 = 1003
 const SIDE_RENAME: u64 = 1004
 const SIDE_DELETE: u64 = 1005
 const SIDE_COPY_REL: u64 = 1006
+const SIDE_OPEN_COPY: u64 = 1007
+const SIDE_OPEN_PREVIEW: u64 = 1008
 const NONE: u64 = 18446744073709551615
 
 /// Which menu is open.
@@ -30,6 +32,7 @@ const NONE: u64 = 18446744073709551615
     Term
     TabTitle
     SideFile
+    SideFileMd
     SideFolder
     SideRoot
     /// The folder's name in the bar: this many recent folders, and opening another.
@@ -87,8 +90,9 @@ fn menu_items(m: Menu) -> Vec<u64> {
         }
         .Text => [10u64, 11u64, 12u64, SEP, 13u64, SEP, 28u64, 23u64, SEP, 32u64, 33u64]
         .Term => [11u64, 12u64, SEP, 71u64, 3u64]
-        .TabTitle => [3u64, 34u64, 35u64, SEP, 65u64, 66u64, 67u64, SEP, 33u64, SIDE_COPY_REL, 32u64, 31u64]
-        .SideFile => [SIDE_OPEN, SEP, SIDE_NEW_FILE, SIDE_NEW_FOLDER, SIDE_RENAME, SIDE_DELETE, SEP, 33u64, SIDE_COPY_REL, 32u64]
+        .TabTitle => [3u64, 34u64, 35u64, SEP, 73u64, SEP, 65u64, 66u64, 67u64, SEP, 33u64, SIDE_COPY_REL, 32u64, 31u64]
+        .SideFile => [SIDE_OPEN, SIDE_OPEN_COPY, SEP, SIDE_NEW_FILE, SIDE_NEW_FOLDER, SIDE_RENAME, SIDE_DELETE, SEP, 33u64, SIDE_COPY_REL, 32u64]
+        .SideFileMd => [SIDE_OPEN, SIDE_OPEN_COPY, SIDE_OPEN_PREVIEW, SEP, SIDE_NEW_FILE, SIDE_NEW_FOLDER, SIDE_RENAME, SIDE_DELETE, SEP, 33u64, SIDE_COPY_REL, 32u64]
         .SideFolder => [SIDE_OPEN_FOLDER, SEP, SIDE_NEW_FILE, SIDE_NEW_FOLDER, SIDE_RENAME, SIDE_DELETE, SEP, 33u64, SIDE_COPY_REL, 32u64]
         .SideRoot => [SIDE_NEW_FILE, SIDE_NEW_FOLDER, SEP, 33u64, 32u64]
         .Folders(n) => {
@@ -173,7 +177,11 @@ fn menu_text(id: u64) -> [str; 2] {
         66u64 => ["Move Tab Right", ""]
         67u64 => ["Move Tab to Other Pane", ""]
         71u64 => ["New Terminal", "Ctrl+`"]
+        73u64 => ["Duplicate Tab", ""]
+        74u64 => ["Open Markdown Preview in New Tab", ""]
         SIDE_OPEN => ["Open", ""]
+        SIDE_OPEN_COPY => ["Open in New Tab", ""]
+        SIDE_OPEN_PREVIEW => ["Open Markdown Preview in New Tab", ""]
         SIDE_OPEN_FOLDER => ["Open as Folder", ""]
         SIDE_NEW_FILE => ["New File…", ""]
         SIDE_NEW_FOLDER => ["New Folder…", ""]
@@ -250,6 +258,8 @@ fn pick_entry(mut s: State, k: u64) {
     if k >= items.len() || items[k] == SEP { return }
     let id = items[k]
     if id == SIDE_OPEN { s.open_next = copy_str(s.target); s.request = .OpenPick }
+    else if id == SIDE_OPEN_COPY { s.open_next = copy_str(s.target); s.open_copy = true; s.request = .OpenPick }
+    else if id == SIDE_OPEN_PREVIEW { s.open_next = copy_str(s.target); s.open_copy = true; s.open_md_preview = true; s.request = .OpenPick }
     else if id == SIDE_OPEN_FOLDER { s.open_next = copy_str(s.target); s.request = .SwitchFolder }
     else if id == SIDE_NEW_FILE { open_input(mut s, .NewFile, target_dir(s, s.target)) }
     else if id == SIDE_NEW_FOLDER { open_input(mut s, .NewFolder, target_dir(s, s.target)) }

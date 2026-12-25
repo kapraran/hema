@@ -136,13 +136,27 @@ fn request_quit(mut s: State) {
     else { s.request = .Quit }
 }
 
-/// Show `path` in a tab of its own, or an untouched empty one. A file may be open more than once.
+/// Show `path`, reusing its tab (or an untouched empty one).
 pub fn show_doc(mut s: State, path: str, move text: str) {
     show_doc_mode(mut s, path, move text, false)
 }
 
-/// Show `path`, optionally as a preview tab (which reuses any clean preview tab).
+/// Show `path`, reusing its tab if already open, or optionally as a preview tab (which reuses any clean preview tab).
 pub fn show_doc_mode(mut s: State, path: str, move text: str, preview: bool) {
+    let k: u64 = 0
+    while k < s.docs.len() {
+        if s.docs[k].path == path {
+            s.cur = k
+            if !preview { s.docs[k].preview = false }
+            return
+        }
+        k += 1u64
+    }
+    show_doc_copy(mut s, path, move text, preview)
+}
+
+/// Show `path` in a new tab (or an untouched empty one) even if the file is already open.
+pub fn show_doc_copy(mut s: State, path: str, move text: str, preview: bool) {
     if preview {
         let p: u64 = 0
         while p < s.docs.len() {
@@ -168,5 +182,22 @@ pub fn show_doc_mode(mut s: State, path: str, move text: str, preview: bool) {
     let c = s.cur
     s.docs[c].preview = preview
     fit_indent(mut s.docs[c], s.settings)
+    link_copy(mut s, c)
+}
+
+/// Open a synced copy of tab `i` in a new tab using `mode`.
+fn duplicate_tab(mut s: State, i: u64, mode: ViewMode) {
+    if i >= s.docs.len() || s.docs[i].term != 0u64 || is_readonly_doc(s.docs[i]) { return }
+    if s.docs[i].path.len() == 0u64 {
+        s.note = copy_str("save the file first to open a synced copy")
+        return
+    }
+    let path = copy_str(s.docs[i].path)
+    let text = copy_str(s.docs[i].text)
+    let stamp = s.docs[i].stamp
+    show_doc_copy(mut s, path, move text, false)
+    let c = s.cur
+    s.docs[c].stamp = stamp
+    s.docs[c].view_mode = mode
     link_copy(mut s, c)
 }

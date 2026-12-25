@@ -87,6 +87,8 @@ fn duplicate_tabs() needs { std.sys.Env, std.sys.Fs, std.sys.Clock } fails { std
     let s = new_state()
     open_path(mut s, path)
     open_path(mut s, path)
+    assert s.docs.len() == 1u64 && s.cur == 0u64
+    open_path_ex(mut s, path, false, true, false)
     assert s.docs.len() == 2u64 && s.cur == 1u64
     assert s.docs[0u64].path == path && s.docs[1u64].path == path && !disk_changed(s)
     s.docs[1u64].view_mode = .Markdown
@@ -100,8 +102,8 @@ fn duplicate_tabs() needs { std.sys.Env, std.sys.Fs, std.sys.Clock } fails { std
     assert s.docs[0u64].stamp == s.docs[1u64].stamp
     let back = new_state()
     open_path(mut back, path)
-    open_path_mode(mut back, path, true)
-    assert back.docs.len() == 2u64 && back.docs[1u64].path == path
+    open_path_ex(mut back, path, true, true, true)
+    assert back.docs.len() == 2u64 && back.docs[1u64].path == path && back.docs[1u64].view_mode == .Markdown
 }
 
 test "the file browser walks folders, opens files and saves" {

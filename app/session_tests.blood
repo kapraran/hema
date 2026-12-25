@@ -139,7 +139,7 @@ fn duplicate_session() needs { std.sys.Env, std.sys.Fs, std.sys.Clock } fails { 
     let s = new_state()
     s.no_folder = true
     show_doc(mut s, "${root}/a.txt", "one\n")
-    show_doc(mut s, "${root}/a.txt", "one\n")
+    show_doc_copy(mut s, "${root}/a.txt", "one\n", false)
     save_session_in(s, at)
     let back = new_state()
     back.no_folder = true

@@ -405,7 +405,7 @@ fn open_save_as(mut s: State) {
 
 // ---- commands ---------------------------------------------------------------
 
-const ACTION_COUNT: u64 = 73
+const ACTION_COUNT: u64 = 75
 
 /// Entry `i` of the command palette: editor actions, then one per color scheme.
 fn command_name(i: u64) -> str {
@@ -483,7 +483,9 @@ fn command_name(i: u64) -> str {
         69u64 => "File: Set Indentation"
         70u64 => "File: Set Line Endings"
         71u64 => "View: New Terminal"
-        _ => "Preferences: Toggle Vim Mode"
+        72u64 => "Preferences: Toggle Vim Mode"
+        73u64 => "View: Duplicate Tab"
+        _ => "View: Open Markdown Preview in New Tab"
     }
     copy_str(n)
 }
@@ -498,7 +500,7 @@ fn run_command(mut s: State, k: u64) {
     }
     let i = s.cur
     // A terminal has no other way to be shown.
-    if k >= 62u64 && k <= 64u64 && s.docs[i].term != 0u64 { return }
+    if ((k >= 62u64 && k <= 64u64) || k == 73u64 || k == 74u64) && s.docs[i].term != 0u64 { return }
     match k {
         0u64 => toggle_sidebar(mut s)
         1u64 => new_tab(mut s)
@@ -582,7 +584,15 @@ fn run_command(mut s: State, k: u64) {
         69u64 => open_choice(mut s, .Indent)
         70u64 => open_choice(mut s, .Ending)
         71u64 => new_term(mut s)
-        _ => toggle_vim(mut s)
+        72u64 => toggle_vim(mut s)
+        73u64 => duplicate_tab(mut s, i, s.docs[i].view_mode)
+        _ => {
+            if Lang.from_name(s.docs[i].path) == .Markdown || s.docs[i].view_mode == .Markdown {
+                duplicate_tab(mut s, i, .Markdown)
+            } else {
+                s.note = copy_str("not a Markdown file")
+            }
+        }
     }
 }
 

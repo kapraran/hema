@@ -354,6 +354,10 @@ pub struct State {
     closed: Vec<str> = []
     /// Open `.OpenPick` as a sidebar preview tab.
     open_preview: bool = false
+    /// Open `.OpenPick` in a new tab even if the file is already open.
+    open_copy: bool = false
+    /// Open `.OpenPick` in Markdown preview mode.
+    open_md_preview: bool = false
     /// Active Alt+drag column/box selection anchor.
     box_drag: bool = false
     box_line: u64 = 0

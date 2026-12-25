@@ -275,7 +275,7 @@ fn restore_session_in(mut s: State, dir: str) -> u64 needs { std.sys.Fs, std.sys
         let path = copy_str(entries[k].path)
         if path == "?" { k += 1u64; continue }
         if !entry_exists(path) { files.push(NONE); k += 1u64; continue }
-        open_path(mut s, path)
+        open_path_ex(mut s, path, false, true, false)
         let i = s.cur
         files.push(if s.docs[i].path == path { i } else { NONE })
         if s.docs[i].path == path {
