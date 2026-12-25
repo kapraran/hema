@@ -1,8 +1,18 @@
 # Release build of hema.exe without a console window.
-param([string]$Out = 'hema.exe')
+param([string]$Out = 'hema.exe', [switch]$Installer, [switch]$Sign)
 $ErrorActionPreference = 'Stop'
 $env:PATH = "$env:LOCALAPPDATA\Programs\Blood\bin;C:\Users\nikos\dev\blood\tools\llvm\LLVM\bin;$env:PATH"
 Set-Location $PSScriptRoot
+
+# The version lives in package.blood; cli/cli.blood repeats it for `hema --version`.
+$pkg = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'package.blood') -Raw
+if ($pkg -notmatch 'version:\s*"([^"]+)"') { throw 'no version in package.blood' }
+$version = $Matches[1]
+$cliSource = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'cli\cli.blood') -Raw
+if ($cliSource -notmatch ('HEMA_VERSION: str = "' + [regex]::Escape($version) + '"')) {
+    throw "cli/cli.blood HEMA_VERSION must match package.blood ($version)"
+}
+
 blood build hema.main -o $Out --release
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
@@ -54,3 +64,41 @@ public static class ExeIcon {
 '@
 [ExeIcon]::Set($exe, (Join-Path $PSScriptRoot 'assets\hema.ico'))
 "${Out}: icon"
+
+function Invoke-Sign([string[]]$Files) {
+    if (-not $Sign) { return }
+    if (-not $env:HEMA_CERT_FILE) { throw 'Sign needs HEMA_CERT_FILE (PFX path) and HEMA_CERT_PASS' }
+    $signtool = $null
+    $cmd = Get-Command signtool.exe -ErrorAction SilentlyContinue
+    if ($cmd) { $signtool = $cmd.Source }
+    else {
+        $base = "${env:ProgramFiles(x86)}\Windows Kits\10\bin"
+        if (Test-Path -LiteralPath $base) {
+            $hit = Get-ChildItem -LiteralPath $base -Recurse -Filter signtool.exe -ErrorAction SilentlyContinue |
+                Where-Object { $_.FullName -match '\\x64\\' } | Sort-Object FullName -Descending | Select-Object -First 1
+            if ($hit) { $signtool = $hit.FullName }
+        }
+    }
+    if (-not $signtool) { throw 'signtool.exe not found' }
+    foreach ($f in $Files) {
+        & $signtool sign /fd SHA256 /f $env:HEMA_CERT_FILE /p $env:HEMA_CERT_PASS /tr http://timestamp.digicert.com /td SHA256 $f
+        if ($LASTEXITCODE -ne 0) { throw "signing failed for $f" }
+        "${f}: signed"
+    }
+}
+
+Invoke-Sign @($exe, $cliExe)
+
+if ($Installer) {
+    $makensis = Get-Command makensis.exe -ErrorAction SilentlyContinue
+    if (-not $makensis) { throw 'makensis.exe not found on PATH (install NSIS 3)' }
+    New-Item -ItemType Directory -Force -Path (Join-Path $PSScriptRoot 'dist') | Out-Null
+    $v4 = '0.0.0.0'
+    if ($version -match '^(\d+)\.(\d+)\.(\d+)') { $v4 = "$($Matches[1]).$($Matches[2]).$($Matches[3]).0" }
+    & $makensis.Source "/DHEMA_VERSION=$version" "/DHEMA_V4=$v4" "/DHEMA_SOURCE=$PSScriptRoot" (Join-Path $PSScriptRoot 'installer\hema.nsi')
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    $setup = Join-Path $PSScriptRoot "dist\hema-$version-setup.exe"
+    if (-not (Test-Path -LiteralPath $setup)) { throw "installer not produced: $setup" }
+    Invoke-Sign @($setup)
+    "dist\hema-$version-setup.exe"
+}

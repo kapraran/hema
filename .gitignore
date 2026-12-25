@@ -10,6 +10,7 @@
 .aima.json
 
 # Build output
+/dist/
 /hema
 /aima
 *.exe
