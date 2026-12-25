@@ -9,6 +9,7 @@
 # Build output
 /aima
 *.exe
+*.com
 *.dll
 *.pdb
 *.ilk

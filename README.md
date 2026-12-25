@@ -37,7 +37,7 @@ Medians from `blood bench` (`-O3`) on one desktop PC, tested on a **5 MB (60,000
 | Type + backspace in the middle of 5 MB file | **1.20 ms** | |
 | Open & line-index 5 MB (60,000 lines) | **2.33 ms** | |
 
-### Headless Agent CLI (`aimac.exe`)
+### Headless Agent CLI (`aima`)
 
 | Benchmark | Median | Notes |
 |---|---|---|
@@ -46,16 +46,16 @@ Medians from `blood bench` (`-O3`) on one desktop PC, tested on a **5 MB (60,000
 | Outline 60,000 lines with symbol ranges (`outline`) | **1.78 ms** | brace / indent / Markdown spans |
 | Lexer-filtered `--code` hit on line 59,999 (`find --code`) | **5.12 ms** | skips comments & strings, adds enclosing symbol |
 
-## Agent CLI (`aimac.exe`)
+## Agent CLI
 
-`build.ps1` produces both `aima.exe` (GUI) and `aimac.exe` (console, headless, zero GPU init) from the same engine, built for fast, token-efficient agent workflows:
+`build.ps1` emits `aima.exe` (GUI, no console flash) alongside `aima.com` (the same native binary in console subsystem — Windows `PATHEXT` prefers `.com` in terminals, so you just type `aima` for everything):
 
 ```powershell
-aimac map --budget 800
-aimac outline editor/doc.blood
-aimac read editor/doc.blood@new_doc README.md#Speed
-aimac find "scan_from" --code --limit 20
-aimac edit file.blood --replace 42:k0..45:8r --text "    return 0"
+aima map --budget 800
+aima outline editor/doc.blood
+aima read editor/doc.blood@new_doc README.md#Speed
+aima find "scan_from" --code --limit 20
+aima edit file.blood --replace 42:k0..45:8r --text "    return 0"
 ```
 
 - `outline` & `map` — symbol signatures with `[Lstart-Lend]` ranges; `map --budget N` caps output to an approximate token budget
@@ -72,8 +72,8 @@ Windows SDK. `blood` and LLVM's `bin` folder must be on your `PATH`.
 git clone https://github.com/kapraran/aima
 cd aima
 .\build.ps1
-.\aima.exe [file]   # GUI editor
-.\aimac.exe help    # headless CLI
+.\aima [file]   # GUI editor
+.\aima help     # headless CLI
 ```
 
 ## Shortcuts

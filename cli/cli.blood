@@ -10,7 +10,7 @@ fn is_cli_cmd(arg: str) -> bool {
 
 fn cli_help() -> u8 needs { std.sys.Stdio } {
     let out = std.bytes.Bytes.with_capacity(1024u64)
-    out.push_str("aima / aimac — ultrafast editor & agent CLI\n\n")
+    out.push_str("aima — ultrafast editor & agent CLI\n\n")
     out.push_str("Commands:\n")
     out.push_str("  outline <file>...                       Symbol signatures and line ranges\n")
     out.push_str("  map [dir] [--budget N]                  Token-budgeted repo symbol map\n")

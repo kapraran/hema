@@ -40,9 +40,9 @@ blood test
 blood lint
 blood bench                                   # frame, open, edit, find and lexer costs
 blood bench --save before.bench               # then later: blood bench --compare before.bench
-.\build.ps1                                   # release aima.exe (GUI) + aimac.exe (CLI)
-.\aima.exe [file]
-.\aimac.exe <outline|map|read|find|edit> ...
+.\build.ps1                                   # release aima.exe (GUI) + aima.com (console CLI; PATHEXT prefers .com in terminals)
+.\aima [file]
+.\aima <outline|map|read|find|edit> ...
 ```
 
 `build.ps1` fails with "native link failed ... errno 13" while `aima.exe` is running: close the window first, or

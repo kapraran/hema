@@ -7,11 +7,12 @@ blood build aima.main -o $Out --release
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 # Blood 0.0.22 refuses /SUBSYSTEM:WINDOWS in package ld_flags, so set it in the PE header.
-# Keep a console-subsystem copy (`aimac.exe`) for interactive CLI / agent use with zero extra link time.
+# Keep a console-subsystem copy (`aima.com`) so typing `aima` in a terminal runs synchronously
+# with stdout (Windows PATHEXT prefers .com over .exe), while `aima.exe` stays GUI-only.
 $exe = Join-Path $PSScriptRoot $Out
-$cliExe = Join-Path $PSScriptRoot 'aimac.exe'
+$cliExe = Join-Path $PSScriptRoot 'aima.com'
 Copy-Item -Force $exe $cliExe
-"aimac.exe: console subsystem"
+"aima.com: console subsystem"
 
 $bytes = [System.IO.File]::ReadAllBytes($exe)
 $pe = [BitConverter]::ToInt32($bytes, 0x3C)

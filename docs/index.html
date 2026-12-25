@@ -92,9 +92,9 @@ footer { padding-top: 88px; padding-bottom: 48px; color: var(--dim) }
       </dl>
       <p class="subhead">Headless CLI — zero GPU init</p>
       <dl>
-        <dt>17 µs</dt><dd>emit 200 hash-anchored lines (<code>aimac read</code>)</dd>
-        <dt>57 µs</dt><dd>SIMD scan across 5 MB with no match (<code>aimac find</code>)</dd>
-        <dt>1.78 ms</dt><dd>outline 60,000 lines with symbol ranges (<code>aimac outline</code>)</dd>
+        <dt>17 µs</dt><dd>emit 200 hash-anchored lines (<code>aima read</code>)</dd>
+        <dt>57 µs</dt><dd>SIMD scan across 5 MB with no match (<code>aima find</code>)</dd>
+        <dt>1.78 ms</dt><dd>outline 60,000 lines with symbol ranges (<code>aima outline</code>)</dd>
         <dt>5.12 ms</dt><dd>lexer-filtered <code>--code</code> hit on line 59,999 + enclosing symbol</dd>
       </dl>
       <p class="small">medians from <code>blood bench</code> (-O3) on one desktop PC. disk and GPU time not included.</p>
@@ -116,12 +116,12 @@ footer { padding-top: 88px; padding-bottom: 48px; color: var(--dim) }
   <section id="cli">
     <h2>CLI for agents</h2>
     <div>
-      <p style="color:var(--dim);margin-bottom:16px">the same engine runs headless as <code>aimac.exe</code> with no GPU startup, built for fast, token-efficient reads, searches and atomic edits.</p>
-<pre><code>aimac map --budget 800
-aimac outline editor/doc.blood
-aimac read editor/doc.blood@new_doc README.md#Speed
-aimac find "scan_from" --code --limit 20
-aimac edit file.blood --replace 42:k0..45:8r --text "    return 0"</code></pre>
+      <p style="color:var(--dim);margin-bottom:16px">the same engine runs headless with no GPU startup, built for fast, token-efficient reads, searches and atomic edits.</p>
+<pre><code>aima map --budget 800
+aima outline editor/doc.blood
+aima read editor/doc.blood@new_doc README.md#Speed
+aima find "scan_from" --code --limit 20
+aima edit file.blood --replace 42:k0..45:8r --text "    return 0"</code></pre>
       <ul>
         <li><code>outline</code> &amp; <code>map</code> — symbol signatures with line ranges, capped to a token budget</li>
         <li><code>read</code> — batch symbol/range slices with 2-char line hashes, optional <code>--no-comments</code> and minified-line clamping</li>
@@ -137,8 +137,7 @@ aimac edit file.blood --replace 42:k0..45:8r --text "    return 0"</code></pre>
 <pre><code>git clone https://github.com/kapraran/aima
 cd aima
 .\build.ps1
-.\aima.exe      # GUI editor
-.\aimac.exe     # headless CLI</code></pre>
+.\aima          # GUI editor (or: .\aima outline file.blood)</code></pre>
       <p class="note" style="margin:0">needs <a href="https://github.com/anomalyco/blood">Blood</a>, LLVM and the Visual Studio Build Tools.</p>
     </div>
   </section>
