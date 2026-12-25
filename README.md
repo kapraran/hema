@@ -13,6 +13,8 @@ A stupidly fast, native text editor for Windows, written in [Blood](https://gith
 - Goto anything, goto symbol and a command palette
 - Multiple cursors, find and replace, find in files
 - Folder tree, tabs and minimap
+- Reads `.editorconfig`, and otherwise keeps to the indentation a file already uses
+- Settings in a JSON file that allows comments
 - Highlighting for JS, Go, Markdown and many more (no LSP)
 - 16 colour schemes
 - Open files follow changes on disk; unsaved edits are never replaced
@@ -48,11 +50,35 @@ cd aima
 | `Ctrl+G` | Goto line |
 | `Ctrl+Shift+P` | Command palette |
 | `Ctrl+D` | Select word, then add the next occurrence |
-| `Ctrl+F` / `Ctrl+H` | Find / replace all |
+| `Ctrl+click`, `Ctrl+Alt+Up` / `Down` | Add a cursor |
+| `Ctrl+F` / `Ctrl+H` | Find / replace |
+| `F3` / `Shift+F3` | Next / previous match |
+| `Enter` / `Ctrl+Enter` | While replacing: this match / all of them |
 | `Ctrl+Shift+F` | Find in files |
 | `Ctrl+O` / `Ctrl+Shift+O` | Open file / folder |
 | `Ctrl+B` | Toggle the side bar |
 | `Ctrl+/` | Toggle comment |
+
+## Settings
+
+Run "Preferences: Settings" from the command palette. It opens `%USERPROFILE%\.aima.json`, and saving it applies it.
+Comments and trailing commas are fine.
+
+```jsonc
+{
+  "theme": "Blood",
+  "font_size": 13,
+  "tab_size": 4,
+  "insert_spaces": false,
+  "word_wrap": false,
+  "sidebar": true,
+  "minimap": true
+}
+```
+
+Indentation comes from `.editorconfig` first, then from what the file already does, then from these settings. From
+`.editorconfig`, Aima uses `indent_style`, `indent_size`, `tab_width`, `end_of_line`, `trim_trailing_whitespace` and
+`insert_final_newline`.
 
 ## Development
 

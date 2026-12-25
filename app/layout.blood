@@ -8,6 +8,7 @@ fn tabs_x(s: State) -> f32 { if s.side { SIDE_W } else { MENU_BTN } }
 fn tab_w(s: State) -> f32 { std.f32.min(TAB_W, std.f32.max(s.w - tabs_x(s), 1.0) / s.docs.len().to_f32()) }
 
 fn side_w(s: State) -> f32 { if s.side { SIDE_W } else { 0.0 } }
+fn map_w(s: State) -> f32 { if s.map { MAP_W } else { 0.0 } }
 fn line_h(s: State) -> f32 { std.f32.round(s.size * LINE_H / 13.0) }
 
 fn digits(n: u64) -> u64 {
@@ -25,7 +26,7 @@ fn gutter(s: State) -> f32 {
 }
 
 fn code_h(s: State) -> f32 { std.f32.max(s.h - TAB_H - STATUS_H, LINE_H) }
-fn code_w(s: State) -> f32 { std.f32.max(s.w - side_w(s) - MAP_W, 160.0) }
+fn code_w(s: State) -> f32 { std.f32.max(s.w - side_w(s) - map_w(s), 160.0) }
 fn page(s: State) -> u64 { (code_h(s) / line_h(s)).to_u64() }
 
 /// Columns that fit across the editor. An estimate, so update and paint agree.
@@ -83,14 +84,14 @@ fn pal_x(s: State) -> f32 {
 
 /// Where the row starting at `from` ends: after the last space that fits, else mid-word.
 /// `a` is the start of the line, which tab stops are measured from.
-fn wrap_end(t: str, a: u64, from: u64, b: u64, cols: u64) -> u64 {
-    let col = column(t, a, from)
+fn wrap_end(t: str, a: u64, from: u64, b: u64, cols: u64, tab: u64) -> u64 {
+    let col = column(t, a, from, tab)
     let limit = col + std.num.max(cols, 8u64)
     let i = from
     let space = from
     while i < b {
         let c = t.byte(i)
-        if c == 9u8 { col = (col / 4u64 + 1u64) * 4u64 } else if !is_cont(c) { col += 1u64 }
+        if c == 9u8 { col = (col / tab + 1u64) * tab } else if !is_cont(c) { col += 1u64 }
         if col > limit { return if space > from { space } else { i } }
         i += 1u64
         if c == 32u8 || c == 9u8 { space = i }
@@ -109,7 +110,7 @@ fn visible_rows(s: State, first: u64, count: u64) -> Vec<Row> {
         let b = shown_end(s.docs[n], l)
         let from = a
         loop {
-            let to = if s.wrap { wrap_end(s.docs[n].text, a, from, b, cols) } else { b }
+            let to = if s.wrap { wrap_end(s.docs[n].text, a, from, b, cols, s.docs[n].tab) } else { b }
             out.push(Row { line: l, start: from, end: to })
             if to >= b || out.len() >= count { break }
             from = to
@@ -128,7 +129,7 @@ fn line_rows(s: State, l: u64, upto: u64) -> u64 {
     let from = a
     let rows: u64 = 1
     loop {
-        let to = wrap_end(s.docs[n].text, a, from, b, cols)
+        let to = wrap_end(s.docs[n].text, a, from, b, cols, s.docs[n].tab)
         if to >= b || upto < to { break }
         from = to
         rows += 1u64
@@ -145,9 +146,9 @@ fn unwrap(s: State, slot: u64, col: u64) -> Sel {
     if rows.is_empty() { return Sel { anchor: slot, caret: col } }
     let r = rows[rows.len() - 1u64]
     let a = s.docs[n].lines[r.line]
-    let want = column(s.docs[n].text, a, r.start) + col
+    let want = column(s.docs[n].text, a, r.start, s.docs[n].tab) + col
     if r.end < shown_end(s.docs[n], r.line) {
-        let most = column(s.docs[n].text, a, r.end)
+        let most = column(s.docs[n].text, a, r.end, s.docs[n].tab)
         if want >= most && most > 0u64 { want = most - 1u64 }
     }
     Sel { anchor: r.line, caret: want }
@@ -160,7 +161,7 @@ fn widest(s: State) -> u64 {
     let most: u64 = 0
     let l = first
     while l < s.docs[n].lines.len() && l < first + page(s) + 1u64 {
-        most = std.num.max(most, column(s.docs[n].text, s.docs[n].lines[l], shown_end(s.docs[n], l)))
+        most = std.num.max(most, column(s.docs[n].text, s.docs[n].lines[l], shown_end(s.docs[n], l), s.docs[n].tab))
         l += 1u64
     }
     most

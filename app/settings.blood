@@ -1,0 +1,249 @@
+namespace aima
+
+// The user's settings: `.aima.json` in the home folder. It is JSON with comments and trailing
+// commas (JSONC). Aima only ever changes the theme in it, and leaves every other byte alone.
+
+pub struct Settings {
+    pub theme: str = "Blood"
+    pub font_size: f32 = 13.0
+    pub tab_size: u64 = 4
+    pub insert_spaces: bool = false
+    pub word_wrap: bool = false
+    pub sidebar: bool = true
+    pub minimap: bool = true
+}
+
+fn home_file(name: str) -> str needs { std.sys.Env } {
+    if std.sys.Env.var("USERPROFILE") is .Some(home) { "${slashes(home)}/${name}" } else { copy_str(name) }
+}
+
+fn settings_file() -> str needs { std.sys.Env } { home_file(".aima.json") }
+
+// ---- comments ---------------------------------------------------------------
+
+/// `text` as plain JSON: comments and trailing commas become spaces. Every other byte keeps its
+/// place, so an offset found in the result is one in the file.
+fn plain_json(text: str) -> str {
+    let n = text.len()
+    let out = std.text.with_capacity(n)
+    let i: u64 = 0
+    let done: u64 = 0
+    // A byte order mark is not JSON either.
+    if text.starts_with("\u{FEFF}") { out.push("   "); i = 3u64; done = 3u64 }
+    while i < n {
+        let c = text.byte(i)
+        if c == '"' {
+            i += 1u64
+            while i < n && text.byte(i) != '"' && text.byte(i) != 10u8 { i += if text.byte(i) == '\\' { 2u64 } else { 1u64 } }
+            i += 1u64
+            continue
+        }
+        let end = i
+        if c == '/' { end = remark_end(text, i) }
+        if c == ',' {
+            // Trailing when only space and comments stand before the bracket.
+            let j = i + 1u64
+            loop {
+                while j < n && std.json.is_ws(text.byte(j)) { j += 1u64 }
+                let e = remark_end(text, j)
+                if e == j { break }
+                j = e
+            }
+            if j < n && (text.byte(j) == '}' || text.byte(j) == ']') { end = i + 1u64 }
+        }
+        if end == i { i += 1u64; continue }
+        out.push(text[done..i])
+        while i < end { out.push(if text.byte(i) == 10u8 { "\n" } else { " " }); i += 1u64 }
+        done = i
+    }
+    out.push(text[done..n])
+    out
+}
+
+/// Where the comment starting at `i` ends, or `i` when none starts there.
+fn remark_end(t: str, i: u64) -> u64 {
+    let n = t.len()
+    if i + 1u64 >= n || t.byte(i) != '/' { return i }
+    if t.byte(i + 1u64) == '/' { return std.bytes.find_byte(t, i, n, 10u8) }
+    if t.byte(i + 1u64) != '*' { return i }
+    std.num.min(std.bytes.find(t, i + 2u64, n, "*/") + 2u64, n)
+}
+
+// ---- reading ----------------------------------------------------------------
+
+/// Read `text` over the defaults. Returns what is wrong with it, or nothing.
+fn read_settings(text: str, mut out: Settings) -> str {
+    let json = plain_json(text)
+    if json.trim().len() == 0u64 { return copy_str("") }
+    try {
+        // The whole file is checked before anything in it is used.
+        let _ = std.json.Value.parse(json)?
+        let c = std.json.Cursor.new(json)
+        let set = Settings {}
+        set.theme = c.str_or("theme", set.theme)?
+        set.font_size = std.num.clamp(c.f64_or("font_size", 13.0)?, 8.0, 40.0).to_f32()
+        set.tab_size = std.num.clamp(c.u64_or("tab_size", 4u64)?, 1u64, TAB_MAX)
+        set.insert_spaces = c.bool_or("insert_spaces", false)?
+        set.word_wrap = c.bool_or("word_wrap", false)?
+        set.sidebar = c.bool_or("sidebar", true)?
+        set.minimap = c.bool_or("minimap", true)?
+        out = move set
+        copy_str("")
+    } catch {
+        std.json.Bad { at, .. } => {
+            let line: u64 = 1
+            let i: u64 = 0
+            while i < at && i < json.len() { if json.byte(i) == 10u8 { line += 1u64 }; i += 1u64 }
+            "settings not used: something is wrong on line ${line} of .aima.json"
+        }
+    }
+}
+
+fn theme_named(name: str) -> u64 {
+    let k: u64 = 0
+    while k < THEME_COUNT {
+        if lowered(theme_name(k)) == lowered(name) { return k }
+        k += 1u64
+    }
+    THEME_COUNT
+}
+
+/// Put `set` to use. Only what differs from the settings before is touched, so a zoom or a
+/// hidden side bar outlives saving an unrelated setting.
+fn use_settings(mut s: State, move set: Settings) {
+    let was = copy_str(s.settings.theme)
+    if set.theme != was || set.theme != theme_name(s.kept) {
+        let k = theme_named(set.theme)
+        if k < THEME_COUNT { s.theme = k; s.kept = k } else { s.note = "no color scheme is called ${set.theme}" }
+    }
+    if set.font_size != s.settings.font_size { set_size(mut s, set.font_size) }
+    if set.word_wrap != s.settings.word_wrap { set_wrap(mut s, set.word_wrap) }
+    if set.sidebar != s.settings.sidebar { s.side = set.sidebar }
+    if set.minimap != s.settings.minimap { s.map = set.minimap }
+    s.settings = move set
+    let k: u64 = 0
+    while k < s.docs.len() { fit_indent(mut s.docs[k], s.settings); k += 1u64 }
+}
+
+fn set_wrap(mut s: State, on: bool) {
+    let i = s.cur
+    s.wrap = on
+    s.docs[i].left = 0u64
+    reveal(mut s)
+}
+
+/// Read the settings file, or the theme an older Aima remembered when there is none.
+fn load_settings(mut s: State) needs { std.sys.Fs, std.sys.Env } {
+    let set = Settings {}
+    try {
+        let text = std.sys.Fs.read_text(settings_file())?
+        let wrong = read_settings(text, mut set)
+        if wrong.len() > 0u64 { s.note = move wrong; return }
+    } catch {
+        std.sys.IoError { .. } => {
+            try { set.theme = std.sys.Fs.read_text(home_file(".aima-theme"))? } catch {
+                std.sys.IoError { .. } => {}
+                std.Malformed { .. } => {}
+            }
+        }
+        std.Malformed { .. } => { s.note = copy_str("settings not used: .aima.json is not UTF-8 text"); return }
+    }
+    use_settings(mut s, move set)
+}
+
+// ---- writing ----------------------------------------------------------------
+
+/// A settings file to start from, with every setting as it is now.
+fn settings_text(s: State) -> str {
+    let quarter = (s.size * 4.0 + 0.5).to_u64()
+    let part = match quarter % 4u64 { 0u64 => "", 1u64 => ".25", 2u64 => ".5", _ => ".75" }
+    "{
+  // Aima's settings. Saving this file applies them.
+  \"theme\": \"${theme_name(s.kept)}\",
+  \"font_size\": ${quarter / 4u64}${part},
+
+  // Used when neither .editorconfig nor the file itself settles it.
+  \"tab_size\": ${s.settings.tab_size},
+  \"insert_spaces\": ${s.settings.insert_spaces},
+
+  \"word_wrap\": ${s.wrap},
+  \"sidebar\": ${s.side},
+  \"minimap\": ${s.map}
+}
+"
+}
+
+/// `text` with its theme set to `name` and nothing else changed. Empty when it isn't an object.
+fn with_theme(text: str, name: str) -> str {
+    let json = plain_json(text)
+    try {
+        let _ = std.json.Value.parse(json)?
+        let c = std.json.Cursor.new(json)
+        if c.get_field("theme")? is .Some(v) {
+            let len = v.raw()?.len
+            // `raw` skips the space before the value; so does this.
+            let from = v.offset()
+            while from < json.len() && std.json.is_ws(json.byte(from)) { from += 1u64 }
+            return "${text[0u64..from]}\"${name}\"${text[from + len..text.len()]}"
+        }
+        let open = std.bytes.find_byte(json, 0u64, json.len(), '{') + 1u64
+        let first = open
+        while first < json.len() && std.json.is_ws(json.byte(first)) { first += 1u64 }
+        let comma = if json.byte(first) == '}' { "" } else { "," }
+        "${text[0u64..open]}\n  \"theme\": \"${name}\"${comma}${text[open..text.len()]}"
+    } catch {
+        std.json.Bad { .. } => copy_str("")
+    }
+}
+
+/// Remember the chosen color scheme.
+fn save_theme(mut s: State) needs { std.sys.Fs, std.sys.Env } {
+    let path = settings_file()
+    let name = theme_name(s.kept)
+    try {
+        let text = if stamp_of(path).len == 0u64 { settings_text(s) }
+            else { with_theme(std.sys.Fs.read_text(path)?, name) }
+        if text.len() == 0u64 { s.note = copy_str("color scheme not remembered: .aima.json has a mistake in it"); return }
+        std.sys.write_text(path, text)?
+        s.settings.theme = copy_str(name)
+    } catch {
+        std.sys.IoError { .. } => { s.note = copy_str("could not remember the color scheme") }
+        std.Malformed { .. } => { s.note = copy_str("color scheme not remembered: .aima.json is not UTF-8 text") }
+    }
+}
+
+/// Open the settings file, writing it first if there is none.
+fn open_settings(mut s: State) needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    let path = settings_file()
+    if stamp_of(path) == (Stamp {}) {
+        try { std.sys.write_text(path, settings_text(s))? } catch {
+            std.sys.IoError { .. } => { s.note = copy_str("could not create .aima.json"); return }
+        }
+    }
+    open_path(mut s, path)
+}
+
+/// Tab `k`'s file was just written or re-read: if it holds settings, put them to use.
+fn config_changed(mut s: State, k: u64) needs { std.sys.Fs, std.sys.Env } {
+    let name = base_name(s.docs[k].path)
+    if name == ".editorconfig" {
+        let j: u64 = 0
+        while j < s.docs.len() { read_rules(mut s, j); j += 1u64 }
+    } else if name == ".aima.json" && same_path(join_dir(s.root, s.docs[k].path), settings_file()) {
+        let set = Settings {}
+        let wrong = read_settings(s.docs[k].text, mut set)
+        if wrong.len() > 0u64 { s.note = move wrong } else { use_settings(mut s, move set) }
+    }
+}
+
+fn same_path(a: str, b: str) -> bool { lowered(slashes(a)) == lowered(slashes(b)) }
+
+/// Look up `.editorconfig` for tab `k` and settle how it indents.
+fn read_rules(mut s: State, k: u64) needs { std.sys.Fs } {
+    // An untitled file has no place in a project yet.
+    if s.docs[k].path.len() > 0u64 {
+        let r = rules_for(join_dir(s.root, s.docs[k].path))
+        s.docs[k].rules = r
+    }
+    fit_indent(mut s.docs[k], s.settings)
+}

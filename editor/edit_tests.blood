@@ -49,6 +49,178 @@ test "comment, indent, duplicate and move lines" {
     assert s.docs[0u64].lines.len() == 4u64
 }
 
+fn hit(mut s: State, key: ui.KeyIn) { update(mut s, .Key(key, ui.Mods {})) }
+fn place(mut s: State, at: u64) { s.docs[0u64].caret = at; s.docs[0u64].anchor = at }
+fn write(mut s: State, t: str) { for i in 0..t.len() { if t.byte(i) == 32u8 { hit(mut s, .Space) } else { update(mut s, .Typed(copy_str(t[i..i + 1u64]))) } } }
+
+test "undo takes back a word, a run of Backspace, and pairs whole" {
+    let s = opened("")
+    write(mut s, "one two(a)")
+    assert s.docs[0u64].text == "one two(a)"
+    undo(mut s.docs[0u64])
+    assert s.docs[0u64].text == "one "
+    undo(mut s.docs[0u64])
+    assert s.docs[0u64].text == ""
+    redo(mut s.docs[0u64])
+    redo(mut s.docs[0u64])
+    assert s.docs[0u64].text == "one two(a)" && s.docs[0u64].lines.len() == 1u64
+    place(mut s, 7u64)
+    for _ in 0..3u64 { hit(mut s, .Backspace) }
+    hit(mut s, .Left)
+    hit(mut s, .Delete)
+    hit(mut s, .Delete)
+    assert s.docs[0u64].text == "onea)"
+    undo(mut s.docs[0u64])
+    assert s.docs[0u64].text == "one (a)"
+    undo(mut s.docs[0u64])
+    assert s.docs[0u64].text == "one two(a)"
+}
+
+test "many cursors type and delete as one step each" {
+    let s = opened("a\nb\nc")
+    place(mut s, 1u64)
+    add_row(mut s, true)
+    add_row(mut s, true)
+    write(mut s, "xyz")
+    assert s.docs[0u64].text == "axyz\nbxyz\ncxyz"
+    hit(mut s, .Backspace)
+    hit(mut s, .Backspace)
+    assert s.docs[0u64].text == "ax\nbx\ncx"
+    undo(mut s.docs[0u64])
+    assert s.docs[0u64].text == "axyz\nbxyz\ncxyz"
+    undo(mut s.docs[0u64])
+    assert s.docs[0u64].text == "a\nb\nc"
+}
+
+test "undoing to the saved text leaves nothing to save" {
+    let s = opened("a")
+    place(mut s, 1u64)
+    write(mut s, "b")
+    mark_saved(mut s.docs[0u64])
+    write(mut s, "c")
+    assert s.docs[0u64].dirty
+    // The step stops at the save.
+    undo(mut s.docs[0u64])
+    assert s.docs[0u64].text == "ab" && !s.docs[0u64].dirty
+    undo(mut s.docs[0u64])
+    assert s.docs[0u64].text == "a" && s.docs[0u64].dirty
+    redo(mut s.docs[0u64])
+    assert !s.docs[0u64].dirty
+}
+
+test "Tab, Enter and Backspace follow the file's indentation" {
+    let s = opened("f {\n  g\n}\n")
+    assert s.docs[0u64].unit == 2u64
+    place(mut s, 3u64)
+    hit(mut s, .Enter)
+    hit(mut s, .Tab)
+    assert s.docs[0u64].text == "f {\n    \n  g\n}\n"
+    hit(mut s, .Backspace)
+    assert s.docs[0u64].text == "f {\n  \n  g\n}\n"
+
+    s = opened("")
+    write(mut s, "if (x) {")
+    hit(mut s, .Enter)
+    write(mut s, "y")
+    assert s.docs[0u64].text == "if (x) {\n\ty\n}"
+
+    s = opened("a")
+    s.docs[0u64].lang = .Python
+    s.docs[0u64].unit = 4u64
+    place(mut s, 1u64)
+    write(mut s, ":")
+    hit(mut s, .Enter)
+    assert s.docs[0u64].text == "a:\n    "
+    s = opened("a\n  b\n")
+    s.docs[0u64].unit = 4u64
+    place(mut s, 1u64)
+    hit(mut s, .Tab)
+    assert s.docs[0u64].text == "a   \n  b\n"
+}
+
+test "arrows move every cursor, and cursors that meet become one" {
+    let s = opened("abc\nabc\nabc")
+    place(mut s, 0u64)
+    add_row(mut s, true)
+    hit(mut s, .End)
+    assert s.docs[0u64].extra.len() == 1u64 && s.docs[0u64].caret == 7u64 && s.docs[0u64].extra[0u64].caret == 3u64
+    write(mut s, "!")
+    assert s.docs[0u64].text == "abc!\nabc!\nabc"
+    // Shift+Down makes the selections overlap: they join.
+    update(mut s, .Key(ui.KeyIn.Down, ui.Mods { shift: true }))
+    update(mut s, .Key(ui.KeyIn.Down, ui.Mods { shift: true }))
+    assert s.docs[0u64].extra.is_empty() && sel_from(s.docs[0u64]) == 4u64 && sel_to(s.docs[0u64]) == 13u64
+    // Left folds a selection to its start.
+    hit(mut s, .Left)
+    assert s.docs[0u64].caret == 4u64 && s.docs[0u64].anchor == 4u64
+}
+
+test "Ctrl+click adds a cursor, and takes it away again" {
+    let s = opened("abc\nabc")
+    update(mut s, .Click(0u64, 1u64, false, 1u32))
+    update(mut s, .Release)
+    update(mut s, .AddCursor(1u64, 1u64))
+    update(mut s, .Release)
+    assert s.docs[0u64].extra.len() == 1u64
+    write(mut s, "-")
+    assert s.docs[0u64].text == "a-bc\na-bc"
+    update(mut s, .AddCursor(1u64, 2u64))
+    assert s.docs[0u64].extra.is_empty() && s.docs[0u64].caret == 2u64
+}
+
+test "copy takes every selection, and a line per cursor is dealt out on paste" {
+    let s = opened("ab x ab\nq")
+    place(mut s, 0u64)
+    ctrl(mut s, 100u32, false)
+    ctrl(mut s, 100u32, false)
+    let rs = taken(s.docs[0u64])
+    assert taken_text(s.docs[0u64], rs) == "ab\nab"
+    paste(mut s.docs[0u64], "1\r\n2\r\n")
+    assert s.docs[0u64].text == "1 x 2\nq"
+    paste(mut s.docs[0u64], "z")
+    assert s.docs[0u64].text == "1z x 2z\nq"
+    // Nothing selected: whole lines, each once.
+    let lines = taken(s.docs[0u64])
+    assert lines.len() == 1u64 && taken_text(s.docs[0u64], lines) == "1z x 2z\n"
+}
+
+test "Find starts with the selection, F3 goes on, and case counts only with a capital" {
+    let s = opened("foo Foo bar FOO")
+    update(mut s, .Click(0u64, 1u64, false, 2u32))
+    ctrl(mut s, 102u32, false)
+    assert s.query == "foo" && s.matches == 3u64 && s.match_at == 1u64
+    hit(mut s, .Enter)
+    assert s.docs[0u64].anchor == 4u64
+    hit(mut s, .Escape)
+    hit(mut s, .F { n: 3u8 })
+    assert s.docs[0u64].anchor == 12u64
+    update(mut s, .Key(ui.KeyIn.F { n: 3u8 }, ui.Mods { shift: true }))
+    assert s.docs[0u64].anchor == 4u64
+    // Typing replaces what the box came with.
+    ctrl(mut s, 102u32, false)
+    update(mut s, .Typed("bar"))
+    assert s.query == "bar" && s.docs[0u64].anchor == 8u64
+    assert replace_all(mut s.docs[0u64], "Foo", "x") == 1u64
+    assert replace_all(mut s.docs[0u64], "foo", "y") == 2u64
+    assert s.docs[0u64].text == "y x bar y"
+}
+
+test "replace one, skip one, then the rest" {
+    let s = opened("a1 a2 a3 a4")
+    ctrl(mut s, 104u32, false)
+    update(mut s, .Typed("a"))
+    hit(mut s, .Enter)
+    assert s.mode == .ReplaceWith && s.docs[0u64].anchor == 0u64
+    update(mut s, .Typed("b"))
+    hit(mut s, .Enter)
+    assert s.docs[0u64].text == "b1 a2 a3 a4" && s.docs[0u64].anchor == 3u64
+    hit(mut s, .F { n: 3u8 })
+    hit(mut s, .Enter)
+    assert s.docs[0u64].text == "b1 a2 b3 a4"
+    update(mut s, .Key(ui.KeyIn.Enter, ui.Mods { cmd: true }))
+    assert s.docs[0u64].text == "b1 b2 b3 b4" && s.mode == .Edit
+}
+
 test "word wrap breaks at spaces and clicks land in the wrapped row" {
     let text = ""
     for _ in 0..60u64 { text.push("word ") }

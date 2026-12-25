@@ -25,6 +25,7 @@ fn open_path(mut s: State, named: str) needs { std.sys.Fs, std.sys.Clock } {
             show_doc(mut s, path, move text)
             let c = s.cur
             s.docs[c].stamp = Stamp { len: st.len, ns: st.modified.ns }
+            read_rules(mut s, c)
             let lh = line_h(s)
             ensure_ckpts(mut s.docs[c], lh)
             let us = timer.elapsed_ns() / 1000u64
@@ -100,23 +101,29 @@ fn index_files(mut s: State) needs { std.sys.Fs } {
     }
 }
 
-/// Write tab `i`, whatever is on disk.
-fn write_doc(mut s: State, i: u64) needs { std.sys.Fs } {
+/// Write tab `i`, whatever is on disk, tidied first the way `.editorconfig` asks.
+fn write_doc(mut s: State, i: u64) needs { std.sys.Fs, std.sys.Env } {
+    let r = s.docs[i].rules
+    if r.trim || r.last_newline || r.ending != .Keep {
+        let text = tidied(s.docs[i].text, r)
+        swap_text(mut s, i, text)
+    }
     try {
         std.sys.write_text(s.docs[i].path, s.docs[i].text)?
         s.docs[i].stamp = stamp_of(s.docs[i].path)
-        s.docs[i].dirty = false
+        mark_saved(mut s.docs[i])
         s.docs[i].conflict = false
         s.docs[i].gone = false
         s.armed = 0u64
         s.overwrite = 0u64
         s.note = copy_str("saved")
+        config_changed(mut s, i)
     } catch {
         std.sys.IoError { .. } => { s.note = copy_str("save failed") }
     }
 }
 
-fn save(mut s: State) needs { std.sys.Fs } {
+fn save(mut s: State) needs { std.sys.Fs, std.sys.Env } {
     let i = s.cur
     if s.docs[i].path.len() == 0u64 { open_save_as(mut s); return }
     // Someone else's change is only written over on a second press.
@@ -131,7 +138,7 @@ fn save(mut s: State) needs { std.sys.Fs } {
 }
 
 /// Save As, once any replacing has been agreed to (`write_as`).
-fn save_as(mut s: State, chosen: str) needs { std.sys.Fs } {
+fn save_as(mut s: State, chosen: str) needs { std.sys.Fs, std.sys.Env } {
     let i = s.cur
     let path = local_path(s.root, chosen)
     let k: u64 = 0
@@ -143,6 +150,7 @@ fn save_as(mut s: State, chosen: str) needs { std.sys.Fs } {
     s.docs[i].path = move path
     s.docs[i].ckpts.clear()
     s.docs[i].blank = false
+    read_rules(mut s, i)
     write_doc(mut s, i)
 }
 
@@ -181,16 +189,19 @@ fn search_files(mut s: State) needs { std.sys.Fs, std.sys.Clock } {
     s.note = "${s.found.len()} matches in ${ms} ms${more}"
 }
 
-/// Everything the first frame shows: color scheme, sidebar, last tabs and the file or folder
+/// Everything the first frame shows: settings, sidebar, last tabs and the file or folder
 /// named on the command line. `main` runs it before the window opens, so no empty editor
 /// flashes up first.
 fn load_start(mut s: State) needs { std.sys.Fs, std.sys.Env, std.sys.Clock, Win32 } {
-    load_theme(mut s)
+    load_settings(mut s)
+    // Restoring the tabs clears the note, and a mistake in the settings has to be seen.
+    let wrong = copy_str(s.note)
     let p = copy_str(s.open_next)
     if p.len() > 0u64 && is_folder(p) && enter_folder(p) { p = copy_str("") }
     show_folder(mut s)
     restore_session(mut s)
     if p.len() > 0u64 { open_path(mut s, p) }
+    if wrong.len() > 0u64 { s.note = move wrong }
     let c = s.cur
     let lh = line_h(s)
     ensure_ckpts(mut s.docs[c], lh)
@@ -262,24 +273,18 @@ fn perform(mut s: State, mut cmds: ui.Cmds<Msg>, host: u64) needs { std.sys.Fs, 
             // An untitled file has nowhere to go yet.
             if s.request == .PickSave { s.request = .Nothing; open_browser(mut s, .Save) }
         }
+        .Settings => open_settings(mut s)
         .Copy | .Cut => {
-            let a = sel_from(s.docs[i])
-            let b = sel_to(s.docs[i])
-            // With nothing selected, take the whole line.
-            if a == b {
-                let l = line_of(s.docs[i], a)
-                a = s.docs[i].lines[l]
-                b = if l + 1u64 < s.docs[i].lines.len() { s.docs[i].lines[l + 1u64] } else { s.docs[i].text.len() }
-            }
-            if a < b && ui.engine.host_clipboard_write(host, s.docs[i].text[a..b]) && want == .Cut {
-                edit(mut s.docs[i], a, b, "")
+            let rs = taken(s.docs[i])
+            if !rs.is_empty() && ui.engine.host_clipboard_write(host, taken_text(s.docs[i], rs)) && want == .Cut {
+                splice(mut s.docs[i], rs, "")
                 reveal(mut s)
             }
         }
         .Paste => {
             if ui.engine.host_clipboard_read(host) is .Some(t) {
-                if s.mode == .Edit { insert(mut s.docs[i], t); reveal(mut s) }
-                else { s.query.push(t); typed_query(mut s) }
+                if s.mode == .Edit { paste(mut s.docs[i], t); reveal(mut s) }
+                else { type_query(mut s, t) }
                 // A pasted path ending in a slash walks into it.
                 if s.request == .ListDir { s.request = .Nothing; read_entries(mut s); refilter(mut s) }
             }

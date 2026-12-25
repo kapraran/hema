@@ -42,6 +42,8 @@ const ARMED_QUIT: u64 = 18446744073709551615
     /// Make `State.open_next` the open folder.
     SwitchFolder
     Reload, Sync, Reveal, CopyPath
+    /// Open the settings file.
+    Settings
 }
 
 /// What the pointer is over: drives hover highlights and the cursor shape.
@@ -78,6 +80,8 @@ pub enum Msg {
     HScroll(f32)
     /// line, column, shift held, click count
     Click(u64, u64, bool, u32)
+    /// Ctrl+click: line, column
+    AddCursor(u64, u64)
     Drag(u64, u64)
     Release
     Tab(u64)
@@ -145,6 +149,10 @@ pub struct State {
     /// Editor font size in points.
     size: f32 = 13.0
     wrap: bool = false
+    /// Show the minimap.
+    map: bool = true
+    /// The user's settings as last read. What is on screen may differ since.
+    settings: Settings = Settings {}
     /// Line to jump to once the picked file is open (0 = none).
     goto_line: u64 = 0
     /// The text being replaced, while the replacement is typed.
@@ -154,6 +162,10 @@ pub struct State {
     /// Where the find box was opened, and whether its match is still only a preview.
     origin: u64 = 0
     fresh: bool = false
+    /// The box was filled in on opening: typing replaces that text.
+    seeded: bool = false
+    /// What was last looked for, for F3.
+    sought: str = ""
     /// Matches of the find box (counted up to `COUNT_MAX`), and which one is selected (0 = past those).
     matches: u64 = 0
     match_at: u64 = 0

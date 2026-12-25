@@ -62,19 +62,25 @@ fn moved(at: u64, head: u64, old_end: u64, new_end: u64) -> Option<u64> {
     else { .None }
 }
 
-/// Make tab `k` hold `text`, keeping the caret and the view on the same content. Only the part
-/// that differs is replaced, so it is one undo step and lexing restarts no earlier than needed.
+/// Make tab `k` hold `text`, which is what its file holds.
 fn adopt(mut s: State, k: u64, text: str) {
+    swap_text(mut s, k, text)
+    mark_saved(mut s.docs[k])
+}
+
+/// Swap tab `k`'s text for `text`, keeping the caret and the view on the same content. Only the
+/// part that differs is replaced, so it is one undo step and lexing restarts no earlier than needed.
+fn swap_text(mut s: State, k: u64, text: str) {
     let head = shared_head(s.docs[k].text, text)
     let tail = shared_tail(s.docs[k].text, text, head)
     let old_end = s.docs[k].text.len() - tail
     let new_end = text.len() - tail
-    if head == old_end && head == new_end { s.docs[k].dirty = false; return }
+    if head == old_end && head == new_end { return }
 
     let lh = line_h(s)
     let caret = s.docs[k].caret
     let line = line_of(s.docs[k], caret)
-    let col = column(s.docs[k].text, s.docs[k].lines[line], caret)
+    let col = column(s.docs[k].text, s.docs[k].lines[line], caret, s.docs[k].tab)
     let anchor = s.docs[k].anchor
     let first = (s.docs[k].top / lh).to_u64()
     let changed_at = line_of(s.docs[k], head)
@@ -85,8 +91,7 @@ fn adopt(mut s: State, k: u64, text: str) {
         edit(mut s.docs[k], head, old_end, text[head..new_end])
     } else {
         apply(mut s.docs[k], head, old_end - head, text[head..new_end])
-        s.docs[k].undo.clear()
-        s.docs[k].redo.clear()
+        forget_steps(mut s.docs[k])
     }
 
     let to = match moved(caret, head, old_end, new_end) {
@@ -104,7 +109,6 @@ fn adopt(mut s: State, k: u64, text: str) {
     }
     let last = s.docs[k].lines.len() - 1u64
     s.docs[k].top = std.f32.min(s.docs[k].top, last.to_f32() * lh)
-    s.docs[k].dirty = false
 }
 
 /// Re-read tab `k`. False when the file could not be read just now (it may be mid-write).
@@ -129,7 +133,7 @@ fn read_again(mut s: State, k: u64, now: Stamp) -> bool needs { std.sys.Fs } {
 }
 
 /// Bring every tab in line with its file.
-fn sync_disk(mut s: State) needs { std.sys.Fs } {
+fn sync_disk(mut s: State) needs { std.sys.Fs, std.sys.Env } {
     let k: u64 = 0
     while k < s.docs.len() {
         if s.docs[k].path.len() > 0u64 {
@@ -146,6 +150,7 @@ fn sync_disk(mut s: State) needs { std.sys.Fs } {
                         s.docs[k].stamp = now
                     } else if read_again(mut s, k, now) {
                         s.note = "${base_name(s.docs[k].path)} reloaded from disk"
+                        config_changed(mut s, k)
                     }
                 }
             }
@@ -155,10 +160,14 @@ fn sync_disk(mut s: State) needs { std.sys.Fs } {
 }
 
 /// Throw the tab's edits away for what is on disk. Undo brings them back.
-fn reload(mut s: State) needs { std.sys.Fs } {
+fn reload(mut s: State) needs { std.sys.Fs, std.sys.Env } {
     let i = s.cur
     if s.docs[i].path.len() == 0u64 { return }
     let now = stamp_of(s.docs[i].path)
     if now == (Stamp {}) { s.note = copy_str("there is no file on disk to reload") }
-    else if read_again(mut s, i, now) { s.docs[i].gone = false; s.note = copy_str("reloaded from disk") }
+    else if read_again(mut s, i, now) {
+        s.docs[i].gone = false
+        s.note = copy_str("reloaded from disk")
+        config_changed(mut s, i)
+    }
 }

@@ -99,6 +99,7 @@ fn verdict(s: State) -> str {
     if s.query.len() == 0u64 { return copy_str("") }
     if s.mode == .Find {
         if s.matches == 0u64 { copy_str("No matches") }
+        else if s.match_at == 0u64 && s.matches < COUNT_MAX { "${s.matches} match${if s.matches == 1u64 { "" } else { "es" }}" }
         else if s.matches >= COUNT_MAX { if s.match_at > 0u64 { "${s.match_at} of ${COUNT_MAX}+" } else { "${COUNT_MAX}+ matches" } }
         else { "${s.match_at} of ${s.matches}" }
     } else if s.mode == .Search && s.hits.is_empty() { copy_str("Enter to search") }
@@ -125,8 +126,10 @@ fn paint_prompt(mut v: ui.View<Msg>, s: State) {
     let room = std.f32.max(wide - x - word_w - 32.0, 20.0)
     label(mut v, word, wide - word_w - 18.0, 0.0, word_w + 8.0, PAL_HEAD, ink(dimmed(th)), sans())
     if s.query.len() == 0u64 { label(mut v, invitation(s.mode), x + 6.0, 0.0, room, PAL_HEAD, ink(faint(th)), big) }
-    label(mut v, s.query, x, 0.0, room, PAL_HEAD, ink(th.fg), big)
     let typed_w = std.f32.min(v.measure_text(s.query, big), room)
+    // Text the box came with is shown selected: typing replaces it.
+    if s.seeded { round_fill(mut v, x - 2.0, PAL_HEAD / 2.0 - 10.0, typed_w + 4.0, 20.0, 3.0, ink(th.sel)) }
+    label(mut v, s.query, x, 0.0, room, PAL_HEAD, ink(th.fg), big)
     fill(mut v, x + typed_w + 1.0, PAL_HEAD / 2.0 - 9.0, 2.0, 18.0, ink(th.accent))
     let k: u64 = 0
     while k < rows {

@@ -110,6 +110,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                     .Down { clicks, .. } => {
                         if on_row { .Send(.Pick(row)) }
                         else if on_panel { .Take }
+                        else if ev.mods.cmd { .Send(.AddCursor(line, col)) }
                         else { .Send(.Click(line, col, ev.mods.shift, clicks)) }
                     }
                     .Move => {
@@ -137,19 +138,21 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                     _ => .Pass
                 }
             })
-            v.col("map", ui.Box { w: .Fixed(MAP_W), h: .Fill, style: area }) { mut v => paint_map(mut v, s, height) }
-            v.on_input(|move ev| match ev.kind {
-                .Down { .. } => .Send(.MapDown(ev.y, map_line))
-                .Move => {
-                    if map_grab { .Send(.MapDrag(ev.y)) }
-                    else if zone != .Map { .Send(.Over(.Map)) }
-                    else { .Pass }
-                }
-                .Leave => if zone != .Nowhere { .Send(.Over(.Nowhere)) } else { .Pass }
-                .Up { .. } | .Cancel => .Send(.Release)
-                .Wheel { dy, precise, .. } => .Send(.Wheel(wheel(dy, precise)))
-                _ => .Pass
-            })
+            if s.map {
+                v.col("map", ui.Box { w: .Fixed(MAP_W), h: .Fill, style: area }) { mut v => paint_map(mut v, s, height) }
+                v.on_input(|move ev| match ev.kind {
+                    .Down { .. } => .Send(.MapDown(ev.y, map_line))
+                    .Move => {
+                        if map_grab { .Send(.MapDrag(ev.y)) }
+                        else if zone != .Map { .Send(.Over(.Map)) }
+                        else { .Pass }
+                    }
+                    .Leave => if zone != .Nowhere { .Send(.Over(.Nowhere)) } else { .Pass }
+                    .Up { .. } | .Cancel => .Send(.Release)
+                    .Wheel { dy, precise, .. } => .Send(.Wheel(wheel(dy, precise)))
+                    _ => .Pass
+                })
+            }
         }
         v.col("status", ui.Box { h: .Fixed(STATUS_H), style: chrome }) { mut v => paint_status(mut v, s, width) }
     }

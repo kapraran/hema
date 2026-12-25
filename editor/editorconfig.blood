@@ -1,0 +1,356 @@
+namespace aima
+
+// `.editorconfig` (https://editorconfig.org): what a project says about indentation, line endings
+// and trailing space. Also which indentation a file already uses, and tidying a text for saving.
+
+@derive(Copy, Eq) pub enum Style { Unsaid, Tabs, Spaces }
+@derive(Copy, Eq) pub enum Ending { Keep, Lf, Crlf }
+
+/// What the files say about one path. Zero, false, `.Unsaid` and `.Keep` mean nothing was said.
+@derive(Copy, Eq) pub struct Rules {
+    pub style: Style = .Unsaid
+    pub size: u64 = 0
+    pub tab: u64 = 0
+    pub ending: Ending = .Keep
+    pub trim: bool = false
+    pub last_newline: bool = false
+}
+
+const TAB_MAX: u64 = 16
+/// A bigger `.editorconfig` is ignored.
+const CONFIG_MAX: u64 = 65536
+
+// ---- glob -------------------------------------------------------------------
+
+/// Steps one name may take to match, so that a hostile pattern can't hang Aima.
+const GLOB_FUEL: u64 = 20000
+
+/// Whether the section `pattern` covers `path`, which is relative to the config's folder.
+fn covers(pattern: str, path: str) -> bool {
+    let fuel = GLOB_FUEL
+    // Without a slash the pattern is about names in any folder.
+    if !pattern.contains("/") { return glob(pattern, base_name(path), mut fuel) }
+    glob(if pattern.starts_with("/") { pattern[1u64..pattern.len()] } else { pattern[0u64..pattern.len()] }, path, mut fuel)
+}
+
+/// `*` stops at a slash, `**` does not; also `?`, `[abc]`, `[!a-z]`, `{js,go}` and `{1..9}`.
+fn glob(p: str, t: str, mut fuel: u64) -> bool {
+    if fuel == 0u64 { return false }
+    fuel -= 1u64
+    if p.len() == 0u64 { return t.len() == 0u64 }
+    let c = p.byte(0u64)
+    if c == '*' {
+        let deep = p.len() > 1u64 && p.byte(1u64) == '*'
+        let rest = copy_str(p[if deep { 2u64 } else { 1u64 }..p.len()])
+        // "a/**/b" is also "a/b".
+        if deep && rest.starts_with("/") && glob(rest[1u64..rest.len()], t, mut fuel) { return true }
+        let i: u64 = 0
+        loop {
+            if (i == t.len() || !is_cont(t.byte(i))) && glob(rest, t[i..t.len()], mut fuel) { return true }
+            if i == t.len() || (!deep && t.byte(i) == '/') { return false }
+            i += 1u64
+        }
+    }
+    if c == '{' {
+        let end = closing(p)
+        if end < p.len() {
+            let inner = copy_str(p[1u64..end])
+            let rest = copy_str(p[end + 1u64..p.len()])
+            let parts = choices(inner)
+            if parts.len() > 1u64 {
+                for one in parts { if glob("${one}${rest}", t, mut fuel) { return true } }
+                return false
+            }
+            if number_range(inner) is .Some(r) { return glob_number(r, rest, t, mut fuel) }
+        }
+    }
+    if t.len() == 0u64 { return false }
+    let next = next_char(t, 0u64)
+    if c == '?' { return t.byte(0u64) != '/' && glob(p[1u64..p.len()], t[next..t.len()], mut fuel) }
+    if c == '[' {
+        let end: u64 = 1
+        while end < p.len() && (p.byte(end) != ']' || end == 1u64) { end += 1u64 }
+        if end < p.len() {
+            return t.byte(0u64) != '/' && in_class(p[1u64..end], t.byte(0u64)) && glob(p[end + 1u64..p.len()], t[next..t.len()], mut fuel)
+        }
+    }
+    let skip: u64 = if c == '\\' && p.len() > 1u64 { 1u64 } else { 0u64 }
+    if p.byte(skip) != t.byte(0u64) { return false }
+    // The rest of a character of several bytes.
+    let k: u64 = 1
+    while k < next && skip + k < p.len() && p.byte(skip + k) == t.byte(k) { k += 1u64 }
+    k == next && glob(p[skip + k..p.len()], t[next..t.len()], mut fuel)
+}
+
+fn in_class(set: str, c: u8) -> bool {
+    let flip = set.starts_with("!") || set.starts_with("^")
+    let i: u64 = if flip { 1u64 } else { 0u64 }
+    let hit = false
+    while i < set.len() {
+        if i + 2u64 < set.len() && set.byte(i + 1u64) == '-' {
+            if c >= set.byte(i) && c <= set.byte(i + 2u64) { hit = true }
+            i += 3u64
+        } else {
+            if set.byte(i) == c { hit = true }
+            i += 1u64
+        }
+    }
+    hit != flip
+}
+
+/// Where the brace opened at 0 closes, or the length of `p`.
+fn closing(p: str) -> u64 {
+    let depth: u64 = 0
+    let i: u64 = 0
+    while i < p.len() {
+        let c = p.byte(i)
+        if c == '\\' { i += 1u64 }
+        else if c == '{' { depth += 1u64 }
+        else if c == '}' { depth -= 1u64; if depth == 0u64 { return i } }
+        i += 1u64
+    }
+    p.len()
+}
+
+/// The parts between the commas that are not inside a nested brace.
+fn choices(inner: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let depth: u64 = 0
+    let a: u64 = 0
+    let i: u64 = 0
+    while i < inner.len() {
+        let c = inner.byte(i)
+        if c == '{' { depth += 1u64 }
+        else if c == '}' && depth > 0u64 { depth -= 1u64 }
+        else if c == ',' && depth == 0u64 { out.push(copy_str(inner[a..i])); a = i + 1u64 }
+        i += 1u64
+    }
+    out.push(copy_str(inner[a..inner.len()]))
+    out
+}
+
+/// `{3..12}`, as its two ends in order.
+fn number_range(inner: str) -> Option<[i64; 2]> {
+    let ends = inner.split("..")
+    if ends.len() != 2u64 { return .None }
+    try {
+        let a = std.num.parse_i64(ends[0u64])?
+        let b = std.num.parse_i64(ends[1u64])?
+        .Some([std.num.min(a, b), std.num.max(a, b)])
+    } catch {
+        std.Malformed { .. } => .None
+        std.Overflow { .. } => .None
+    }
+}
+
+fn glob_number(r: [i64; 2], rest: str, t: str, mut fuel: u64) -> bool {
+    let i: u64 = if t.starts_with("-") { 1u64 } else { 0u64 }
+    while i < t.len() && t.byte(i) >= '0' && t.byte(i) <= '9' { i += 1u64 }
+    try {
+        let n = std.num.parse_i64(t[0u64..i])?
+        n >= r[0u64] && n <= r[1u64] && glob(rest, t[i..t.len()], mut fuel)
+    } catch {
+        std.Malformed { .. } => false
+        std.Overflow { .. } => false
+    }
+}
+
+// ---- reading ----------------------------------------------------------------
+
+fn lowered(t: str) -> str {
+    let out = ""
+    let a: u64 = 0
+    let i: u64 = 0
+    while i < t.len() {
+        let c = t.byte(i)
+        if c >= 'A' && c <= 'Z' {
+            out.push(t[a..i])
+            out.push(ALPHABET[(c - 'A').to_u64()..(c - 'A').to_u64() + 1u64])
+            a = i + 1u64
+        }
+        i += 1u64
+    }
+    out.push(t[a..t.len()])
+    out
+}
+
+const ALPHABET: str = "abcdefghijklmnopqrstuvwxyz"
+
+/// A `key = value` line, in lower case.
+fn setting(line: str) -> Option<[str; 2]> {
+    let i: u64 = 0
+    while i < line.len() && line.byte(i) != '=' && line.byte(i) != ':' { i += 1u64 }
+    if i == line.len() { return .None }
+    .Some([lowered(line[0u64..i].trim()), lowered(line[i + 1u64..line.len()].trim())])
+}
+
+fn is_remark(line: str) -> bool { line.len() == 0u64 || line.byte(0u64) == '#' || line.byte(0u64) == ';' }
+
+/// `root = true` above the first section: folders further up have no say.
+fn is_root(text: str) -> bool {
+    for raw in text.lines() {
+        let line = raw.trim()
+        if is_remark(line) { continue }
+        if line.byte(0u64) == '[' { return false }
+        if setting(line) is .Some(kv) && kv[0u64] == "root" { return kv[1u64] == "true" }
+    }
+    false
+}
+
+fn small_number(t: str) -> u64 {
+    let n: u64 = 0
+    let i: u64 = 0
+    while i < t.len() {
+        if t.byte(i) < '0' || t.byte(i) > '9' || n > 1000u64 { return 0u64 }
+        n = n * 10u64 + (t.byte(i) - '0').to_u64()
+        i += 1u64
+    }
+    std.num.min(n, TAB_MAX)
+}
+
+/// Lay what `text` says about `path` over `r`. Later sections win.
+fn apply_config(text: str, path: str, mut r: Rules) {
+    let on = false
+    for raw in text.lines() {
+        let line = raw.trim()
+        if is_remark(line) { continue }
+        if line.byte(0u64) == '[' {
+            on = line.ends_with("]") && covers(line[1u64..line.len() - 1u64], path)
+            continue
+        }
+        if !on { continue }
+        if setting(line) is .Some(kv) {
+            let key = kv[0u64]
+            let value = kv[1u64]
+            if key == "indent_style" { r.style = if value == "tab" { .Tabs } else if value == "space" { .Spaces } else { .Unsaid } }
+            // "tab" means as wide as a tab, which is what 0 falls back to.
+            else if key == "indent_size" { r.size = small_number(value) }
+            else if key == "tab_width" { r.tab = small_number(value) }
+            else if key == "end_of_line" { r.ending = if value == "lf" { .Lf } else if value == "crlf" { .Crlf } else { .Keep } }
+            else if key == "trim_trailing_whitespace" { r.trim = value == "true" }
+            else if key == "insert_final_newline" { r.last_newline = value == "true" }
+        }
+    }
+}
+
+/// Everything the `.editorconfig` files above `path` (absolute, forward slashes) say about it.
+fn rules_for(path: str) -> Rules needs { std.sys.Fs } {
+    let texts: Vec<str> = []
+    let folders: Vec<str> = []
+    let dir = parent_of(path)
+    loop {
+        let file = join_dir(dir, ".editorconfig")
+        let st = stamp_of(file)
+        if st.len > 0u64 && st.len <= CONFIG_MAX {
+            try {
+                let text = std.sys.Fs.read_text(file)?
+                let last = is_root(text)
+                texts.push(move text)
+                folders.push(copy_str(dir))
+                if last { break }
+            } catch {
+                // Unreadable is the same as not there.
+                std.sys.IoError { .. } => {}
+                std.Malformed { .. } => {}
+            }
+        }
+        let up = parent_of(dir)
+        if up == dir { break }
+        dir = move up
+    }
+    // The nearest file has the last word.
+    let r = Rules {}
+    let k = texts.len()
+    while k > 0u64 {
+        k -= 1u64
+        let skip = folders[k].len() + if folders[k].ends_with("/") { 0u64 } else { 1u64 }
+        apply_config(texts[k], path[skip..path.len()], mut r)
+    }
+    r
+}
+
+// ---- indentation ------------------------------------------------------------
+
+/// Lines looked at to tell a file's indentation.
+const SAMPLE_LINES: u64 = 2000
+
+/// The indent step a file already uses: 0 for tabs, else spaces. `.None` when nothing is indented.
+fn found_unit(d: Doc) -> Option<u64> {
+    let tabs: u64 = 0
+    let spaced: u64 = 0
+    // How often a line goes in by 2, 3, ... 8 spaces more than the one before.
+    let steps: Vec<u64> = []
+    for _ in 0..9u64 { steps.push(0u64) }
+    let before: u64 = 0
+    let l: u64 = 0
+    while l < d.lines.len() && l < SAMPLE_LINES {
+        let a = d.lines[l]
+        let e = line_end(d, l)
+        l += 1u64
+        if a == e { continue }
+        if d.text.byte(a) == 9u8 { tabs += 1u64; before = 0u64; continue }
+        let i = a
+        while i < e && i - a < 200u64 && d.text.byte(i) == 32u8 { i += 1u64 }
+        if i == e { continue }
+        let n = i - a
+        // " * " inside a block comment is no indentation.
+        if d.text.byte(i) == '*' { continue }
+        if n > 1u64 { spaced += 1u64 }
+        if n > before + 1u64 && n - before <= 8u64 { steps[n - before] += 1u64 }
+        before = n
+    }
+    if tabs == 0u64 && spaced == 0u64 { return .None }
+    if tabs >= spaced { return .Some(0u64) }
+    let best: u64 = 0
+    let k: u64 = 2
+    while k <= 8u64 {
+        if steps[k] > 0u64 && (best == 0u64 || steps[k] > steps[best]) { best = k }
+        k += 1u64
+    }
+    if best == 0u64 { .None } else { .Some(best) }
+}
+
+/// Settle how `d` indents: `.editorconfig`, then what the file does, then the user's settings.
+fn fit_indent(mut d: Doc, set: Settings) {
+    let r = d.rules
+    let found = found_unit(d)
+    d.tab = if r.tab > 0u64 { r.tab } else if r.size > 0u64 { r.size } else { set.tab_size }
+    let spaces = if r.size > 0u64 { r.size }
+        else if found is .Some(n) && n > 0u64 { n }
+        else { d.tab }
+    d.unit = match r.style {
+        .Tabs => 0u64
+        .Spaces => spaces
+        .Unsaid => match found {
+            .Some(n) => if n == 0u64 { 0u64 } else { spaces }
+            .None => if set.insert_spaces { spaces } else { 0u64 }
+        }
+    }
+}
+
+// ---- saving -----------------------------------------------------------------
+
+/// `text` as `r` wants it on disk: line endings, trailing space, a newline at the end.
+fn tidied(text: str, r: Rules) -> str {
+    let n = text.len()
+    let out = std.text.with_capacity(n + 2u64)
+    let crlf = false
+    let i: u64 = 0
+    while i < n {
+        let nl = std.bytes.find_byte(text, i, n, 10u8)
+        let ended = nl < n
+        let e = nl
+        let cr = ended && e > i && text.byte(e - 1u64) == 13u8
+        if cr { e -= 1u64 }
+        if ended { crlf = if r.ending == .Keep { cr } else { r.ending == .Crlf } }
+        if r.trim { while e > i && (text.byte(e - 1u64) == 32u8 || text.byte(e - 1u64) == 9u8) { e -= 1u64 } }
+        out.push(text[i..e])
+        if ended { out.push(if crlf { "\r\n" } else { "\n" }) }
+        i = if ended { nl + 1u64 } else { n }
+    }
+    // The last line's ending follows the one before it.
+    if r.last_newline && out.len() > 0u64 && !out.ends_with("\n") {
+        out.push(if crlf || r.ending == .Crlf { "\r\n" } else { "\n" })
+    }
+    out
+}

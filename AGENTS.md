@@ -54,8 +54,8 @@ Every file is `namespace aima`; folders are only for people. `*_tests.blood` sit
 | Where | What |
 |---|---|
 | `main.blood` | `main`, the window loop, the window title |
-| `app/` | `state` (State, Msg, sizes), `update` (the only place messages change state), `keys`, `tabs` (and discard confirmation), `palette`, `scroll`, `layout` (geometry, word wrap), `files` (`load_start`; `perform`: disk, clipboard, window), `session`, `disk` (tabs follow their files), `folder` (open folder, tree), `browse` (Open/Save As picker), `menu`, `watch` (Win32: folder watch, right button, Explorer), `snap` (no fade-in, title bar colours, window icon) |
-| `editor/` | `doc` (text, line index, lex checkpoints), `edit`, `cursors`, `find`, `symbols`, `complete` |
+| `app/` | `state` (State, Msg, sizes), `update` (the only place messages change state), `keys`, `tabs` (and discard confirmation), `palette`, `scroll`, `layout` (geometry, word wrap), `settings` (`.aima.json`, applying `.editorconfig` to tabs), `files` (`load_start`; `perform`: disk, clipboard, window), `session`, `disk` (tabs follow their files), `folder` (open folder, tree), `browse` (Open/Save As picker), `menu`, `watch` (Win32: folder watch, right button, Explorer), `snap` (no fade-in, title bar colours, window icon) |
+| `editor/` | `doc` (text, line index, lex checkpoints), `edit`, `cursors`, `editorconfig` (rules, globs, found indentation, tidying on save), `find`, `symbols`, `complete` |
 | `lang/` | `highlight` (Lang, lex_line, Go and Markdown), `scanners` (other languages) |
 | `view/` | `draw` (layout and input), `paint` (primitives), `code` (editor and welcome), `tabs` (the top bar), `menu`, `sidebar`, `minimap`, `status`, `prompt`, `theme` (schemes and derived tones) |
 | `assets/` | `aima.ico`, and `make-icon.ps1` which draws it; `build.ps1` puts it in the exe |
@@ -104,7 +104,15 @@ Every file is `namespace aima`; folders are only for people. `*_tests.blood` sit
 
 - Unsaved work is never dropped on one press. `State.armed` names what was warned about (a tab, or quitting); typing,
   any chord other than close/quit, and clicking elsewhere withdraw it. The window's X goes through `sh.on_close`.
-- The theme name is remembered in `%USERPROFILE%\.aima-theme`, the open tabs in `.aima-session` in the folder Aima
+- The user's settings are `%USERPROFILE%\.aima.json`: JSON with comments and trailing commas (`plain_json` blanks them,
+  keeping offsets). Choosing a theme rewrites only that value; the rest of the file is the user's. The old `.aima-theme`
+  is still read when there is no settings file. Saving settings applies only what changed, so a zoom survives.
+- Indentation: `.editorconfig`, then what the file does, then the settings (`fit_indent`). Both config files are read
+  only when a file is opened, saved or changed on disk, never while drawing.
+- Undo takes a word at a time (`Doc.run`). Each text has an id, and a tab is unsaved when its id is not the saved one:
+  use `mark_saved`, don't set `dirty`.
+- Inner drawing loops read the tab width and the text's bytes into locals first: looking them up per character cost 3%.
+- The open tabs are remembered in `.aima-session` in the folder Aima
   is run in. To try the app without touching the user's theme, start it with another `USERPROFILE`.
 - "Blood" is scheme 0 and the default.
 - A clean tab always shows the file as it is on disk. Unsaved edits are never replaced: the tab is flagged, and

@@ -1,0 +1,96 @@
+namespace aima
+
+test "section patterns cover the names they should" {
+    assert covers("*", "src/a.js")
+    assert covers("*.js", "src/deep/a.js") && !covers("*.js", "a.json")
+    assert covers("*.{js,ts}", "a.ts") && !covers("*.{js,ts}", "a.go")
+    assert covers("{package.json,*.{yml,yaml}}", "ci/x.yaml")
+    assert covers("src/*.go", "src/a.go") && !covers("src/*.go", "src/deep/a.go")
+    assert covers("src/**.go", "src/deep/a.go")
+    assert covers("/a.go", "a.go") && !covers("/a.go", "src/a.go")
+    assert covers("src/**/a.go", "src/a.go") && covers("src/**/a.go", "src/x/y/a.go")
+    assert covers("[Mm]akefile", "Makefile") && !covers("[!Mm]akefile", "Makefile")
+    assert covers("v{1..12}.md", "v7.md") && !covers("v{1..12}.md", "v13.md")
+    assert covers("?.md", "é.md") && covers("é*.md", "éa.md")
+    assert covers("{a}.md", "{a}.md")
+}
+
+test "a hostile pattern gives up instead of hanging" {
+    let p = ""
+    for _ in 0..40u64 { p.push("*a") }
+    let t = ""
+    for _ in 0..200u64 { t.push("a") }
+    t.push("b")
+    assert !covers(p, t)
+}
+
+test "later sections win, and unset takes a rule back" {
+    let r = Rules {}
+    let text = "root = true\n[*]\nindent_style = Space\nindent_size = 2\nend_of_line = crlf\ntrim_trailing_whitespace = true\n; note\n[*.md]\ntrim_trailing_whitespace = false\n[Makefile]\nindent_style = tab\nindent_size = unset\ntab_width = 8\n"
+    assert is_root(text) && !is_root("[*]\nroot = true\n")
+    apply_config(text, "a.md", mut r)
+    assert r == (Rules { style: .Spaces, size: 2u64, ending: .Crlf })
+    let m = Rules {}
+    apply_config(text, "sub/Makefile", mut m)
+    assert m.style == .Tabs && m.size == 0u64 && m.tab == 8u64 && m.trim
+}
+
+test "a file's own indentation is found" {
+    assert found_unit(new_doc("a.js", "a {\n  b {\n    c\n  }\n}\n")) == .Some(2u64)
+    assert found_unit(new_doc("a.py", "a:\n    b:\n        c\n    d\n")) == .Some(4u64)
+    assert found_unit(new_doc("a.go", "a {\n\tb\n}\n")) == .Some(0u64)
+    assert found_unit(new_doc("a.js", "/**\n * one\n * two\n */\na\n")) == .None
+}
+
+test "indentation comes from .editorconfig, then the file, then the settings" {
+    let two = Settings { tab_size: 2u64, insert_spaces: true }
+    let d = new_doc("a.js", "a\n")
+    fit_indent(mut d, two)
+    assert d.unit == 2u64 && d.tab == 2u64
+    d = new_doc("a.js", "a {\n    b\n}\n")
+    fit_indent(mut d, two)
+    assert d.unit == 4u64
+    d.rules = Rules { style: .Tabs, tab: 8u64 }
+    fit_indent(mut d, two)
+    assert d.unit == 0u64 && d.tab == 8u64
+}
+
+test "tidying a text for saving" {
+    let all = Rules { trim: true, last_newline: true }
+    assert tidied("a  \r\nb\t\r\nc ", all) == "a\r\nb\r\nc\r\n"
+    assert tidied("a\nb\n", all) == "a\nb\n"
+    assert tidied("", all) == ""
+    assert tidied("a \r\nb\nc", Rules { ending: .Lf }) == "a \nb\nc"
+    assert tidied("a\nb\r\n", Rules { ending: .Crlf }) == "a\r\nb\r\n"
+}
+
+test "config files are read from disk, nearest last, and applied on save" {
+    provide { std.sys.Host } { on_disk()? }
+}
+
+fn on_disk() needs { std.sys.Env, std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, std.Malformed } {
+    let dir = std.r#test.TempDir.with_prefix("aima")?
+    defer std.r#test.TempDir.close(move dir) catch {
+        std.sys.IoError { .. } => {}
+    }
+    let root = slashes(dir.path())
+    std.sys.Fs.make_dir_all("${root}/sub")?
+    std.sys.write_text("${root}/.editorconfig", "root = true\n[*]\nindent_style = space\nindent_size = 8\ninsert_final_newline = true\n")?
+    std.sys.write_text("${root}/sub/.editorconfig", "[*.js]\nindent_size = 2\ntrim_trailing_whitespace = true\n")?
+    std.sys.write_text("${root}/sub/a.js", "one")?
+    let s = new_state()
+    open_path(mut s, "${root}/sub/a.js")
+    assert s.docs[0u64].unit == 2u64
+    s.docs[0u64].caret = 3u64
+    s.docs[0u64].anchor = 3u64
+    update(mut s, .Typed("  "))
+    save(mut s)
+    assert std.sys.Fs.read_text("${root}/sub/a.js")? == "one\n"
+    assert !s.docs[0u64].dirty && s.docs[0u64].text == "one\n"
+
+    // Saving a config from Aima reaches the open tabs.
+    open_path(mut s, "${root}/sub/.editorconfig")
+    adopt(mut s, 1u64, "[*.js]\nindent_size = 3\n")
+    save(mut s)
+    assert s.docs[0u64].unit == 3u64
+}

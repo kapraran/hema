@@ -30,9 +30,11 @@ fn paint_map(mut v: ui.View<Msg>, s: State, height: f32) {
         let a = s.docs[n].lines[l]
         let e = std.num.min(line_end(s.docs[n], l), a + 68u64)
         let i = a
+        let tab = s.docs[n].tab
+        let bytes: [u8] = s.docs[n].text
         let indent: u64 = 0
-        while i < e && (s.docs[n].text.byte(i) == 9u8 || s.docs[n].text.byte(i) == 32u8) {
-            indent += if s.docs[n].text.byte(i) == 9u8 { 4u64 } else { 1u64 }
+        while i < e && (bytes[i] == 9u8 || bytes[i] == 32u8) {
+            indent += if bytes[i] == 9u8 { tab } else { 1u64 }
             i += 1u64
         }
         if i < e {

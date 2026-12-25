@@ -1,0 +1,59 @@
+namespace aima
+
+const SAMPLE: str = "{
+  // é: a comment, with \"quotes\" and a } brace
+  \"theme\": /* the best */ \"nord\", // http://x
+  \"font_size\": 15.5,
+  \"tab_size\": 2, /* two
+  lines */
+  \"insert_spaces\": true,
+  \"url\": \"http://not/a//comment, }\",
+}
+"
+
+test "settings allow comments and trailing commas" {
+    let set = Settings {}
+    assert read_settings(SAMPLE, mut set) == ""
+    assert set.theme == "nord" && set.font_size == 15.5 && set.tab_size == 2u64 && set.insert_spaces
+    assert set.sidebar && set.minimap && !set.word_wrap
+    assert plain_json(SAMPLE).len() == SAMPLE.len()
+    assert plain_json("[1, /* x */ ]") == "[1          ]"
+    assert plain_json("{\"a\": \"x\\\"//y\"}") == "{\"a\": \"x\\\"//y\"}"
+    assert read_settings("// nothing yet\n", mut set) == ""
+}
+
+test "a mistake names its line and changes nothing" {
+    let set = Settings { tab_size: 3u64 }
+    assert read_settings("{\n  \"tab_size\": 2\n  \"theme\": \"Nord\"\n}", mut set).contains("line 3")
+    assert read_settings("{\n  // ok\n  \"tab_size\": \"two\"\n}", mut set).contains("line 3")
+    assert read_settings("/* open", mut set) == ""
+    assert set.tab_size == 3u64
+}
+
+test "choosing a theme changes that value and no other byte" {
+    assert with_theme(SAMPLE, "Dracula") == SAMPLE.replace("\"nord\"", "\"Dracula\"")
+    assert with_theme("{ // mine\n  \"tab_size\": 2\n}", "Nord") == "{\n  \"theme\": \"Nord\", // mine\n  \"tab_size\": 2\n}"
+    assert with_theme("{}", "Nord") == "{\n  \"theme\": \"Nord\"}"
+    assert with_theme("{ broken", "Nord") == ""
+}
+
+test "the starting settings file reads back as what is on screen" {
+    let s = new_state()
+    set_size(mut s, 14.0)
+    s.map = false
+    let set = Settings {}
+    assert read_settings(settings_text(s), mut set) == ""
+    assert set.theme == "Blood" && set.font_size == 14.0 && !set.minimap && set.sidebar
+}
+
+test "settings are put to use, and an unrelated change keeps a zoom" {
+    let s = new_state()
+    show_doc(mut s, "a.js", "x\n")
+    use_settings(mut s, Settings { theme: "one light", tab_size: 2u64, insert_spaces: true, minimap: false })
+    assert theme_name(s.theme) == "One Light" && !s.map && s.docs[0u64].unit == 2u64
+    set_size(mut s, 20.0)
+    use_settings(mut s, Settings { theme: "One Light", tab_size: 8u64, insert_spaces: true, minimap: false })
+    assert s.size == 20.0 && s.docs[0u64].unit == 8u64
+    use_settings(mut s, Settings { theme: "No Such" })
+    assert theme_name(s.theme) == "One Light" && s.note.contains("No Such")
+}

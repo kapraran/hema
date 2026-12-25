@@ -25,7 +25,7 @@ fn reveal(mut s: State) {
     if y < s.docs[i].top { s.docs[i].top = y }
     let bottom = y + lh - view_h
     if bottom > s.docs[i].top { s.docs[i].top = bottom }
-    let col = column(s.docs[i].text, s.docs[i].lines[l], s.docs[i].caret)
+    let col = column(s.docs[i].text, s.docs[i].lines[l], s.docs[i].caret, s.docs[i].tab)
     if col < s.docs[i].left { s.docs[i].left = col }
     if col >= s.docs[i].left + cols { s.docs[i].left = col - cols + 1u64 }
 }

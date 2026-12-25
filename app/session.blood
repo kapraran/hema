@@ -1,34 +1,6 @@
 namespace aima
 
-// What is remembered between runs: the color scheme and the open tabs.
-
-/// Where the chosen color scheme is remembered.
-fn theme_file() -> str needs { std.sys.Env } {
-    if std.sys.Env.var("USERPROFILE") is .Some(home) { "${home}/.aima-theme" } else { copy_str(".aima-theme") }
-}
-
-fn load_theme(mut s: State) needs { std.sys.Fs, std.sys.Env } {
-    try {
-        let name = std.sys.Fs.read_text(theme_file())?
-        let k: u64 = 0
-        while k < THEME_COUNT {
-            if theme_name(k) == name { s.theme = k; s.kept = k }
-            k += 1u64
-        }
-    } catch {
-        // No saved choice yet, or an unreadable one: keep the default.
-        std.sys.IoError { .. } => return
-        std.Malformed { .. } => return
-    }
-}
-
-fn save_theme(mut s: State) needs { std.sys.Fs, std.sys.Env } {
-    try {
-        std.sys.write_text(theme_file(), theme_name(s.kept))?
-    } catch {
-        std.sys.IoError { .. } => { s.note = copy_str("could not remember the color scheme") }
-    }
-}
+// The open tabs, remembered between runs.
 
 /// Kept in the folder Aima is run in, so its relative paths stay true.
 const SESSION: str = ".aima-session"

@@ -60,8 +60,8 @@ pub fn update(mut s: State, move msg: Msg) {
         .Window(w, h) => { s.w = w; s.h = h }
         .Typed(t) => {
             close_menu(mut s)
-            if s.mode != .Edit { s.query.push(t); typed_query(mut s) }
-            else { s.armed = 0u64; typed(mut s.docs[i], t); reveal(mut s) }
+            if s.mode != .Edit { type_query(mut s, t) }
+            else { s.armed = 0u64; type_text(mut s.docs[i], t); reveal(mut s) }
         }
         .Key(k, m) => key_press(mut s, k, m)
         .Wheel(dy) => { let y = s.docs[i].top + dy; scroll_to(mut s, y) }
@@ -73,18 +73,28 @@ pub fn update(mut s: State, move msg: Msg) {
             s.dragging = true
             s.refocus = true
             s.docs[i].extra.clear()
+            s.docs[i].run = .Apart
             let p = point(s, l, col)
             s.docs[i].caret = p
             if !shift { s.docs[i].anchor = p }
             if clicks == 2u32 { select_word(mut s.docs[i]) }
             if clicks > 2u32 { select_line(mut s.docs[i]) }
         }
+        .AddCursor(l, col) => {
+            close_palette(mut s)
+            s.armed = 0u64
+            s.refocus = true
+            let p = point(s, l, col)
+            // Dragging on from a new cursor selects with it.
+            let added = toggle_cursor(mut s.docs[i], p)
+            s.dragging = added
+        }
         .Drag(l, col) => {
             let p = point(s, l, col)
             s.docs[i].caret = p
             reveal(mut s)
         }
-        .Release => { s.dragging = false; s.map_grab = false }
+        .Release => { s.dragging = false; s.map_grab = false; tidy_cursors(mut s.docs[i]) }
         .Tab(t) => {
             s.refocus = true
             if t < s.docs.len() { close_palette(mut s); s.armed = 0u64; s.cur = t }

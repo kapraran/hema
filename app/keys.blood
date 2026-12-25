@@ -48,8 +48,8 @@ fn command(mut s: State, key: ui.KeyIn, shift: bool) {
             let n = s.docs.len()
             s.cur = if shift { (i + n - 1u64) % n } else { (i + 1u64) % n }
         }
-        .Left => { let p = word_left(s.docs[i].text, s.docs[i].caret); move_caret(mut s, p, shift) }
-        .Right => { let p = word_right(s.docs[i].text, s.docs[i].caret); move_caret(mut s, p, shift) }
+        .Left => move_all(mut s, .WordLeft, shift)
+        .Right => move_all(mut s, .WordRight, shift)
         .Up => {
             if shift { move_lines(mut s.docs[i], false); reveal(mut s) }
             else { let y = s.docs[i].top - line_h(s); scroll_to(mut s, y) }
@@ -60,47 +60,96 @@ fn command(mut s: State, key: ui.KeyIn, shift: bool) {
         }
         .Backspace => { delete_word(mut s.docs[i], true); reveal(mut s) }
         .Delete => { delete_word(mut s.docs[i], false); reveal(mut s) }
-        .Home => move_caret(mut s, 0u64, shift)
-        .End => { let p = s.docs[i].text.len(); move_caret(mut s, p, shift) }
+        .Home => move_all(mut s, .Top, shift)
+        .End => move_all(mut s, .Bottom, shift)
         _ => return
     }
 }
 
-fn move_caret(mut s: State, to: u64, keep: bool) {
+// ---- moving -----------------------------------------------------------------
+
+/// One way to move a cursor. `Up` and `Down` take a number of lines.
+@derive(Copy, Eq) pub enum Go { Left, Right, WordLeft, WordRight, Up(u64), Down(u64), Home, End, Top, Bottom }
+
+/// Where `go` takes a cursor. `keep` holds the anchor, so the selection grows.
+fn step_cursor(d: Doc, c: Sel, go: Go, keep: bool) -> Sel {
+    let at = c.caret
+    let l = line_of(d, at)
+    let goal = NO_GOAL
+    let to = match go {
+        // Without Shift, a selection folds to the end the key points at.
+        .Left => if !keep && c.anchor != at { low(c) } else { prev_char(d.text, at) }
+        .Right => if !keep && c.anchor != at { high(c) } else { next_char(d.text, at) }
+        .WordLeft => word_left(d.text, at)
+        .WordRight => word_right(d.text, at)
+        .Up(by) => {
+            goal = if c.goal == NO_GOAL { column(d.text, d.lines[l], at, d.tab) } else { c.goal }
+            offset_at(d, if by > l { 0u64 } else { l - by }, goal)
+        }
+        .Down(by) => {
+            goal = if c.goal == NO_GOAL { column(d.text, d.lines[l], at, d.tab) } else { c.goal }
+            offset_at(d, std.num.min(l + by, d.lines.len() - 1u64), goal)
+        }
+        // The first character of the line, and from there column one.
+        .Home => { let text = indent_of(d, l); if at == text { d.lines[l] } else { text } }
+        .End => line_end(d, l)
+        .Top => 0u64
+        .Bottom => d.text.len()
+    }
+    Sel { anchor: if keep { c.anchor } else { to }, caret: to, goal }
+}
+
+/// Move every cursor. Short lines on the way don't lose the column.
+fn move_all(mut s: State, go: Go, keep: bool) {
     let i = s.cur
-    s.docs[i].extra.clear()
-    s.docs[i].caret = to
-    if !keep { s.docs[i].anchor = to }
+    s.docs[i].run = .Apart
+    let main = Sel { anchor: s.docs[i].anchor, caret: s.docs[i].caret, goal: if s.docs[i].caret == s.goal_at { s.goal_col } else { NO_GOAL } }
+    let to = step_cursor(s.docs[i], main, go, keep)
+    s.docs[i].anchor = to.anchor
+    s.docs[i].caret = to.caret
+    s.goal_col = to.goal
+    s.goal_at = if to.goal == NO_GOAL { NO_GOAL } else { to.caret }
+    let k: u64 = 0
+    while k < s.docs[i].extra.len() {
+        let next = step_cursor(s.docs[i], s.docs[i].extra[k], go, keep)
+        s.docs[i].extra[k] = next
+        k += 1u64
+    }
+    tidy_cursors(mut s.docs[i])
     reveal(mut s)
 }
 
-/// Where the caret lands `by` lines away. Short lines on the way don't lose the column.
-fn vertical(mut s: State, down: bool, by: u64) -> u64 {
+/// Ctrl+Alt+Up and Down: another cursor on the line above the first one or below the last.
+fn add_row(mut s: State, down: bool) {
     let i = s.cur
-    let at = s.docs[i].caret
-    let l = line_of(s.docs[i], at)
-    if at != s.goal_at { s.goal_col = column(s.docs[i].text, s.docs[i].lines[l], at) }
-    let last = s.docs[i].lines.len() - 1u64
-    let to = if down { std.num.min(l + by, last) } else if by > l { 0u64 } else { l - by }
-    let p = offset_at(s.docs[i], to, s.goal_col)
+    if s.docs[i].extra.len() >= MAX_CURSORS { return }
+    let main = s.docs[i].caret
+    let edge = main
+    for e in s.docs[i].extra { edge = if down { std.num.max(edge, e.caret) } else { std.num.min(edge, e.caret) } }
+    let l = line_of(s.docs[i], edge)
+    if if down { l + 1u64 >= s.docs[i].lines.len() } else { l == 0u64 } { return }
+    if main != s.goal_at || s.goal_col == NO_GOAL {
+        s.goal_col = column(s.docs[i].text, s.docs[i].lines[line_of(s.docs[i], main)], main, s.docs[i].tab)
+    }
+    let p = offset_at(s.docs[i], if down { l + 1u64 } else { l - 1u64 }, s.goal_col)
+    s.docs[i].run = .Apart
+    s.docs[i].extra.push(Sel { anchor: s.docs[i].anchor, caret: main })
+    s.docs[i].anchor = p
+    s.docs[i].caret = p
     s.goal_at = p
-    p
-}
-
-/// Home goes to the first character of the line, and from there to column one.
-fn home(s: State) -> u64 {
-    let i = s.cur
-    let at = s.docs[i].caret
-    let l = line_of(s.docs[i], at)
-    let text = indent_of(s.docs[i], l)
-    if at == text { s.docs[i].lines[l] } else { text }
+    reveal(mut s)
 }
 
 fn key_press(mut s: State, key: ui.KeyIn, mods: ui.Mods) {
     if s.menu != .Closed && menu_key(mut s, key) { return }
+    if key is .F { n } && n == 3u8 { find_again(mut s, mods.shift); return }
     if s.mode == .Find && mods.shift && key is .Enter { find_step(mut s, true); return }
+    if s.mode == .ReplaceWith && mods.cmd && key is .Enter { replace_rest(mut s); return }
+    if s.mode == .Edit && mods.cmd && mods.opt && key is .Up { add_row(mut s, false); return }
+    if s.mode == .Edit && mods.cmd && mods.opt && key is .Down { add_row(mut s, true); return }
     if s.mode != .Edit && mods.cmd && key is .Backspace {
-        let e = word_left(s.query, s.query.len())
+        let e = if s.seeded { 0u64 } else { word_left(s.query, s.query.len()) }
+        s.seeded = false
         s.query = copy_str(s.query[0u64..e])
         typed_query(mut s)
         return
@@ -114,35 +163,24 @@ fn key_press(mut s: State, key: ui.KeyIn, mods: ui.Mods) {
     let shift = mods.shift
     match key {
         .Escape => { s.docs[i].anchor = at; s.docs[i].extra.clear() }
-        .Left => { let p = prev_char(s.docs[i].text, at); move_caret(mut s, p, shift) }
-        .Right => { let p = next_char(s.docs[i].text, at); move_caret(mut s, p, shift) }
-        .Up => { let p = vertical(mut s, false, 1u64); move_caret(mut s, p, shift) }
-        .Down => { let p = vertical(mut s, true, 1u64); move_caret(mut s, p, shift) }
-        .PageUp => { let by = page(s); let p = vertical(mut s, false, by); move_caret(mut s, p, shift) }
-        .PageDown => { let by = page(s); let p = vertical(mut s, true, by); move_caret(mut s, p, shift) }
-        .Home => { let p = home(s); move_caret(mut s, p, shift) }
-        .End => { let p = line_end(s.docs[i], line_of(s.docs[i], at)); move_caret(mut s, p, shift) }
+        .Left => move_all(mut s, .Left, shift)
+        .Right => move_all(mut s, .Right, shift)
+        .Up => move_all(mut s, .Up(1u64), shift)
+        .Down => move_all(mut s, .Down(1u64), shift)
+        .PageUp => { let by = page(s); move_all(mut s, .Up(by), shift) }
+        .PageDown => { let by = page(s); move_all(mut s, .Down(by), shift) }
+        .Home => move_all(mut s, .Home, shift)
+        .End => move_all(mut s, .End, shift)
         .Enter => { newline(mut s.docs[i]); reveal(mut s) }
         .Tab => {
             let blk = block(s.docs[i])
-            if shift || blk.caret > blk.anchor { indent(mut s.docs[i], shift) }
-            else if !complete(mut s) { insert(mut s.docs[i], "\t") }
+            if shift || (blk.caret > blk.anchor && s.docs[i].extra.is_empty()) { indent(mut s.docs[i], shift) }
+            else if !complete(mut s) { insert_step(mut s.docs[i]) }
             reveal(mut s)
         }
-        .Space => { insert(mut s.docs[i], " "); reveal(mut s) }
-        .Backspace => {
-            if !s.docs[i].extra.is_empty() { let rs = ranges(s.docs[i], -1i32); splice(mut s.docs[i], rs, "") }
-            else if s.docs[i].anchor != at { insert(mut s.docs[i], "") }
-            else if in_empty_pair(s.docs[i]) { edit(mut s.docs[i], at - 1u64, at + 1u64, "") }
-            else if at > 0u64 { let p = prev_char(s.docs[i].text, at); edit(mut s.docs[i], p, at, "") }
-            reveal(mut s)
-        }
-        .Delete => {
-            if !s.docs[i].extra.is_empty() { let rs = ranges(s.docs[i], 1i32); splice(mut s.docs[i], rs, "") }
-            else if s.docs[i].anchor != at { insert(mut s.docs[i], "") }
-            else if at < s.docs[i].text.len() { let p = next_char(s.docs[i].text, at); edit(mut s.docs[i], at, p, "") }
-            reveal(mut s)
-        }
+        .Space => { type_text(mut s.docs[i], " "); reveal(mut s) }
+        .Backspace => { backspace(mut s.docs[i]); reveal(mut s) }
+        .Delete => { delete_ahead(mut s.docs[i]); reveal(mut s) }
         _ => return
     }
 }

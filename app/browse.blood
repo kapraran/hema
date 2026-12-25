@@ -139,7 +139,7 @@ fn browse_submit(mut s: State) {
 }
 
 /// Write the current tab where Save As points, asking before replacing another file.
-fn write_as(mut s: State, path: str) needs { std.sys.Fs } {
+fn write_as(mut s: State, path: str) needs { std.sys.Fs, std.sys.Env } {
     let i = s.cur
     if stamp_of(path) != (Stamp {}) && local_path(s.root, path) != s.docs[i].path && s.confirm != path {
         s.confirm = copy_str(path)

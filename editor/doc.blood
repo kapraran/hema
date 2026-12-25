@@ -10,7 +10,14 @@ pub struct Change {
     at: u64
     old: str
     new: str
+    /// Names the text this change leads to.
+    id: u64
 }
+
+/// What the last edit was. Edits of one kind in a row are one undo step.
+@derive(Copy, Eq) pub enum Run { Apart, Typing, Deleting }
+/// Longest text one undo step grows to by joining.
+const JOIN_MAX: u64 = 1048576
 
 pub struct Doc {
     path: str
@@ -35,6 +42,18 @@ pub struct Doc {
     blank: bool = false
     undo: Vec<Change> = []
     redo: Vec<Change> = []
+    /// The run going on, and the one that was before the last edit.
+    run: Run = .Apart
+    was: Run = .Apart
+    /// The last name given to a text, the oldest one undo reaches, and the one on disk.
+    ids: u64 = 0
+    base: u64 = 0
+    saved: u64 = 0
+    /// Columns a tab spans, and spaces per indent step (0 indents with tabs).
+    tab: u64 = 4
+    unit: u64 = 0
+    /// What `.editorconfig` says about this file.
+    rules: Rules = Rules {}
 }
 
 fn copy_str(a: str) -> str {
@@ -130,14 +149,14 @@ fn indent_of(d: Doc, l: u64) -> u64 {
 }
 
 /// Visual column reached at byte `at`, given that byte `from` sits at column `col`.
-/// Tabs stop every 4. Lets a painter walk a line once instead of rescanning it.
-fn column_from(t: str, from: u64, at: u64, col: u64) -> u64 {
+/// Tabs stop every `tab`. Lets a painter walk a line once instead of rescanning it.
+fn column_from(t: str, from: u64, at: u64, col: u64, tab: u64) -> u64 {
     let b: [u8] = t
     let i = from
     let n = col
     while i < at {
         let c = b[i]
-        if c == 9u8 { n = (n / 4u64 + 1u64) * 4u64 }
+        if c == 9u8 { n = (n / tab + 1u64) * tab }
         else if !is_cont(c) { n += 1u64 }
         i += 1u64
     }
@@ -145,14 +164,14 @@ fn column_from(t: str, from: u64, at: u64, col: u64) -> u64 {
 }
 
 /// Visual column of byte `at` on the line starting at `from`.
-fn column(t: str, from: u64, at: u64) -> u64 { column_from(t, from, at, 0u64) }
+fn column(t: str, from: u64, at: u64, tab: u64) -> u64 { column_from(t, from, at, 0u64, tab) }
 
 fn offset_at(d: Doc, l: u64, col: u64) -> u64 {
     let i = d.lines[l]
     let e = line_end(d, l)
     let c: u64 = 0
     while i < e && c < col {
-        if d.text.byte(i) == 9u8 { c = (c / 4u64 + 1u64) * 4u64 } else { c += 1u64 }
+        if d.text.byte(i) == 9u8 { c = (c / d.tab + 1u64) * d.tab } else { c += 1u64 }
         i = next_char(d.text, i)
     }
     i
@@ -239,10 +258,65 @@ fn apply(mut d: Doc, at: u64, old_len: u64, ins: str) {
 
 /// An undoable replacement of `[a, b)` by `ins`.
 fn edit(mut d: Doc, a: u64, b: u64, ins: str) {
-    let c = Change { at: a, old: copy_str(d.text[a..b]), new: copy_str(ins) }
+    d.ids += 1u64
+    let c = Change { at: a, old: copy_str(d.text[a..b]), new: copy_str(ins), id: d.ids }
     apply(mut d, a, b - a, ins)
     d.undo.push(move c)
     d.redo.clear()
+    d.was = d.run
+    d.run = .Apart
+}
+
+/// Make the edit just done part of the step before it, when both belong to one run of typing or
+/// deleting. `before` is how many steps there were: with no new one there is nothing to join.
+fn join(mut d: Doc, run: Run, before: u64) {
+    let n = d.undo.len()
+    if n == before { return }
+    d.run = run
+    if d.was != run || n < 2u64 || d.undo[n - 2u64].id == d.saved { return }
+    let lo = std.num.min(d.undo[n - 2u64].at, d.undo[n - 1u64].at)
+    let p_at = d.undo[n - 2u64].at
+    let p_end = p_at + d.undo[n - 2u64].new.len()
+    let c_at = d.undo[n - 1u64].at
+    let c_end = c_at + d.undo[n - 1u64].old.len()
+    // Only edits that touch, and never so much text that a keystroke has to copy megabytes.
+    if c_at > p_end || c_end < p_at || std.num.max(p_end, c_end) - lo > JOIN_MAX { return }
+    let old = ""
+    let new = ""
+    if c_at < p_at { old.push(d.undo[n - 1u64].old[0u64..p_at - c_at]) }
+    old.push(d.undo[n - 2u64].old)
+    if c_end > p_end { old.push(d.undo[n - 1u64].old[p_end - c_at..c_end - c_at]) }
+    if p_at < c_at { new.push(d.undo[n - 2u64].new[0u64..c_at - p_at]) }
+    new.push(d.undo[n - 1u64].new)
+    if p_end > c_end { new.push(d.undo[n - 2u64].new[c_end - p_at..p_end - p_at]) }
+    let id = d.undo[n - 1u64].id
+    d.undo.truncate(n - 2u64)
+    d.undo.push(Change { at: lo, old: move old, new: move new, id })
+}
+
+/// The name of the text as it stands.
+fn text_id(d: Doc) -> u64 { if d.undo.is_empty() { d.base } else { d.undo[d.undo.len() - 1u64].id } }
+
+/// The text is what is on disk.
+fn mark_saved(mut d: Doc) {
+    let id = text_id(d)
+    d.saved = id
+    d.dirty = false
+}
+
+/// Forget every step, when the text was replaced by something too big to keep.
+fn forget_steps(mut d: Doc) {
+    d.undo.clear()
+    d.redo.clear()
+    d.ids += 1u64
+    d.base = d.ids
+}
+
+/// Undoing back to the saved text leaves nothing to save, unless the file changed meanwhile.
+fn settle(mut d: Doc) {
+    let id = text_id(d)
+    d.run = .Apart
+    d.dirty = d.conflict || id != d.saved
 }
 
 fn sel_from(d: Doc) -> u64 { std.num.min(d.caret, d.anchor) }
@@ -255,6 +329,7 @@ fn undo(mut d: Doc) {
         let c = d.undo.pop()?
         apply(mut d, c.at, c.new.len(), c.old)
         d.redo.push(move c)
+        settle(mut d)
     } catch {
         std.NotFound { .. } => return
     }
@@ -267,12 +342,19 @@ fn redo(mut d: Doc) {
         let c = d.redo.pop()?
         apply(mut d, c.at, c.old.len(), c.new)
         d.undo.push(move c)
+        settle(mut d)
     } catch {
         std.NotFound { .. } => return
     }
 }
 
+/// The line ending of the first line, or the one `.editorconfig` asks for while there is none.
+fn is_crlf(d: Doc) -> bool {
+    if d.lines.len() < 2u64 { return d.rules.ending == .Crlf }
+    d.lines[1u64] > 1u64 && d.text.byte(d.lines[1u64] - 2u64) == 13u8
+}
+
 fn eol(d: Doc) -> str {
-    let crlf = d.lines.len() > 1u64 && d.lines[1u64] > 1u64 && d.text.byte(d.lines[1u64] - 2u64) == 13u8
+    let crlf = is_crlf(d)
     copy_str(if crlf { "\r\n" } else { "\n" })
 }

@@ -43,8 +43,9 @@ fn paint_status(mut v: ui.View<Msg>, s: State, width: f32) {
     let sel = if cursors > 0u64 { "     ${cursors + 1u64} cursors" }
         else if picked > 0u64 { "     ${picked} selected" }
         else { copy_str("") }
-    let place = "Ln ${l + 1u64}, Col ${column(s.docs[n].text, s.docs[n].lines[l], caret) + 1u64}${sel}"
-    label(mut v, "${place}     ${s.note}", 16.0, 0.0, std.f32.max(width - 180.0, 60.0), STATUS_H, color, sans())
-    let ending = if s.docs[n].lines.len() > 1u64 && s.docs[n].lines[1u64] > 1u64 && s.docs[n].text.byte(s.docs[n].lines[1u64] - 2u64) == 13u8 { "CRLF" } else { "LF" }
-    label_end(mut v, "${ending}     ${s.docs[n].lang.label()}", width - 176.0, 0.0, 160.0, STATUS_H, color, sans())
+    let place = "Ln ${l + 1u64}, Col ${column(s.docs[n].text, s.docs[n].lines[l], caret, s.docs[n].tab) + 1u64}${sel}"
+    label(mut v, "${place}     ${s.note}", 16.0, 0.0, std.f32.max(width - 260.0, 60.0), STATUS_H, color, sans())
+    let ending = if is_crlf(s.docs[n]) { "CRLF" } else { "LF" }
+    let steps = if s.docs[n].unit == 0u64 { "Tabs: ${s.docs[n].tab}" } else { "Spaces: ${s.docs[n].unit}" }
+    label_end(mut v, "${steps}     ${ending}     ${s.docs[n].lang.label()}", width - 256.0, 0.0, 240.0, STATUS_H, color, sans())
 }

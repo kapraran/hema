@@ -4,9 +4,13 @@ namespace aima
 
 fn new_tab(mut s: State) {
     let i = s.cur
-    if s.docs[i].blank { s.docs[i].blank = false; return }
-    s.docs.push(new_doc("", ""))
-    s.cur = s.docs.len() - 1u64
+    if s.docs[i].blank { s.docs[i].blank = false }
+    else {
+        s.docs.push(new_doc("", ""))
+        s.cur = s.docs.len() - 1u64
+    }
+    let c = s.cur
+    fit_indent(mut s.docs[c], s.settings)
 }
 
 /// Closing this tab would lose something: unsaved edits, or a file deleted under it.
@@ -30,7 +34,7 @@ fn drop_tab(mut s: State, i: u64) {
         j += 1u64
     }
     s.docs.truncate(j)
-    if s.docs.is_empty() { s.docs.push(blank_doc()) }
+    if s.docs.is_empty() { s.docs.push(blank_doc()); fit_indent(mut s.docs[0u64], s.settings) }
     if s.cur > i || s.cur >= s.docs.len() { s.cur = if s.cur == 0u64 { 0u64 } else { s.cur - 1u64 } }
 }
 
@@ -72,4 +76,6 @@ pub fn show_doc(mut s: State, path: str, move text: str) {
         s.docs.push(new_doc(path, move text))
         s.cur = s.docs.len() - 1u64
     }
+    let c = s.cur
+    fit_indent(mut s.docs[c], s.settings)
 }

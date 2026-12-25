@@ -4,6 +4,7 @@
 # Aima's own state, written where it runs
 .aima-session
 .aima-theme
+.aima.json
 
 # Build output
 /aima

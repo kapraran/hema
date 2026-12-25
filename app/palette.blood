@@ -31,7 +31,15 @@ fn ranked(name: str, q: str, pass: u64) -> bool {
     if pass == 0u64 { contains(name, q) } else { fuzzy(name, q) && !contains(name, q) }
 }
 
+/// Text for the prompt box. It takes the place of what the box was opened with.
+fn type_query(mut s: State, t: str) {
+    if s.seeded { s.query = copy_str("") }
+    s.query.push(t)
+    typed_query(mut s)
+}
+
 fn typed_query(mut s: State) {
+    s.seeded = false
     if s.mode == .Browse { browse_typed(mut s) }
     else if lists(s.mode) { refilter(mut s) }
     else if s.mode == .Find { live_find(mut s) }
@@ -92,12 +100,30 @@ fn open_palette(mut s: State, mode: Mode) {
     let i = s.cur
     s.origin = sel_from(s.docs[i])
     s.fresh = false
+    s.seeded = false
     s.matches = 0u64
+    s.match_at = 0u64
+    if mode == .Find || mode == .Replace || mode == .Search { seed(mut s) }
     if mode == .Symbol {
         s.symbols.clear()
         scan_symbols(s.docs[i], mut s.symbols)
     }
     if lists(mode) { refilter(mut s) }
+}
+
+/// Longest selection that a find box starts with.
+const SEED_MAX: u64 = 200
+
+/// Start a find box with the selection, else with what was last looked for.
+fn seed(mut s: State) {
+    let i = s.cur
+    let a = sel_from(s.docs[i])
+    let b = sel_to(s.docs[i])
+    let picked = a < b && b - a <= SEED_MAX && !s.docs[i].text[a..b].contains("\n")
+    if picked { s.sought = copy_str(s.docs[i].text[a..b]) }
+    s.query = copy_str(s.sought)
+    s.seeded = s.query.len() > 0u64
+    if s.seeded && s.mode == .Find { count_found(mut s) }
 }
 
 fn close_palette(mut s: State) {
@@ -112,7 +138,7 @@ fn open_save_as(mut s: State) {
 
 // ---- commands ---------------------------------------------------------------
 
-const ACTION_COUNT: u64 = 37
+const ACTION_COUNT: u64 = 43
 
 /// Entry `i` of the command palette: editor actions, then one per color scheme.
 fn command_name(i: u64) -> str {
@@ -138,7 +164,7 @@ fn command_name(i: u64) -> str {
         17u64 => "View: Zoom Out"
         18u64 => "View: Reset Zoom"
         19u64 => "View: Toggle Word Wrap"
-        20u64 => "Find: Replace All"
+        20u64 => "Find: Replace"
         21u64 => "File: Save As"
         22u64 => "Find: In Files"
         23u64 => "Edit: Toggle Comment"
@@ -154,7 +180,13 @@ fn command_name(i: u64) -> str {
         33u64 => "File: Copy Path"
         34u64 => "File: Close Other Files"
         35u64 => "File: Close All Files"
-        _ => "View: Command Palette"
+        36u64 => "View: Command Palette"
+        37u64 => "Preferences: Settings"
+        38u64 => "View: Toggle Minimap"
+        39u64 => "Find: Next"
+        40u64 => "Find: Previous"
+        41u64 => "Selection: Add Cursor Above"
+        _ => "Selection: Add Cursor Below"
     }
     copy_str(n)
 }
@@ -189,7 +221,7 @@ fn run_command(mut s: State, k: u64) {
         16u64 => shortcut(mut s, 61u32)
         17u64 => shortcut(mut s, 45u32)
         18u64 => shortcut(mut s, 48u32)
-        19u64 => { s.wrap = !s.wrap; s.docs[i].left = 0u64; reveal(mut s) }
+        19u64 => { let on = !s.wrap; set_wrap(mut s, on) }
         20u64 => open_palette(mut s, .Replace)
         21u64 => open_save_as(mut s)
         22u64 => open_palette(mut s, .Search)
@@ -206,7 +238,13 @@ fn run_command(mut s: State, k: u64) {
         33u64 => s.request = .CopyPath
         34u64 => close_saved(mut s, i)
         35u64 => { let none = s.docs.len(); close_saved(mut s, none) }
-        _ => open_palette(mut s, .Command)
+        36u64 => open_palette(mut s, .Command)
+        37u64 => s.request = .Settings
+        38u64 => s.map = !s.map
+        39u64 => find_again(mut s, false)
+        40u64 => find_again(mut s, true)
+        41u64 => add_row(mut s, false)
+        _ => add_row(mut s, true)
     }
 }
 
@@ -239,19 +277,19 @@ fn submit(mut s: State) {
     if s.mode == .Replace {
         if s.query.len() == 0u64 { return }
         s.needle = copy_str(s.query)
+        s.sought = copy_str(s.query)
         s.query = copy_str("")
+        s.seeded = false
         s.mode = .ReplaceWith
+        // Show the first one while its replacement is typed.
+        let from = s.origin
+        if search(mut s.docs[i], s.needle, from, false) {
+            reveal(mut s)
+            s.note = copy_str("Enter replaces this one, Ctrl+Enter all, F3 skips it")
+        } else { s.mode = .Edit; s.note = "no matches for ${short(s.needle)}" }
         return
     }
-    if s.mode == .ReplaceWith {
-        s.mode = .Edit
-        let q = copy_str(s.needle)
-        let with = copy_str(s.query)
-        let count = replace_all(mut s.docs[i], q, with)
-        s.note = "replaced ${count}"
-        reveal(mut s)
-        return
-    }
+    if s.mode == .ReplaceWith { replace_one(mut s); return }
     if s.mode == .Search {
         if s.hits.is_empty() { s.request = .Search; return }
         let f = s.hits[s.hit]
@@ -282,7 +320,7 @@ fn prompt_key(mut s: State, key: ui.KeyIn) {
         .Enter => submit(mut s)
         .Backspace => {
             if s.mode == .Browse && s.query.len() == 0u64 { let up = parent_of(s.browse_dir); go_to(mut s, up); return }
-            let e = prev_char(s.query, s.query.len())
+            let e = if s.seeded { 0u64 } else { prev_char(s.query, s.query.len()) }
             let cut = copy_str(s.query[0u64..e])
             s.query = move cut
             typed_query(mut s)
@@ -300,6 +338,7 @@ fn prompt_key(mut s: State, key: ui.KeyIn) {
 fn live_find(mut s: State) {
     let i = s.cur
     s.fresh = true
+    if s.query.len() > 0u64 { s.sought = copy_str(s.query) }
     s.note = copy_str("")
     let origin = std.num.min(s.origin, s.docs[i].text.len())
     if s.query.len() == 0u64 {
@@ -319,9 +358,51 @@ fn live_find(mut s: State) {
 fn find_step(mut s: State, back: bool) {
     let i = s.cur
     let from = if back { sel_from(s.docs[i]) } else { sel_to(s.docs[i]) }
+    s.seeded = false
     if s.fresh && !back { s.fresh = false; return }
     s.fresh = false
     if search(mut s.docs[i], s.query, from, back) { reveal(mut s); count_found(mut s) } else { s.matches = 0u64 }
+}
+
+/// F3 and Shift+F3: the next match of what was last looked for, whatever box is open.
+fn find_again(mut s: State, back: bool) {
+    if s.mode == .Find { s.fresh = false; find_step(mut s, back); return }
+    if s.mode != .Edit && s.mode != .ReplaceWith { return }
+    let i = s.cur
+    let a = sel_from(s.docs[i])
+    let b = sel_to(s.docs[i])
+    if s.sought.len() == 0u64 && b - a <= SEED_MAX { s.sought = copy_str(s.docs[i].text[a..b]) }
+    if s.sought.len() == 0u64 { open_palette(mut s, .Find); return }
+    s.docs[i].run = .Apart
+    if search(mut s.docs[i], s.sought, if back { a } else { b }, back) { reveal(mut s) }
+    else { s.note = "no matches for ${short(s.sought)}" }
+}
+
+/// Enter in the replacement box: replace the match on screen and go to the next.
+fn replace_one(mut s: State) {
+    let i = s.cur
+    if on_match(s.docs[i], s.needle) {
+        s.docs[i].extra.clear()
+        let a = sel_from(s.docs[i])
+        let b = sel_to(s.docs[i])
+        edit(mut s.docs[i], a, b, s.query)
+    }
+    let from = s.docs[i].caret
+    if search(mut s.docs[i], s.needle, from, false) {
+        let left = count_matches(s.docs[i].text, s.needle, 0u64)[0u64]
+        let more = if left >= COUNT_MAX { "+" } else { "" }
+        s.note = "${left}${more} left. Enter replaces this one, Ctrl+Enter all, F3 skips it"
+    } else { s.mode = .Edit; s.note = copy_str("replaced the last one") }
+    reveal(mut s)
+}
+
+/// Ctrl+Enter there: replace every match.
+fn replace_rest(mut s: State) {
+    let i = s.cur
+    s.mode = .Edit
+    let count = replace_all(mut s.docs[i], s.needle, s.query)
+    s.note = "replaced ${count}"
+    reveal(mut s)
 }
 
 /// Refresh "3 of 12" in the find box.

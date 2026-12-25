@@ -16,6 +16,18 @@ fn pair_tail(c: u8) -> str {
     else if c == '"' { "\"" } else if c == '\'' { "'" } else { "`" }
 }
 
+/// Typed text as one undo step per word: a new one starts with a word, and over a selection.
+fn type_text(mut d: Doc, t: str) {
+    let a = d.caret
+    let n = d.undo.len()
+    let after_space = a > 0u64 && (d.text.byte(a - 1u64) == 32u8 || d.text.byte(a - 1u64) == 9u8 || d.text.byte(a - 1u64) == 10u8)
+    if after_space && t.len() > 0u64 && t.byte(0u64) != 32u8 { d.run = .Apart }
+    if d.anchor != a { d.run = .Apart }
+    for e in d.extra { if e.anchor != e.caret { d.run = .Apart } }
+    typed(mut d, t)
+    join(mut d, .Typing, n)
+}
+
 /// Typed text, pairing brackets and quotes the way Sublime does.
 fn typed(mut d: Doc, t: str) {
     if t.len() != 1u64 || !d.extra.is_empty() { insert(mut d, t); return }
@@ -56,19 +68,94 @@ fn in_empty_pair(d: Doc) -> bool {
 
 // ---- newline and deletion ---------------------------------------------------
 
-/// Enter keeps the current line's indentation.
-fn newline(mut d: Doc) {
-    let a = d.lines[line_of(d, sel_from(d))]
-    let i = a
-    while i < sel_from(d) && (d.text.byte(i) == 9u8 || d.text.byte(i) == 32u8) { i += 1u64 }
-    let ins = eol(d)
-    ins.push(d.text[a..i])
-    insert(mut d, ins)
+/// One indent step, as this file writes it.
+fn step_text(d: Doc) -> str {
+    if d.unit == 0u64 { return copy_str("\t") }
+    let out = ""
+    for _ in 0..d.unit { out.push(" ") }
+    out
 }
 
-/// Ctrl+Backspace (`back`) or Ctrl+Delete: take the selection, else a word.
+/// Tab at a cursor: a tab, or spaces up to the next step.
+fn insert_step(mut d: Doc) {
+    if d.unit == 0u64 { insert(mut d, "\t"); return }
+    let rs = ranges(d, 0i32)
+    let each: Vec<str> = []
+    for r in rs {
+        let col = column(d.text, d.lines[line_of(d, r.anchor)], r.anchor, d.tab)
+        let pad = ""
+        for _ in 0..d.unit - col % d.unit { pad.push(" ") }
+        each.push(move pad)
+    }
+    splice_each(mut d, rs, each, [])
+}
+
+/// Enter keeps the line's indentation, and goes a step in after an opening bracket (or a colon
+/// in Python). Between a bracket and its partner, the partner gets a line of its own.
+fn newline(mut d: Doc) {
+    let rs = ranges(d, 0i32)
+    let nl = eol(d)
+    let step = step_text(d)
+    let each: Vec<str> = []
+    let tails: Vec<u64> = []
+    for r in rs {
+        let a = d.lines[line_of(d, r.anchor)]
+        let i = a
+        while i < r.anchor && (d.text.byte(i) == 9u8 || d.text.byte(i) == 32u8) { i += 1u64 }
+        let e = r.anchor
+        while e > i && (d.text.byte(e - 1u64) == 9u8 || d.text.byte(e - 1u64) == 32u8) { e -= 1u64 }
+        let last = if e > i { d.text.byte(e - 1u64) } else { 0u8 }
+        let bracket = last == '{' || last == '[' || last == '('
+        let ins = copy_str(nl)
+        ins.push(d.text[a..i])
+        let tail: u64 = 0
+        if bracket || (last == ':' && d.lang == .Python) { ins.push(step) }
+        if bracket && r.caret < d.text.len() && d.text.byte(r.caret) == closer_of(last) {
+            let at = ins.len()
+            ins.push(nl)
+            ins.push(d.text[a..i])
+            tail = ins.len() - at
+        }
+        each.push(move ins)
+        tails.push(tail)
+    }
+    splice_each(mut d, rs, each, tails)
+}
+
+/// Backspace: the selections, both halves of an empty pair, a step of leading spaces, or a
+/// character.
+fn backspace(mut d: Doc) {
+    let at = d.caret
+    let n = d.undo.len()
+    if !d.extra.is_empty() { let rs = ranges(d, -1i32); splice(mut d, rs, "") }
+    else if d.anchor != at { d.run = .Apart; insert(mut d, "") }
+    else if in_empty_pair(d) { edit(mut d, at - 1u64, at + 1u64, "") }
+    else if at > 0u64 {
+        let p = prev_char(d.text, at)
+        let a = d.lines[line_of(d, at)]
+        if d.unit > 0u64 && at > a {
+            let i = at
+            while i > a && d.text.byte(i - 1u64) == 32u8 { i -= 1u64 }
+            // Only spaces before the caret: back to the step before.
+            if i == a { p = a + (at - a - 1u64) / d.unit * d.unit }
+        }
+        edit(mut d, p, at, "")
+    }
+    join(mut d, .Deleting, n)
+}
+
+fn delete_ahead(mut d: Doc) {
+    let at = d.caret
+    let n = d.undo.len()
+    if !d.extra.is_empty() { let rs = ranges(d, 1i32); splice(mut d, rs, "") }
+    else if d.anchor != at { d.run = .Apart; insert(mut d, "") }
+    else if at < d.text.len() { let p = next_char(d.text, at); edit(mut d, at, p, "") }
+    join(mut d, .Deleting, n)
+}
+
+/// Ctrl+Backspace (`back`) or Ctrl+Delete: take the selections, else a word at each cursor.
 fn delete_word(mut d: Doc, back: bool) {
-    d.extra.clear()
+    if !d.extra.is_empty() { let rs = ranges(d, if back { -2i32 } else { 2i32 }); splice(mut d, rs, ""); return }
     if d.anchor != d.caret { insert(mut d, ""); return }
     let at = d.caret
     let to = if back { word_left(d.text, at) } else { word_right(d.text, at) }
@@ -145,6 +232,8 @@ fn indent(mut d: Doc, out_dent: bool) {
     let b = line_end(d, blk.caret)
     let out = ""
     let done = a
+    let step = step_text(d)
+    let width = if d.unit == 0u64 { d.tab } else { d.unit }
     let l = blk.anchor
     while l <= blk.caret {
         let i = d.lines[l]
@@ -153,10 +242,10 @@ fn indent(mut d: Doc, out_dent: bool) {
         if out_dent {
             if i < b && d.text.byte(i) == 9u8 { done = i + 1u64 }
             else {
-                while done < i + 4u64 && done < b && d.text.byte(done) == 32u8 { done += 1u64 }
+                while done < i + width && done < b && d.text.byte(done) == 32u8 { done += 1u64 }
             }
         } else if i < line_end(d, l) {
-            out.push("\t")
+            out.push(step)
         }
         l += 1u64
     }
