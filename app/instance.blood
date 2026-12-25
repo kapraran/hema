@@ -1,0 +1,160 @@
+namespace hema
+
+// One Hema window per user session. A second launch drops its paths in a request folder and
+// exits; the running window opens them on its next tick. CLI commands run before this.
+
+const ERROR_ALREADY_EXISTS: u32 = 183u32
+
+/// The GUI targets named on this launch: everything after `open`, or every non-flag argument.
+fn gui_args(args: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    let k: u64 = if args.len() > 0u64 && args[0u64] == "open" { 1u64 } else { 0u64 }
+    while k < args.len() {
+        let a = args[k]
+        if a.len() > 0u64 && a.byte(0u64) != '-' { out.push(copy_str(a)) }
+        k += 1u64
+    }
+    out
+}
+
+/// `raw` with a relative path resolved against this process's folder, so the running Hema
+/// opens the same file whatever its own folder is.
+fn absolute_target(raw: str) -> str needs { std.sys.Fs } {
+    let t = parse_open_target(raw)
+    let p = copy_str(t.path)
+    if p.len() == 0u64 { return copy_str("") }
+    if !is_absolute(p) {
+        // Joined rather than resolved: the file need not exist.
+        p = "${current_folder()}/${slashes(p)}"
+    }
+    if t.line > 0u64 {
+        if t.col > 0u64 { return "${p}:${t.line}:${t.col}" }
+        return "${p}:${t.line}"
+    }
+    p
+}
+
+@overflow(wrap) fn user_tag() -> u64 needs { std.sys.Env } {
+    let h: u64 = 1469598103934665603u64
+    if std.sys.Env.var("USERPROFILE") is .Some(home) {
+        let i: u64 = 0
+        while i < home.len() {
+            h = (h ^ home.byte(i).to_u64()) * 1099511628211u64
+            i += 1u64
+        }
+    }
+    h
+}
+
+fn instance_mutex_name() -> str needs { std.sys.Env } { "Local\\hema-gui-${user_tag()}" }
+
+/// Take the single-instance mutex. `(0, false)` when Windows refused; the second answer is true
+/// when another Hema already holds it.
+fn acquire_instance() -> (u64, bool) needs { std.sys.Env, Win32 } {
+    let wide = std.sys.utf8_to_utf16_nul(instance_mutex_name())
+    Win32.set_last_error(0u32)
+    let h = Win32.create_mutex_w(0u64, 0i32, wide[..])
+    if h == 0u64 { return (0u64, false) }
+    (h, Win32.get_last_error() == ERROR_ALREADY_EXISTS)
+}
+
+fn requests_dir() -> str needs { std.sys.Env } { "${recovery_dir()}/requests" }
+
+/// One target per line.
+fn encode_open_request(args: Vec<str>) -> str {
+    let out = ""
+    for a in args {
+        let t = a.trim()
+        if t.len() > 0u64 {
+            out.push(t)
+            out.push("\n")
+        }
+    }
+    out
+}
+
+fn parse_request_lines(text: str, mut out: Vec<str>) {
+    let n = text.len()
+    let i: u64 = 0
+    while i < n {
+        let nl = std.bytes.find_byte(text, i, n, 10u8)
+        let e = if nl < n { nl } else { n }
+        let b = if e > i && text.byte(e - 1u64) == 13u8 { e - 1u64 } else { e }
+        if b > i { out.push(copy_str(text[i..b])) }
+        if nl >= n { break }
+        i = nl + 1u64
+    }
+}
+
+fn write_request_in(dir: str, body: str) -> bool needs { std.sys.Fs } {
+    try {
+        std.sys.Fs.make_dir_all(dir)?
+    } catch {
+        std.sys.IoError { .. } => return false
+    }
+    let pid = std.os.current_pid().to_u64()
+    let k: u64 = 1
+    let path = ""
+    loop {
+        path = "${dir}/${pid}-${k}.req"
+        let there = false
+        try { there = std.sys.Fs.exists(path)? } catch { std.sys.IoError { .. } => {} }
+        if !there { break }
+        k += 1u64
+    }
+    let bytes: [u8] = body
+    try {
+        std.sys.Fs.write_atomic(path, bytes)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+}
+
+/// True when any request was waiting, even one that names no target.
+fn take_requests_in(dir: str, mut out: Vec<str>) -> bool needs { std.sys.Fs } {
+    let found = false
+    try {
+        let entries = std.sys.Fs.list(dir)?
+        for e in entries {
+            if !e.name.ends_with(".req") { continue }
+            found = true
+            let path = "${dir}/${e.name}"
+            try {
+                let text = std.sys.Fs.read_text(path)?
+                parse_request_lines(text, mut out)
+            } catch {
+                std.sys.IoError { .. } => {}
+                std.Malformed { .. } => {}
+            }
+            try { std.sys.Fs.remove(path)? } catch { std.sys.IoError { .. } => {} }
+        }
+    } catch {
+        std.sys.IoError { .. } => {}
+    }
+    found
+}
+
+/// ASFW_ANY: whichever process asks next may come to the front.
+const ANY_PROCESS: u32 = 4294967295u32
+const SW_RESTORE: i32 = 9
+
+/// Bring the window to the front, out of the taskbar if it was minimized.
+fn raise_window(window: u64) needs { Win32 } {
+    if window == 0u64 { return }
+    if Win32.is_iconic(window) != 0i32 { let _ = Win32.show_window(window, SW_RESTORE) }
+    let _ = Win32.set_foreground_window(window)
+}
+
+/// Leave this launch's targets for the running Hema; with none, it only comes to the front.
+/// False when the request could not be written.
+fn post_open_request(args: Vec<str>) -> bool needs { std.sys.Fs, std.sys.Env, Win32 } {
+    // Only the process the user just started may pass on the right to take the foreground.
+    let _ = Win32.allow_foreground(ANY_PROCESS)
+    write_request_in(requests_dir(), encode_open_request(args))
+}
+
+/// Collect and remove the targets second launches left for this window. True when any launch asked.
+fn take_open_requests(mut out: Vec<str>) -> bool needs { std.sys.Fs, std.sys.Env } {
+    take_requests_in(requests_dir(), mut out)
+}

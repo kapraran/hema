@@ -321,6 +321,7 @@ pub fn update(mut s: State, move msg: Msg) {
             else if k == 4u64 { close_tab(mut s, s.cur) }
         }
         .DiskChanged => s.request = .Sync
+        .Nudge => {}
     }
     sync_active_pane(mut s)
     settle_tabs(mut s)

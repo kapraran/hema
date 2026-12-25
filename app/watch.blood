@@ -21,6 +21,13 @@ extern service Win32 {
     fn move_file(@ptr from: [u16], @ptr to: [u16], flags: u32) -> i32 = "MoveFileExW"
     fn lstrcpy_w(@ptr to: [u16], @ptr from: [u16]) -> std.ffi.Ptr<u16> = "lstrcpyW"
     fn sh_file_operation(mut op: ShFileOp) -> i32 = "SHFileOperationW"
+    fn create_mutex_w(attrs: u64, initial: i32, @ptr mutex_name: [u16]) -> u64 = "CreateMutexW"
+    fn set_last_error(code: u32) = "SetLastError"
+    fn get_last_error() -> u32 = "GetLastError"
+    fn set_foreground_window(window: u64) -> i32 = "SetForegroundWindow"
+    fn allow_foreground(process: u32) -> i32 = "AllowSetForegroundWindow"
+    fn is_iconic(window: u64) -> i32 = "IsIconic"
+    fn show_window(window: u64, how: i32) -> i32 = "ShowWindow"
 }
 
 /// SHFILEOPSTRUCTW, as Windows lays it out on x64.

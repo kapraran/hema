@@ -354,27 +354,42 @@ fn load_start(mut s: State) needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.
     load_recent(mut s)
     // Restoring the tabs clears the note, and a mistake in the settings has to be seen.
     let wrong = copy_str(s.note)
-    let p = copy_str(s.open_next)
-    if p.len() > 0u64 && is_folder(p) && enter_folder(p) { p = copy_str("") }
+    // A folder given first becomes the open folder before its tree is read.
+    let first = 0u64
+    if s.start_open.len() > 0u64 {
+        let p0 = copy_str(s.start_open[0u64].path)
+        if p0.len() > 0u64 && is_folder(p0) && enter_folder(p0) { first = 1u64 }
+    }
     show_folder(mut s)
     record_recent_folder(mut s, s.root)
     if s.settings.restore_session { restore_session(mut s) }
     let recovered = restore_recovery(mut s)
-    if p.len() > 0u64 {
-        open_path(mut s, p)
-        let ci = s.cur
-        if s.docs[ci].path.len() > 0u64 { record_recent_file(mut s, s.docs[ci].path) }
-        if s.goto_line > 0u64 && !is_readonly_doc(s.docs[ci]) {
-            let l = std.num.min(s.goto_line - 1u64, s.docs[ci].lines.len() - 1u64)
-            let c = if s.goto_col > 0u64 { s.goto_col - 1u64 } else { 0u64 }
-            let off = offset_at(s.docs[ci], l, c)
-            s.docs[ci].caret = off
-            s.docs[ci].anchor = off
-            reveal(mut s)
+    let at = first
+    while at < s.start_open.len() {
+        let raw_path = copy_str(s.start_open[at].path)
+        let line = s.start_open[at].line
+        let col = s.start_open[at].col
+        if raw_path.len() > 0u64 && is_folder(raw_path) {
+            switch_folder(mut s, raw_path)
+            record_recent_folder(mut s, s.root)
+        } else if raw_path.len() > 0u64 {
+            open_path(mut s, raw_path)
+            let ci = s.cur
+            if s.docs[ci].path.len() > 0u64 { record_recent_file(mut s, s.docs[ci].path) }
+            if line > 0u64 && !is_readonly_doc(s.docs[ci]) {
+                let l = std.num.min(line - 1u64, s.docs[ci].lines.len() - 1u64)
+                let c = if col > 0u64 { col - 1u64 } else { 0u64 }
+                let off = offset_at(s.docs[ci], l, c)
+                s.docs[ci].caret = off
+                s.docs[ci].anchor = off
+                reveal(mut s)
+            }
         }
-        s.goto_line = 0u64
-        s.goto_col = 0u64
+        at += 1u64
     }
+    s.start_open.clear()
+    s.goto_line = 0u64
+    s.goto_col = 0u64
     if wrong.len() > 0u64 { s.note = move wrong }
     else if recovered > 0u64 {
         let what = if recovered == 1u64 { "tab" } else { "tabs" }
@@ -480,8 +495,16 @@ fn perform(mut s: State, mut cmds: ui.Cmds<Msg>, host: u64) needs { std.sys.Fs, 
             open_path_mode(mut s, p, prev)
             let c = s.cur
             if s.docs[c].path.len() > 0u64 { record_recent_file(mut s, s.docs[c].path) }
-            if s.goto_line > 0u64 && s.docs[c].path == s.open_next && !is_readonly_doc(s.docs[c]) { let l = s.goto_line - 1u64; jump(mut s, l) }
+            if s.goto_line > 0u64 && s.docs[c].path == s.open_next && !is_readonly_doc(s.docs[c]) {
+                let l = std.num.min(s.goto_line - 1u64, s.docs[c].lines.len() - 1u64)
+                let col = if s.goto_col > 0u64 { s.goto_col - 1u64 } else { 0u64 }
+                let off = offset_at(s.docs[c], l, col)
+                s.docs[c].caret = off
+                s.docs[c].anchor = off
+                reveal(mut s)
+            }
             s.goto_line = 0u64
+            s.goto_col = 0u64
         }
         .Search => search_files(mut s)
         .ReplaceFiles => replace_files(mut s)

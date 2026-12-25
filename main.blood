@@ -28,21 +28,30 @@ pub fn main() -> u8 {
         }
     }
     provide { std.sys.Host, ui.WindowHost, Dwm, Win32, Shell } {
+        let args = std.os.args()
+        let targets = gui_args(args)
+        let inst = acquire_instance()
+        if inst.1 {
+            // Another Hema holds the window: leave our paths for it and get out of the way.
+            let abs: Vec<str> = []
+            let k: u64 = 0
+            while k < targets.len() {
+                let a = absolute_target(targets[k])
+                if a.len() > 0u64 { abs.push(move a) }
+                k += 1u64
+            }
+            return if post_open_request(abs) { 0u8 } else { 1u8 }
+        }
         let r = ui.app.Runner.open<ui.app.Main, Msg>()
         defer r.close()
         add_fonts(mut r)
         let state = new_state()
+        state.instance_lock = inst.0
         let inited = false
         let host: u64 = 0
-        let args = std.os.args()
-        let raw_open = if args.len() >= 2u64 && args[0u64] == "open" { copy_str(args[1u64]) }
-            else if args.len() > 0u64 { copy_str(args[0u64]) }
-            else { copy_str("") }
-        if raw_open.len() > 0u64 {
-            let tgt = parse_open_target(raw_open)
-            state.open_next = move tgt.path
-            state.goto_line = tgt.line
-            state.goto_col = tgt.col
+        for raw in targets {
+            // Made absolute first: a folder among the targets changes what relative paths mean.
+            state.start_open.push(parse_open_target(absolute_target(raw)))
         }
         // No flash at launch: load first, paint into a hidden window, then show it.
         load_start(mut state)
@@ -88,6 +97,27 @@ pub fn main() -> u8 {
                 let tree = names_changed(state) && refresh_tree(mut state)
                 if tree || disk_changed(state) {
                     let _ = r.send(mut state, ui.app.MAIN, .DiskChanged, |mut s, move msg, mut cmds| { update(mut s, move msg); perform(mut s, mut cmds, host) })
+                }
+                let incoming: Vec<str> = []
+                if take_open_requests(mut incoming) {
+                    raise_window(Dwm.hwnd(host))
+                    let q: u64 = 0
+                    while q < incoming.len() {
+                        let tgt = parse_open_target(incoming[q])
+                        let p = local_path(state.root, tgt.path)
+                        if is_folder(p) {
+                            state.open_next = move p
+                            state.request = .SwitchFolder
+                        } else {
+                            state.open_next = move p
+                            state.goto_line = tgt.line
+                            state.goto_col = tgt.col
+                            state.open_preview = false
+                            state.request = .OpenPick
+                        }
+                        let _ = r.send(mut state, ui.app.MAIN, .Nudge, |mut s, move msg, mut cmds| { update(mut s, move msg); perform(mut s, mut cmds, host) })
+                        q += 1u64
+                    }
                 }
             }
             if inited {

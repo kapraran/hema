@@ -175,6 +175,8 @@ pub enum Msg {
     UnopenedAction(u64)
     /// Something on disk is no longer what is shown.
     DiskChanged
+    /// Run whatever `State.request` holds (a hand-off from another launch).
+    Nudge
 }
 
 pub struct State {
@@ -309,6 +311,10 @@ pub struct State {
     /// Active sidebar prompt operation (`NewFile`, `NewFolder`, `Rename`, `Delete`).
     input_kind: InputKind = .NewFile
     input_target: str = ""
+    /// Targets from the command line, opened by `load_start`.
+    start_open: Vec<OpenTarget> = []
+    /// Handle of the single-instance mutex, held for the life of the window.
+    instance_lock: u64 = 0u64
 }
 
 pub fn new_state() -> State {

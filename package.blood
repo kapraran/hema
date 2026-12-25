@@ -9,6 +9,8 @@ Package {
             "ShellExecuteW", "GetAsyncKeyState", "GetCursorPos", "ScreenToClient", "GetClientRect"
             "GetForegroundWindow", "GetSystemMetrics", "GetModuleHandleW", "LoadImageW", "SendMessageW"
             "MoveFileExW", "lstrcpyW", "SHFileOperationW"
+            "CreateMutexW", "SetLastError", "GetLastError", "SetForegroundWindow"
+            "AllowSetForegroundWindow", "IsIconic", "ShowWindow"
         ]
         windows: Link { libs: ["shell32", "user32"] }
     }
