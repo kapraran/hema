@@ -1,10 +1,39 @@
+# Blood package cache
 .blood/
+
+# Aima's own state, written where it runs
 .aima-session
+.aima-theme
+
+# Build output
+/aima
 *.exe
 *.dll
 *.pdb
+*.ilk
 *.lib
 *.exp
+*.a
+*.so
+*.dylib
 *.o
 *.obj
-/aima
+
+# Bench and profiling output
+*.bench
+*.profraw
+*.profdata
+
+# Editor, OS and tool junk
+.vscode/
+.idea/
+.claude/
+Thumbs.db
+Desktop.ini
+.DS_Store
+*.swp
+*~
+*.orig
+*.rej
+*.log
+*.tmp
