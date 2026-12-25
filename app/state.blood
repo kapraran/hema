@@ -224,6 +224,8 @@ pub enum Msg {
     TermWheel(u64, f32, u64, u64)
     /// A terminal on screen has changed.
     TermShown
+    /// A picture of a preview is decoded.
+    PicsShown
     /// Something on disk is no longer what is shown.
     DiskChanged
     /// Run whatever `State.request` holds (a hand-off from another launch).
@@ -374,6 +376,11 @@ pub struct State {
     plan_at: u64 = 0
     /// GPU image handles queued for release on the next `perform` pass.
     retire_images: Vec<ui.ImageId> = []
+    /// Pictures of a preview waiting for the decoding thread, the last name given to one, and how
+    /// many times `load_pics` has looked.
+    pic_jobs: Vec<PicJob> = []
+    pic_ids: u64 = 0
+    pic_tick: u64 = 0
     /// The welcome screen's wordmark on the GPU, and the colour it was uploaded in.
     mark_id: ui.ImageId = ui.ImageId.none()
     mark_rgb: u32 = 0

@@ -1,0 +1,107 @@
+namespace hema
+
+/// Line `l` of a document as the preview breaks it: a letter for the look of each piece, its text
+/// in brackets, and `/` between rows. A picture shows its number.
+fn pieces(d: Doc, l: u64) -> str {
+    let m = MdLay { wide: 800.0, size: 13.0, lh: 20.0 }
+    let a = d.lines[l]
+    let b = line_end(d, l)
+    let line = md_line(d, a, b, false)
+    let _ = md_break(mut m, d, line, a, b)
+    let out = ""
+    let row: u64 = 0
+    for g in m.segs {
+        while row < g.row { out.push("/"); row += 1u64 }
+        out.push(match g.kind { .Text => "T", .Bold => "B", .Italic => "I", .Link => "L", .BoldLink => "BL", .Chip => "C", .Block => "K", .Pic => "P" })
+        if g.kind == .Pic { out.push("[${g.a}]") } else { out.push("[${d.text[g.a..g.b]}]") }
+    }
+    out
+}
+
+fn pieces_of(text: str) -> str { pieces(new_doc("a.md", copy_str(text)), 0u64) }
+
+test "code spans end at as many ticks as they began with" {
+    assert pieces_of("a `b` c") == "T[a ]C[b]T[ c]"
+    assert pieces_of("- **Keys**: `` Ctrl+` `` opens") == "B[Keys]T[: ]C[Ctrl+`]T[ opens]"
+    assert pieces_of("``a`b`` c") == "C[a`b]T[ c]"
+    // Nothing closes them: they are plain ticks.
+    assert pieces_of("a ``b` c") == "T[a ``b` c]"
+    assert pieces_of("it's ` alone") == "T[it's ` alone]"
+    // Markup inside is only text.
+    assert pieces_of("`**a** [b](c) ![d](e)`") == "C[**a** [b](c) ![d](e)]"
+}
+
+test "spans nest" {
+    assert pieces_of("**[Website](https://a.b/c)**") == "BL[Website]"
+    assert pieces_of("**a [b](c) `d` e**") == "B[a ]BL[b]B[ ]C[d]B[ e]"
+    assert pieces_of("[**a** b](c)") == "BL[a]L[ b]"
+    assert pieces_of("*a [b](c)*") == "I[a ]L[b]"
+    assert pieces_of("## A `b` [c](d)") == "B[A ]C[b]B[ ]BL[c]"
+    assert pieces_of("[a](b(c)d) e") == "L[a]T[ e]"
+    assert pieces_of("[a](b \"c (d)\") e") == "L[a]T[ e]"
+    // Not markup.
+    assert pieces_of("[a] (b) 2 * 3 ** 4") == "T[[a] (b) 2 * 3 ** 4]"
+    assert pieces_of("[a](b") == "T[[a](b]"
+}
+
+test "tags that only lay out are left out, others stay" {
+    assert pieces_of("<p align=\"center\">Hi <b>you</b></p>") == "T[Hi <b>you</b>]"
+    assert pieces_of("a < b and Vec<u8>") == "T[a < b and Vec<u8>]"
+    let d = new_doc("a.md", "<picture>\n</picture>\nx\n")
+    let m = MdLay { wide: 800.0, size: 13.0, lh: 20.0 }
+    // The first line has the page's top margin.
+    assert md_height(mut m, d, 0u64, false, 20.0) == MD_TOP
+    assert md_height(mut m, d, 1u64, false, 20.0) == 0.0
+    assert md_height(mut m, d, 2u64, false, 20.0) == 20.0
+}
+
+/// A document whose pictures are all found and `w` by `h` pixels.
+fn with_pics(text: str, w: u32, h: u32) -> Doc {
+    let d = new_doc("docs/a.md", copy_str(text))
+    find_pics(mut d, "C:/work", true)
+    for k in 0..d.shots.len() { if d.shots[k].path.len() > 0u64 { d.shots[k].known = true; d.shots[k].w = w; d.shots[k].h = h } }
+    d
+}
+
+test "pictures take rows of their own, small ones sit in the text" {
+    let text = "a ![x](b.png) c\n![x](b.png)\n[![x](b.png)](d) [![y](e.png)](d)\n![far](https://a.b/c.png) z\n"
+    let tall = with_pics(text, 400u32, 100u32)
+    // 100 points and the gap: six rows of 20, then the rest of the text.
+    assert pieces(tall, 0u64) == "T[a ]/P[0]//////T[c]"
+    assert pieces(tall, 1u64) == "P[1]"
+    assert pieces(tall, 2u64) == "P[2]//////P[3]"
+    // Nothing is fetched: its text is shown instead.
+    assert pieces(tall, 3u64) == "L[far]T[ z]"
+    let m = MdLay { wide: 800.0, size: 13.0, lh: 20.0 }
+    assert md_height(mut m, tall, 1u64, false, 20.0) == 120.0
+    let small = with_pics(text, 90u32, 20u32)
+    assert pieces(small, 0u64) == "T[a ]P[0]T[ c]"
+    assert pieces(small, 2u64) == "P[2]T[ ]P[3]"
+    // Wider than the page: scaled down.
+    let wide = with_pics(text, 1600u32, 400u32)
+    assert pic_size(wide, 1u64, 800.0) == [800.0, 200.0]
+}
+
+test "a preview draws its pictures wherever it is scrolled" {
+    let s = new_state()
+    show_doc(mut s, "a.md", "# T\n\n![x](b.png)\n\ntext ![x](b.png) more\n\nend\n")
+    update(mut s, .Window(1200.0, 300.0))
+    s.docs[0u64].view_mode = .Markdown
+    find_pics(mut s.docs[0u64], "C:/work", true)
+    s.docs[0u64].shots[0u64].w = 600u32
+    s.docs[0u64].shots[0u64].h = 400u32
+    s.docs[0u64].shots[0u64].id = ui.ImageId { raw: 5u32 }
+    update(mut s, .Release)
+    assert s.docs[0u64].md_most > 0.0
+    let w = ui.Scene.open<Msg>(8192, 1200.0, 300.0)
+    let sh = ui.FakeShell {}
+    let seen: u64 = 0
+    // Down in steps, over the edge of each picture, and back at the end.
+    for _ in 0..12u64 {
+        w.invalidate()
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+        seen += 1u64
+        update(mut s, .Wheel(90.0))
+    }
+    assert seen == 12u64 && std.f32.abs(s.docs[0u64].top - s.docs[0u64].md_most) < 0.1
+}

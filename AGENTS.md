@@ -56,8 +56,8 @@ Every file is `namespace hema`; folders are only for people. `*_tests.blood` sit
 | Where | What |
 |---|---|
 | `main.blood` | `main`, the window loop, the window title |
-| `app/` | `state` (State, Msg, sizes), `update` (the only place messages change state), `keys`, `tabs` (and discard confirmation), `panes`, `drag` (dragging tabs), `palette`, `scroll`, `layout` (geometry, word wrap), `settings` (`.hema.json`, applying `.editorconfig` to tabs), `files` (`load_start`; `perform`: disk, clipboard, window), `session`, `disk` (tabs follow their files), `folder` (open folder, tree), `browse` (Open/Save As picker), `choose` (status bar pickers), `menu`, `term` (terminal tabs), `console` (the shell behind one, and its thread), `watch` (Win32: folder watch, right button, Explorer), `snap` (no fade-in, title bar colours, window icon), `frame` (the window without a title bar: dragging, window buttons, dropped files) |
-| `editor/` | `doc` (text, line index, lex checkpoints), `edit`, `cursors`, `editorconfig` (rules, globs, found indentation, tidying on save), `find`, `symbols`, `complete` |
+| `app/` | `state` (State, Msg, sizes), `update` (the only place messages change state), `keys`, `tabs` (and discard confirmation), `panes`, `drag` (dragging tabs), `palette`, `scroll`, `layout` (geometry, word wrap), `settings` (`.hema.json`, applying `.editorconfig` to tabs), `files` (`load_start`; `perform`: disk, clipboard, window), `session`, `disk` (tabs follow their files), `folder` (open folder, tree), `browse` (Open/Save As picker), `pictures` (loads those of a Markdown preview, and the thread that decodes them), `choose` (status bar pickers), `menu`, `term` (terminal tabs), `console` (the shell behind one, and its thread), `watch` (Win32: folder watch, right button, Explorer), `snap` (no fade-in, title bar colours, window icon), `frame` (the window without a title bar: dragging, window buttons, dropped files) |
+| `editor/` | `doc` (text, line index, lex checkpoints), `edit`, `cursors`, `editorconfig` (rules, globs, found indentation, tidying on save), `find`, `symbols`, `complete`, `pictures` (the pictures and HTML tags in Markdown) |
 | `cli/` | `cli` (headless dispatcher), `hash` (2-char base32 FNV-1a hashlines, workspace walker), `outline` (`outline`, token-budgeted `map`), `read` (batch symbol/range hashline reader), `find` (lexer-aware SIMD search), `edit` (hash-anchored atomic single/batch patches) |
 | `lang/` | `highlight` (Lang, lex_line, Go and Markdown), `scanners` (other languages) |
 | `view/` | `draw` (layout and input), `paint` (primitives), `code` (editor and welcome), `tabs` (the top bar), `term` (a terminal's screen), `menu`, `sidebar`, `minimap`, `status`, `prompt`, `rich` (table and hex views), `markdown` (the wrapped preview), `wordmark` (the "hema" lettering, a tinted picture), `theme` (schemes and derived tones) |
@@ -98,6 +98,10 @@ Every file is `namespace hema`; folders are only for people. `*_tests.blood` sit
 - The Markdown preview never measures the whole file. Its `top` counts source lines, with the fraction being how much of
   the first one is scrolled past; `scrolled` lays out the lines passed, `settle_preview` the last screenful. Breaks come
   from letter widths in `view/markdown`, since `update` has no renderer to ask.
+- Its pictures: `load_pics` ends each `perform`. `find_pics` runs once per text; only files near the screen are read.
+  Their sizes are read before the frame, so text never jumps, and `pic_thread` decodes them. Only local files are
+  opened (`pic_path`): a web address or `\\host` path would tell somebody the file was read. Pictures are child nodes,
+  so they are added after everything painted on the pane.
 - Fold arrows ask `can_fold` for each row on screen, which compares two indents. `fold_range_at` can walk 4000 lines:
   clicks only.
 - Byte scans use `std.bytes.find`, `find_byte`, `find_byte2` (SIMD). Find jumps between copies of the query's rarest byte

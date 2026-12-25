@@ -1,0 +1,302 @@
+namespace hema
+
+// The pictures a Markdown file names: `![alt](file)` and `<img src="file">`, and the inline
+// markup the preview shares with them. Finding them is one pass over the text, done once per
+// version of it; nothing here touches the disk (see `app/pictures`).
+
+/// One picture in the text.
+@derive(Copy) struct MdPic {
+    /// Its markup, and the text that stands in for it when it can't be shown.
+    at: u64
+    end: u64
+    alt: [u64; 2]
+    /// Which of `Doc.shots` it shows.
+    shot: u64
+    /// Size asked for in points, or as a share of the page; 0 for none.
+    w: f32 = 0.0
+    h: f32 = 0.0
+    part: f32 = 0.0
+}
+
+/// A picture file. Several places in the text can show the same one.
+struct Shot {
+    /// Absolute; empty for one that is not on this computer.
+    path: str
+    /// The file as last looked at, and whether it was.
+    stamp: Stamp = Stamp {}
+    known: bool = false
+    /// Size in pixels, 0 when it can't be shown.
+    w: u32 = 0
+    h: u32 = 0
+    /// Names the decoding under way, 0 for none, and the result on the GPU.
+    job: u64 = 0
+    id: ui.ImageId = ui.ImageId.none()
+    bytes: u64 = 0
+    /// The last look that found it near the screen.
+    used: u64 = 0
+}
+
+/// HTML tags left out of the preview: they only lay out what is inside them.
+const QUIET_TAGS: [str; 14] = ["picture", "source", "p", "div", "a", "center", "br", "span", "h1", "h2", "h3", "h4", "h5", "h6"]
+
+fn is_blank(c: u8) -> bool { c == 32u8 || c == 9u8 }
+
+/// Whether `t` has `word` at `i`, in either case.
+fn has_word(t: str, i: u64, b: u64, word: str) -> bool {
+    if i + word.len() > b { return false }
+    for k in 0..word.len() { if lower(t.byte(i + k)) != word.byte(k) { return false } }
+    true
+}
+
+/// End of the HTML tag that starts at `i`, past its `>`; NONE when it isn't one that ends by `b`.
+fn tag_end(t: str, i: u64, b: u64) -> u64 {
+    let tb: [u8] = t
+    let k = i + 1u64
+    if k < b && tb[k] == '/' { k += 1u64 }
+    if k >= b || lower(tb[k]) < 'a' || lower(tb[k]) > 'z' { return NONE }
+    let quote: u8 = 0u8
+    while k < b {
+        let c = tb[k]
+        if quote != 0u8 { if c == quote { quote = 0u8 } }
+        else if c == '"' || c == 39u8 { quote = c }
+        else if c == '>' { return k + 1u64 }
+        k += 1u64
+    }
+    NONE
+}
+
+/// Whether the tag at `i` is called `name`.
+fn tag_is(t: str, i: u64, b: u64, name: str) -> bool {
+    let k = if i + 1u64 < b && t.byte(i + 1u64) == '/' { i + 2u64 } else { i + 1u64 }
+    if !has_word(t, k, b, name) { return false }
+    let e = k + name.len()
+    e < b && (is_blank(t.byte(e)) || t.byte(e) == '>' || t.byte(e) == '/')
+}
+
+fn quiet_tag(t: str, i: u64, b: u64) -> bool {
+    for name in QUIET_TAGS { if tag_is(t, i, b, name) { return true } }
+    false
+}
+
+/// The value of attribute `name` in the tag `[a, b)`, as offsets; empty without one.
+fn tag_value(t: str, a: u64, b: u64, name: str) -> [u64; 2] {
+    let tb: [u8] = t
+    let i = a + 1u64
+    while i < b && !is_blank(tb[i]) { i += 1u64 }
+    while i < b {
+        while i < b && (is_blank(tb[i]) || tb[i] == '/' || tb[i] == '>') { i += 1u64 }
+        let from = i
+        while i < b && !is_blank(tb[i]) && tb[i] != '=' && tb[i] != '>' { i += 1u64 }
+        let hit = i - from == name.len() && has_word(t, from, b, name)
+        while i < b && is_blank(tb[i]) { i += 1u64 }
+        if i >= b || tb[i] != '=' {
+            if hit { return [from, from] }
+            if i == from { i += 1u64 }
+            continue
+        }
+        i += 1u64
+        while i < b && is_blank(tb[i]) { i += 1u64 }
+        if i >= b { break }
+        let lo = i
+        let hi = i
+        if tb[i] == '"' || tb[i] == 39u8 {
+            let quote = tb[i]
+            lo = i + 1u64
+            hi = lo
+            while hi < b && tb[hi] != quote { hi += 1u64 }
+            i = std.num.min(hi + 1u64, b)
+        } else {
+            while hi < b && !is_blank(tb[hi]) && tb[hi] != '>' { hi += 1u64 }
+            i = hi
+        }
+        if hit { return [lo, hi] }
+    }
+    [a, a]
+}
+
+/// A link that starts with the `[` at `i`: the end of its label, where its target starts and
+/// ends, and what follows it. The last is `i` when there is none.
+fn md_link(t: str, i: u64, b: u64) -> [u64; 4] {
+    let tb: [u8] = t
+    let none: [u64; 4] = [i, i, i, i]
+    let deep: u64 = 0
+    let j = i
+    while j < b {
+        if tb[j] == 92u8 { j += 2u64; continue }
+        if tb[j] == '[' { deep += 1u64 }
+        else if tb[j] == ']' { deep -= 1u64; if deep == 0u64 { break } }
+        j += 1u64
+    }
+    if j + 1u64 >= b || tb[j + 1u64] != '(' { return none }
+    let k = j + 2u64
+    while k < b && is_blank(tb[k]) { k += 1u64 }
+    let lo = k
+    let hi = k
+    if k < b && tb[k] == '<' {
+        lo = k + 1u64
+        while k < b && tb[k] != '>' { k += 1u64 }
+        hi = k
+    } else {
+        // Brackets may be part of the target when they pair up.
+        let open: u64 = 0
+        while k < b && !is_blank(tb[k]) && !(tb[k] == ')' && open == 0u64) {
+            if tb[k] == '(' { open += 1u64 } else if tb[k] == ')' { open -= 1u64 }
+            k += 1u64
+        }
+        hi = k
+    }
+    // A title may follow, in quotes.
+    let quote: u8 = 0u8
+    while k < b {
+        let c = tb[k]
+        if quote != 0u8 { if c == quote { quote = 0u8 } }
+        else if c == '"' || c == 39u8 { quote = c }
+        else if c == ')' { return [j, lo, hi, k + 1u64] }
+        k += 1u64
+    }
+    none
+}
+
+fn hex_of(c: u8) -> u8 {
+    let l = lower(c)
+    if l >= '0' && l <= '9' { l - '0' } else if l >= 'a' && l <= 'f' { l - 'a' + 10u8 } else { 255u8 }
+}
+
+/// Undo `%20` and the like.
+fn percent_decoded(t: str) -> str {
+    if std.bytes.find_byte(t, 0u64, t.len(), '%') >= t.len() { return copy_str(t) }
+    let out: Vec<u8> = []
+    let i: u64 = 0
+    while i < t.len() {
+        if t.byte(i) == '%' && i + 2u64 < t.len() && hex_of(t.byte(i + 1u64)) < 16u8 && hex_of(t.byte(i + 2u64)) < 16u8 {
+            out.push(hex_of(t.byte(i + 1u64)) * 16u8 + hex_of(t.byte(i + 2u64)))
+            i += 3u64
+        } else {
+            out.push(t.byte(i))
+            i += 1u64
+        }
+    }
+    try { std.text.from_utf8(out)? } catch { std.Malformed { .. } => copy_str("") }
+}
+
+/// The file a picture's target names, for a document in `dir` under `root`. Empty for anything
+/// but a local file: nothing is fetched, and a path to another computer would sign in to it.
+fn pic_path(root: str, dir: str, target: str) -> str {
+    let end: u64 = 0
+    while end < target.len() && target.byte(end) != '?' && target.byte(end) != '#' { end += 1u64 }
+    let p = slashes(percent_decoded(target[0u64..end]))
+    if p.len() == 0u64 || p.starts_with("//") { return copy_str("") }
+    for i in 0..p.len() {
+        if p.byte(i) < 32u8 || (p.byte(i) == ':' && i != 1u64) { return copy_str("") }
+    }
+    if p.len() > 1u64 && p.byte(1u64) == ':' { return p }
+    // As on GitHub, a leading slash is the top of the project.
+    if p.starts_with("/") { return "${root}${p}" }
+    "${dir}/${p}"
+}
+
+/// A size such as `120`, `120px` or `50%`: points, and share of the page.
+fn pic_size_of(t: str) -> [f32; 2] {
+    let n: u64 = 0
+    let i: u64 = 0
+    while i < t.len() && i < 5u64 && t.byte(i) >= '0' && t.byte(i) <= '9' { n = n * 10u64 + (t.byte(i) - '0').to_u64(); i += 1u64 }
+    if i < t.len() && t.byte(i) == '%' { [0.0, std.f32.min(n.to_f32() / 100.0, 1.0)] } else { [n.to_f32(), 0.0] }
+}
+
+/// The entry of `d.shots` for `path`, added when it is new.
+fn shot_for(mut d: Doc, path: str) -> u64 {
+    for k in 0..d.shots.len() { if d.shots[k].path == path { return k } }
+    d.shots.push(Shot { path: copy_str(path) })
+    d.shots.len() - 1u64
+}
+
+/// Find the pictures in `d`'s text. `dark` picks between the versions a `<picture>` offers.
+fn find_pics(mut d: Doc, root: str, dark: bool) {
+    d.pics.clear()
+    let doc = slashes(d.path)
+    let cut = doc.len()
+    while cut > 0u64 && doc.byte(cut - 1u64) != '/' { cut -= 1u64 }
+    let dir = if cut == 0u64 { copy_str(root) } else if is_absolute(doc) { copy_str(doc[0u64..cut - 1u64]) } else { "${root}/${doc[0u64..cut - 1u64]}" }
+    let n = d.text.len()
+    // The `<source>` of the `<picture>` being read that suits the scheme.
+    let better: [u64; 2] = [0, 0]
+    let i: u64 = 0
+    while i < n {
+        i = std.bytes.find_byte2(d.text, i, n, '!', '<')
+        if i + 1u64 >= n { break }
+        if d.text.byte(i) == '!' {
+            if d.text.byte(i + 1u64) != '[' { i += 1u64; continue }
+            let e = std.num.min(std.bytes.find_byte(d.text, i, n, 10u8), i + LINE_CAP)
+            let got = md_link(d.text, i + 1u64, e)
+            if got[3u64] == i + 1u64 { i += 2u64; continue }
+            let path = pic_path(root, dir, d.text[got[1u64]..got[2u64]])
+            let shot = shot_for(mut d, path)
+            d.pics.push(MdPic { at: i, end: got[3u64], alt: [i + 2u64, got[0u64]], shot })
+            i = got[3u64]
+            continue
+        }
+        let c = lower(d.text.byte(i + 1u64))
+        if c != 'i' && c != 's' && c != '/' { i += 1u64; continue }
+        let e = std.num.min(std.bytes.find_byte(d.text, i, n, 10u8), i + LINE_CAP)
+        let img = tag_is(d.text, i, e, "img")
+        let source = tag_is(d.text, i, e, "source")
+        let end = if img || source || tag_is(d.text, i, e, "picture") { tag_end(d.text, i, e) } else { NONE }
+        if end == NONE { i += 1u64; continue }
+        if source {
+            let media = tag_value(d.text, i, end, "media")
+            let from = tag_value(d.text, i, end, "srcset")
+            if d.text[media[0u64]..media[1u64]].contains(if dark { "dark" } else { "light" }) {
+                // Of a list, the first: "a.png 1x, b.png 2x".
+                let to = from[0u64]
+                while to < from[1u64] && !is_blank(d.text.byte(to)) && d.text.byte(to) != ',' { to += 1u64 }
+                better = [from[0u64], to]
+            }
+        } else if !img { better = [0, 0] }
+        else {
+            let src = if better[1u64] > better[0u64] { better } else { tag_value(d.text, i, end, "src") }
+            let alt = tag_value(d.text, i, end, "alt")
+            let w = tag_value(d.text, i, end, "width")
+            let h = tag_value(d.text, i, end, "height")
+            let wide = pic_size_of(d.text[w[0u64]..w[1u64]])
+            let tall = pic_size_of(d.text[h[0u64]..h[1u64]])
+            let path = pic_path(root, dir, d.text[src[0u64]..src[1u64]])
+            let shot = shot_for(mut d, path)
+            d.pics.push(MdPic { at: i, end, alt, shot, w: wide[0u64], h: tall[0u64], part: wide[1u64] })
+        }
+        i = end
+    }
+}
+
+/// The first picture at or after offset `at`.
+fn pic_from(d: Doc, at: u64) -> u64 {
+    let lo: u64 = 0
+    let hi = d.pics.len()
+    while lo < hi {
+        let mid = (lo + hi) / 2u64
+        if d.pics[mid].at < at { lo = mid + 1u64 } else { hi = mid }
+    }
+    lo
+}
+
+/// The picture whose markup starts at `at`, or NONE.
+fn pic_at(d: Doc, at: u64) -> u64 {
+    if d.pics.is_empty() { return NONE }
+    let k = pic_from(d, at)
+    if k < d.pics.len() && d.pics[k].at == at { k } else { NONE }
+}
+
+/// Size picture `k` is drawn at on a page `page` points wide: what the text asks for, or a point
+/// a pixel, and never wider than the page. Nothing when it can't be shown.
+fn pic_size(d: Doc, k: u64, page: f32) -> [f32; 2] {
+    let p = d.pics[k]
+    let sw = d.shots[p.shot].w.to_f32()
+    let sh = d.shots[p.shot].h.to_f32()
+    if sw < 1.0 || sh < 1.0 { return [0.0, 0.0] }
+    let w = if p.part > 0.0 { page * p.part } else { p.w }
+    let h = p.h
+    if w <= 0.0 && h <= 0.0 { w = sw; h = sh }
+    else if w <= 0.0 { w = h * sw / sh }
+    else if h <= 0.0 { h = w * sh / sw }
+    if w > page { h = h * page / w; w = page }
+    [std.f32.max(std.f32.round(w), 1.0), std.f32.max(std.f32.round(h), 1.0)]
+}

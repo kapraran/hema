@@ -1,0 +1,240 @@
+namespace hema
+
+// Loading the pictures of a Markdown preview. The size is read before the frame, so text never
+// moves once drawn. Decoding is slow and happens on a thread of its own, with a plain box in the
+// picture's place until then. Only pictures near the screen are looked at.
+
+/// Lines around the top of the screen whose pictures are made ready.
+const PIC_BEFORE: u64 = 80
+const PIC_AFTER: u64 = 160
+/// Lines at the end that are measured to know how far the preview scrolls.
+const PIC_TAIL: u64 = 80
+/// Largest picture kept: two pixels a point on the widest page.
+const PIC_WIDE: u32 = 1720
+const PIC_TALL: u32 = 8192
+/// Past either, pictures away from the screen are dropped.
+const PIC_BYTES: u64 = 67108864
+const PIC_COUNT: u64 = 96
+
+/// A picture to decode, and one decoded.
+struct PicJob { id: u64, bytes: Vec<u8> }
+struct PicDone { id: u64, w: u64, h: u64, rgba: Vec<u8> }
+
+/// What the window and the decoding thread share.
+struct PicBox {
+    jobs: Vec<PicJob> = []
+    done: Vec<PicDone> = []
+    /// A thread is at work, and will look for more before it ends.
+    busy: bool = false
+}
+
+/// The preview documents on screen, as many as there are panes.
+fn preview_docs(s: State) -> [u64; 3] {
+    let out: [u64; 3] = [NONE, NONE, NONE]
+    for p in 0..std.num.min(pane_count(s), 3u64) {
+        let d = if s.panes.is_empty() { s.cur } else { pane_doc(s, p) }
+        if d < s.docs.len() && s.docs[d].view_mode == .Markdown { out[p] = d }
+    }
+    out
+}
+
+/// Look at the file of shot `k`. True when its size on the page changed.
+fn look_at_shot(mut s: State, d: u64, k: u64, decode: bool) -> bool needs { std.sys.Fs } {
+    let looked = s.docs[d].shots[k].known
+    if s.docs[d].shots[k].path.len() == 0u64 { return false }
+    if looked && (!decode || s.docs[d].shots[k].w == 0u32 || s.docs[d].shots[k].job != 0u64 || !s.docs[d].shots[k].id.is_none()) { return false }
+    let path = copy_str(s.docs[d].shots[k].path)
+    let before = [s.docs[d].shots[k].w, s.docs[d].shots[k].h]
+    s.docs[d].shots[k].stamp = stamp_of(path)
+    s.docs[d].shots[k].known = true
+    s.docs[d].shots[k].w = 0u32
+    s.docs[d].shots[k].h = 0u32
+    if s.docs[d].shots[k].stamp.len > 0u64 && s.docs[d].shots[k].stamp.len <= MAX_FILE {
+        try {
+            let bytes = std.sys.Fs.read(path)?
+            if image.probe(bytes.view_of(), image.Caps.default()) is .Some(hdr) {
+                s.docs[d].shots[k].w = hdr.w
+                s.docs[d].shots[k].h = hdr.h
+                if decode {
+                    s.pic_ids += 1u64
+                    let id = s.pic_ids
+                    s.docs[d].shots[k].job = id
+                    s.pic_jobs.push(PicJob { id, bytes: move bytes })
+                }
+            }
+        } catch { std.sys.IoError { .. } => {} }
+    }
+    before != [s.docs[d].shots[k].w, s.docs[d].shots[k].h]
+}
+
+/// Make the pictures near the screen ready, in every preview shown.
+fn load_pics(mut s: State) needs { std.sys.Fs } {
+    let shown = preview_docs(s)
+    if shown == [NONE, NONE, NONE] { return }
+    s.pic_tick += 1u64
+    let tick = s.pic_tick
+    let dark = !is_light(theme(s.theme))
+    for p in 0..3u64 {
+        let d = shown[p]
+        if d == NONE { continue }
+        let changed = false
+        let of = [text_id(s.docs[d]), s.docs[d].text.len()]
+        if s.docs[d].pics_of != of || s.docs[d].pics_dark != dark || s.docs[d].pics_path != s.docs[d].path {
+            s.docs[d].pics_of = of
+            s.docs[d].pics_dark = dark
+            s.docs[d].pics_path = copy_str(s.docs[d].path)
+            let had = s.docs[d].pics.len()
+            find_pics(mut s.docs[d], s.root, dark)
+            changed = had + s.docs[d].pics.len() > 0u64
+        }
+        let n = s.docs[d].pics.len()
+        if n > 0u64 {
+            let last = s.docs[d].lines.len() - 1u64
+            let top = std.num.min(((if s.panes.is_empty() || p == s.pane { s.docs[d].top } else { s.panes[p].top }) / line_h(s)).to_u64(), last)
+            let from = pic_from(s.docs[d], s.docs[d].lines[top])
+            let to = line_end(s.docs[d], std.num.min(top + PIC_AFTER, last))
+            // Those on the screen first: they are decoded in this order.
+            let k = from
+            while k < n && s.docs[d].pics[k].at < to {
+                let shot = s.docs[d].pics[k].shot
+                s.docs[d].shots[shot].used = tick
+                if look_at_shot(mut s, d, shot, true) { changed = true }
+                k += 1u64
+            }
+            k = pic_from(s.docs[d], s.docs[d].lines[if top > PIC_BEFORE { top - PIC_BEFORE } else { 0u64 }])
+            while k < from {
+                let shot = s.docs[d].pics[k].shot
+                s.docs[d].shots[shot].used = tick
+                if look_at_shot(mut s, d, shot, true) { changed = true }
+                k += 1u64
+            }
+            k = pic_from(s.docs[d], s.docs[d].lines[if last > PIC_TAIL { last - PIC_TAIL } else { 0u64 }])
+            while k < n {
+                let shot = s.docs[d].pics[k].shot
+                if look_at_shot(mut s, d, shot, false) { changed = true }
+                k += 1u64
+            }
+        }
+        if changed { settle_preview(mut s, d) }
+    }
+    trim_pics(mut s)
+}
+
+/// Drop pictures away from the screen once they take too much room.
+fn trim_pics(mut s: State) {
+    let bytes: u64 = 0
+    let count: u64 = 0
+    for d in s.docs { for sh in d.shots { if !sh.id.is_none() { bytes += sh.bytes; count += 1u64 } } }
+    if bytes <= PIC_BYTES && count <= PIC_COUNT { return }
+    for d in 0..s.docs.len() {
+        for k in 0..s.docs[d].shots.len() {
+            if s.docs[d].shots[k].id.is_none() || s.docs[d].shots[k].used == s.pic_tick { continue }
+            let id = s.docs[d].shots[k].id
+            s.retire_images.push(id)
+            s.docs[d].shots[k].id = ui.ImageId.none()
+        }
+    }
+}
+
+/// Whether a picture near the screen is no longer the file it was. Costs one `lstat` for each.
+fn pics_changed(s: State) -> bool needs { std.sys.Fs } {
+    for d in preview_docs(s) {
+        if d == NONE { continue }
+        for sh in s.docs[d].shots { if sh.known && sh.used == s.pic_tick && sh.path.len() > 0u64 && stamp_of(sh.path) != sh.stamp { return true } }
+    }
+    false
+}
+
+/// Have the changed ones read again. The old picture stays up until the new one is decoded.
+fn sync_pics(mut s: State) needs { std.sys.Fs } {
+    for d in preview_docs(s) {
+        if d == NONE { continue }
+        for k in 0..s.docs[d].shots.len() {
+            if s.docs[d].shots[k].known && s.docs[d].shots[k].used == s.pic_tick && s.docs[d].shots[k].path.len() > 0u64 && stamp_of(s.docs[d].shots[k].path) != s.docs[d].shots[k].stamp {
+                s.docs[d].shots[k].known = false
+                s.docs[d].shots[k].job = 0u64
+            }
+        }
+    }
+}
+
+/// Decode one picture, no larger than a page can show. Empty when it can't be.
+fn decode_pic(job: PicJob) -> PicDone {
+    try {
+        let img = image.decode(job.bytes.view_of(), image.Caps.default())?
+        let by = std.f32.min(std.f32.min(PIC_WIDE.to_f32() / img.w.to_f32(), PIC_TALL.to_f32() / img.h.to_f32()), 1.0)
+        if by < 1.0 {
+            let w = std.num.max((img.w.to_f32() * by).to_u32(), 1u32)
+            let h = std.num.max((img.h.to_f32() * by).to_u32(), 1u32)
+            img = image.resize(img, w, h)?
+        }
+        PicDone { id: job.id, w: img.w.to_u64(), h: img.h.to_u64(), rgba: img.pixels }
+    } catch {
+        image.Error.PixelLimit { .. } | image.Error.Malformed | image.Error.Unsupported => PicDone { id: job.id, w: 0u64, h: 0u64, rgba: [] }
+    }
+}
+
+fn next_pic(mut b: PicBox) -> Option<PicJob> {
+    try { .Some(b.jobs.remove(0u64)?) } catch { std.NotFound { .. } => { b.busy = false; .None } }
+}
+
+/// The body of the decoding thread: everything waiting, one at a time, then it ends.
+fn pic_thread(move share: std.sync.Shared<std.sync.Mutex<PicBox>>, host: u64) needs { Con } {
+    loop {
+        match std.sync.Shared.with_mutex(share, |mut b| next_pic(mut b)) {
+            .None => break
+            .Some(job) => {
+                let out = decode_pic(job)
+                std.sync.Shared.with_mutex(share, |mut b| b.done.push(move out))
+                let _ = Con.post_event(host, EV_TERM, 0u64, 0i64, 0i64)
+            }
+        }
+    }
+    std.sync.Shared.release_mutex(move share)
+}
+
+/// Move everything in `from` to the end of `to`, in order.
+fn pour<T>(mut from: Vec<T>, mut to: Vec<T>) {
+    while !from.is_empty() {
+        try { to.push(from.remove(0u64)?) } catch { std.NotFound { .. } => return }
+    }
+}
+
+/// Hand new work to the thread. True when one has to be started for it.
+fn give_pics(mut b: PicBox, mut jobs: Vec<PicJob>) -> bool {
+    pour(mut jobs, mut b.jobs)
+    let start = !b.busy
+    b.busy = true
+    start
+}
+
+/// Take what is decoded. True while there may be more.
+fn take_pics(mut b: PicBox, mut done: Vec<PicDone>) -> bool {
+    pour(mut b.done, mut done)
+    b.busy
+}
+
+/// Put decoded pictures on the GPU. True when one is to be drawn.
+fn show_pics(mut s: State, done: Vec<PicDone>, host: u64) -> bool needs { ui.WindowHost } {
+    let any = false
+    for p in done {
+        for d in 0..s.docs.len() {
+            for k in 0..s.docs[d].shots.len() {
+                if s.docs[d].shots[k].job != p.id { continue }
+                s.docs[d].shots[k].job = 0u64
+                any = true
+                let raw: u32 = if p.rgba.is_empty() { 0u32 } else { ui.WindowHost.image(host, s.docs[d].shots[k].id.raw.to_u64(), p.rgba.view_of(), p.w, p.h).to_u32() }
+                if raw == 0u32 {
+                    // Its text stands in for it, as for a file that is missing.
+                    let old = s.docs[d].shots[k].id
+                    if !old.is_none() { s.retire_images.push(old) }
+                    s.docs[d].shots[k].w = 0u32
+                    s.docs[d].shots[k].h = 0u32
+                }
+                s.docs[d].shots[k].id = ui.ImageId { raw }
+                s.docs[d].shots[k].bytes = p.rgba.len()
+            }
+        }
+    }
+    any
+}

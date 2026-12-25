@@ -1,0 +1,104 @@
+namespace hema
+
+test "only files on this computer are pictures" {
+    assert pic_path("C:/work", "C:/work/docs", "a.png") == "C:/work/docs/a.png"
+    assert pic_path("C:/work", "C:/work/docs", "../a%20b.png?raw=true") == "C:/work/docs/../a b.png"
+    assert pic_path("C:/work", "C:/work/docs", "/img/a.png") == "C:/work/img/a.png"
+    assert pic_path("C:/work", "C:/work/docs", "D:\\x\\a.png") == "D:/x/a.png"
+    for bad in ["", "#top", "https://a.b/c.png", "file:///c/a.png", "data:image/png;base64,AA", "//host/share/a.png", "\\\\host\\share\\a.png", "%5C%5Chost%5Ca.png", "a.png:stream", "a%00.png"] {
+        assert pic_path("C:/work", "C:/work/docs", bad) == ""
+    }
+}
+
+test "pictures are found with their sizes and the version for the scheme" {
+    let text = "![a [b] c](x.png \"title\") and ![](<my file.png>)\n<picture>\n<source media=\"(prefers-color-scheme: dark)\" srcset=\"dark.png 1x, big.png 2x\">\n<img alt='a > b' src=light.png width=\"50%\">\n</picture>\n<img src=\"light.png\" height=\"72\"/> ![no](\n"
+    let d = new_doc("C:/w/a.md", copy_str(text))
+    find_pics(mut d, "C:/w", true)
+    assert d.pics.len() == 4u64 && d.shots.len() == 4u64
+    assert d.text[d.pics[0u64].alt[0u64]..d.pics[0u64].alt[1u64]] == "a [b] c"
+    assert d.shots[d.pics[1u64].shot].path == "C:/w/my file.png"
+    assert d.shots[d.pics[2u64].shot].path == "C:/w/dark.png" && d.pics[2u64].part == 0.5
+    assert d.text[d.pics[2u64].alt[0u64]..d.pics[2u64].alt[1u64]] == "a > b"
+    assert d.shots[d.pics[3u64].shot].path == "C:/w/light.png" && d.pics[3u64].h == 72.0
+    find_pics(mut d, "C:/w", false)
+    assert d.shots[d.pics[2u64].shot].path == "C:/w/light.png"
+    // One file, however often it is shown.
+    assert d.pics[2u64].shot == d.pics[3u64].shot
+}
+
+test "a preview loads its pictures, follows their files and lets go of them" {
+    let paths = provide { std.sys.Host } { follow_pics()? }
+    assert paths == "/a.png /gone.png /bad.png "
+}
+
+fn png_of(w: u32, h: u32) -> Vec<u8> {
+    try { image.png_encode(test_sample_image(w, h))? } catch { image.Error.Malformed | image.Error.Unsupported | image.Error.PixelLimit { .. } => [] }
+}
+
+fn follow_pics() -> str needs { std.sys.Env, std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, std.Malformed } {
+    let dir = std.r#test.TempDir.with_prefix("hema")?
+    defer std.r#test.TempDir.close(move dir) catch {
+        std.sys.IoError { .. } => {}
+    }
+    let root = slashes(dir.path())
+    std.sys.Fs.write("${root}/a.png", png_of(60u32, 40u32))?
+    std.sys.write_text("${root}/bad.png", "not a picture")?
+    std.sys.write_text("${root}/n.md", "![a](a.png)\n\n![gone](gone.png)\n\n![bad](bad.png)\n")?
+    let s = new_state()
+    update(mut s, .Window(1200.0, 760.0))
+    open_path(mut s, "${root}/n.md")
+    load_pics(mut s)
+    // Nothing is read for a file shown as text.
+    assert s.docs[0u64].pics.is_empty() && s.pic_jobs.is_empty()
+    s.docs[0u64].view_mode = .Markdown
+    load_pics(mut s)
+    let paths = ""
+    for sh in s.docs[0u64].shots { paths.push("${sh.path.replace(root, "")} ") }
+    if s.docs[0u64].shots.len() != 3u64 { return paths }
+    assert s.docs[0u64].shots[0u64].w == 60u32 && s.docs[0u64].shots[0u64].h == 40u32
+    assert s.docs[0u64].shots[1u64].w == 0u32 && s.docs[0u64].shots[2u64].w == 0u32
+    assert s.pic_jobs.len() == 1u64
+    // Looking again asks for nothing twice.
+    load_pics(mut s)
+    assert s.pic_jobs.len() == 1u64 && !pics_changed(s)
+
+    let b = PicBox {}
+    assert give_pics(mut b, mut s.pic_jobs)
+    assert s.pic_jobs.is_empty()
+    match next_pic(mut b) {
+        .Some(job) => {
+            assert !give_pics(mut b, mut s.pic_jobs)
+            let out = decode_pic(job)
+            assert out.id == s.docs[0u64].shots[0u64].job && out.w == 60u64 && out.h == 40u64 && out.rgba.len() == 9600u64
+        }
+        .None => assert false
+    }
+    assert next_pic(mut b) is .None && !b.busy
+
+    // As if it were on the GPU, then replaced on disk, while the missing one turns up.
+    s.docs[0u64].shots[0u64].job = 0u64
+    s.docs[0u64].shots[0u64].id = ui.ImageId { raw: 9u32 }
+    std.sys.Fs.write("${root}/a.png", png_of(80u32, 20u32))?
+    std.sys.Fs.write("${root}/gone.png", png_of(8u32, 8u32))?
+    assert pics_changed(s)
+    sync_pics(mut s)
+    load_pics(mut s)
+    assert s.docs[0u64].shots[0u64].w == 80u32 && s.docs[0u64].shots[0u64].id.raw == 9u32
+    assert s.docs[0u64].shots[1u64].w == 8u32
+    assert s.pic_jobs.len() == 2u64 && !pics_changed(s)
+    close_tab(mut s, 0u64)
+    assert s.retire_images.len() == 1u64 && s.retire_images[0u64].raw == 9u32
+    paths
+}
+
+test "a large picture is scaled down when decoded, and pictures off the screen make room" {
+    let out = decode_pic(PicJob { id: 1u64, bytes: png_of(3440u32, 20u32) })
+    assert out.w == 1720u64 && out.h == 10u64 && out.rgba.len() == 68800u64
+    assert decode_pic(PicJob { id: 2u64, bytes: [1u8, 2u8] }).rgba.is_empty()
+    let s = new_state()
+    show_doc(mut s, "a.md", copy_str("x"))
+    for k in 0..3u32 { s.docs[0u64].shots.push(Shot { path: "C:/${k}.png", id: ui.ImageId { raw: k + 1u32 }, bytes: 30000000u64, used: k.to_u64() }) }
+    s.pic_tick = 2u64
+    trim_pics(mut s)
+    assert s.retire_images.len() == 2u64 && s.docs[0u64].shots[2u64].id.raw == 3u32
+}

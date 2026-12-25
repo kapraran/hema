@@ -185,6 +185,48 @@ pub fn bench_frame_preview(mut b: std.perf.Bencher) -> u64 {
     acc
 }
 
+/// The same with a picture under every heading and a badge in the text.
+pub fn bench_frame_preview_pictures(mut b: std.perf.Bencher) -> u64 {
+    let text = ""
+    for _ in 0..2000u64 { text.push("## A heading\n\n![a](a.png)\n\nSome **bold** text with a ![badge](b.png) and [link](https://example.com).\n\n") }
+    let s = loaded("notes.md", move text)
+    s.docs[0u64].view_mode = .Markdown
+    find_pics(mut s.docs[0u64], "C:/work", true)
+    for k in 0..s.docs[0u64].shots.len() {
+        s.docs[0u64].shots[k].w = 90u32 + 400u32 * (1u32 - k.to_u32())
+        s.docs[0u64].shots[k].h = 20u32 + 160u32 * (1u32 - k.to_u32())
+        s.docs[0u64].shots[k].id = ui.ImageId { raw: k.to_u32() + 1u32 }
+    }
+    update(mut s, .Release)
+    update(mut s, .Wheel(60000.0))
+    let w = ui.Scene.open<Msg>(8192, 1200.0, 760.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let dir: f32 = 60.0
+    let acc: u64 = 0
+    while b.step() {
+        update(mut s, .Wheel(dir))
+        dir = 0.0 - dir
+        w.invalidate()
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+        acc += 1u64
+    }
+    acc
+}
+
+/// Finding the pictures of 1 MB of Markdown, done when the preview opens and when the text changes.
+pub fn bench_find_pictures_1mb(mut b: std.perf.Bencher) -> u64 {
+    let text = ""
+    while text.len() < 1000000u64 { text.push("Some **bold** text, <b>tags</b> and more of it! Then a [link](https://example.com).\n\n![a](a.png) <img src=\"b.png\" width=\"40\">\n\n") }
+    let d = new_doc("notes.md", move text)
+    let acc: u64 = 0
+    while b.step() {
+        find_pics(mut d, "C:/work", true)
+        acc += d.pics.len()
+    }
+    acc
+}
+
 // What opening each thing costs, from the click or key to its first full frame, over a 5 MB file
 // with 5000 files in the folder. A 144 Hz frame is 6.9 ms.
 

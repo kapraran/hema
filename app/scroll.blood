@@ -60,7 +60,8 @@ fn scrolled(s: State, d: u64, top: f32, dy: f32) -> f32 {
         l += 1u64
         tall = md_height(mut m, s.docs[d], l, in_code, lh)
     }
-    (l.to_f32() + std.f32.min(std.f32.max(left, 0.0) / tall, 1.0)) * lh
+    // A line of nothing but quiet HTML tags has no height.
+    (l.to_f32() + std.f32.min(std.f32.max(left, 0.0) / std.f32.max(tall, 1.0), 1.0)) * lh
 }
 
 /// Measure where document `d`'s preview ends: the `top` that puts its last row at the bottom.
@@ -77,7 +78,7 @@ fn settle_preview(mut s: State, d: u64) {
         l -= 1u64
         if md_fence_line(s.docs[d], l) { in_code = !in_code }
         let tall = md_height(mut m, s.docs[d], l, in_code, lh)
-        if tall >= room { most = (l.to_f32() + (tall - room) / tall) * lh; break }
+        if tall >= room { most = (l.to_f32() + (tall - room) / std.f32.max(tall, 1.0)) * lh; break }
         room -= tall
     }
     s.docs[d].md_most = most

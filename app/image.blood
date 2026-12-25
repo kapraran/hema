@@ -22,9 +22,10 @@ fn image_format_name(f: image.Format) -> str {
     }
 }
 
-/// Queue a tab's GPU texture for release on the next `perform` pass.
+/// Queue a tab's GPU textures for release on the next `perform` pass.
 fn retire_doc_image(mut s: State, d: Doc) {
     if !d.img_id.is_none() { s.retire_images.push(d.img_id) }
+    for sh in d.shots { if !sh.id.is_none() { s.retire_images.push(sh.id) } }
 }
 
 /// Single-pass decode of `bytes` directly into `d` (`image.decode_into` parses headers once and

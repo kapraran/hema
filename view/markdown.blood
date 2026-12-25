@@ -10,15 +10,17 @@ const MD_PAD: f32 = 36.0
 const MD_WIDE: f32 = 860.0
 /// Room a code chip takes beyond its letters.
 const MD_CHIP: f32 = 10.0
+/// Space under a picture that has rows of its own, at least.
+const MD_PIC_GAP: f32 = 8.0
 
 /// Advance widths of the letters from space to `~`, in 1/256 of the font size, rounded up:
 /// Segoe UI, and Segoe UI Bold.
 const SANS_W: [u16; 95] = [71, 73, 101, 152, 138, 210, 205, 59, 78, 78, 107, 176, 56, 103, 56, 100, 138, 138, 138, 138, 138, 138, 138, 138, 138, 138, 56, 56, 176, 176, 176, 115, 245, 166, 147, 159, 180, 130, 125, 176, 182, 69, 92, 149, 121, 230, 192, 193, 144, 193, 154, 136, 135, 176, 159, 240, 151, 142, 146, 78, 97, 78, 176, 107, 69, 131, 151, 119, 151, 134, 81, 151, 145, 62, 62, 128, 62, 221, 145, 150, 151, 151, 89, 109, 87, 145, 123, 185, 118, 124, 116, 78, 62, 78, 176]
 const BOLD_W: [u16; 95] = [71, 84, 127, 152, 148, 222, 218, 75, 95, 95, 117, 181, 70, 104, 70, 114, 148, 148, 148, 148, 148, 148, 148, 148, 148, 148, 70, 70, 181, 181, 181, 113, 245, 180, 165, 160, 189, 137, 134, 182, 197, 82, 114, 167, 131, 245, 203, 195, 158, 195, 168, 144, 150, 186, 171, 258, 168, 156, 156, 95, 112, 95, 181, 107, 81, 138, 159, 123, 159, 139, 99, 159, 155, 73, 73, 144, 73, 235, 155, 157, 159, 159, 102, 113, 100, 155, 139, 205, 142, 138, 123, 95, 84, 95, 181]
 
-@derive(Copy, Eq) enum MdInk { Text, Bold, Italic, Link, Chip, Block }
+@derive(Copy, Eq) enum MdInk { Text, Bold, Italic, Link, BoldLink, Chip, Block, Pic }
 
-/// Text of one look on one row.
+/// Text of one look on one row, or a picture: then `a` is its place in `Doc.pics`.
 @derive(Copy) struct MdSeg { row: u64, a: u64, b: u64, kind: MdInk }
 
 /// What a line of the file is, where its text starts and how far that is indented.
@@ -30,6 +32,8 @@ struct MdLay {
     /// Width of the page, and the size of its text.
     wide: f32
     size: f32
+    /// Height of a row.
+    lh: f32
     row: u64 = 0
     x: f32 = 0.0
     /// Something other than spaces is on this row.
@@ -39,12 +43,23 @@ struct MdLay {
     cut_seg: u64 = 0
     cut_at: u64 = 0
     cut_x: f32 = 0.0
+    /// A picture fills the rows so far: what comes next starts a new one.
+    full: bool = false
+    /// HTML tags were left out.
+    hid: bool = false
+}
+
+/// The look of the text around a span.
+@derive(Copy) struct MdLook { bold: bool = false, italic: bool = false, link: bool = false, size: f32 }
+
+fn look_ink(k: MdLook) -> MdInk {
+    if k.link { if k.bold { .BoldLink } else { .Link } } else if k.bold { .Bold } else if k.italic { .Italic } else { .Text }
 }
 
 /// Width of the preview's text in an editor `wide` points across.
 fn md_wide(wide: f32) -> f32 { std.f32.max(std.f32.min(wide - MD_PAD * 2.0, MD_WIDE), 120.0) }
 
-fn md_lay(s: State, wide: f32) -> MdLay { MdLay { wide: md_wide(wide), size: s.size } }
+fn md_lay(s: State, wide: f32) -> MdLay { MdLay { wide: md_wide(wide), size: s.size, lh: line_h(s) } }
 
 fn md_chip_size(size: f32) -> f32 { std.f32.max(size - 1.0, 10.0) }
 
@@ -57,7 +72,7 @@ fn md_char_w(c: u8, kind: MdInk) -> f32 {
     }
     if c >= 32u8 && c < 127u8 {
         let k = (c - 32u8).to_u64()
-        return (if kind == .Bold { BOLD_W[k] } else { SANS_W[k] }).to_f32() / 256.0
+        return (if kind == .Bold || kind == .BoldLink { BOLD_W[k] } else { SANS_W[k] }).to_f32() / 256.0
     }
     // Beyond ASCII: Greek and Cyrillic, then CJK, then emoji.
     if c < 128u8 { 0.3 } else if c < 224u8 { 0.64 } else if c < 240u8 { 1.0 } else { 1.4 }
@@ -66,6 +81,7 @@ fn md_char_w(c: u8, kind: MdInk) -> f32 {
 /// Add `[a, b)`, breaking at spaces, or inside a word only when it has the row to itself.
 fn md_place(mut m: MdLay, t: str, kind: MdInk, a: u64, b: u64, size: f32) {
     let tb: [u8] = t
+    if m.full { md_next_row(mut m) }
     m.segs.push(MdSeg { row: m.row, a, b: a, kind })
     if kind == .Chip { m.x += MD_CHIP }
     let i = a
@@ -108,50 +124,120 @@ fn md_place(mut m: MdLay, t: str, kind: MdInk, a: u64, b: u64, size: f32) {
     m.segs[last].b = b
 }
 
-/// Place a line's inline spans: `**bold**`, `*italic*`, `` `code` `` and `[label](url)`.
-fn md_spans(mut m: MdLay, t: str, a: u64, b: u64) {
+fn md_next_row(mut m: MdLay) {
+    m.row += 1u64
+    m.x = 0.0
+    m.inked = false
+    m.can = false
+    m.full = false
+}
+
+/// Rows a picture `h` points tall takes.
+fn md_pic_rows(h: f32, lh: f32) -> u64 { std.f32.ceil((h + MD_PIC_GAP) / lh).to_u64() }
+
+/// Place picture `k`: within the row when it is no taller, and on rows of its own otherwise.
+/// False when it can't be shown.
+fn md_pic(mut m: MdLay, d: Doc, k: u64) -> bool {
+    let size = pic_size(d, k, m.wide)
+    if size[1u64] <= 0.0 { return false }
+    let small = size[1u64] <= m.lh
+    if m.full || (m.inked && (!small || m.x + size[0u64] > m.wide)) { md_next_row(mut m) }
+    m.segs.push(MdSeg { row: m.row, a: k, b: k + 1u64, kind: .Pic })
+    if small { m.x += size[0u64]; m.inked = true; m.can = false }
+    else { m.row += md_pic_rows(size[1u64], m.lh) - 1u64; m.full = true }
+    true
+}
+
+/// Place plain text. Blanks that would start a row or follow a tall picture are dropped.
+fn md_plain(mut m: MdLay, t: str, a: u64, b: u64, k: MdLook) {
+    if a >= b { return }
+    let from = a
+    if !m.inked || m.full {
+        while from < b && is_blank(t.byte(from)) { from += 1u64 }
+        if from == b { return }
+        // Blanks that start the line itself are its indentation.
+        if !m.full { from = a }
+    }
+    md_place(mut m, t, look_ink(k), from, b, k.size)
+}
+
+/// Place a line's inline spans: `**bold**`, `*italic*`, `` `code` ``, `[label](url)`, pictures,
+/// and those inside one another.
+fn md_spans(mut m: MdLay, d: Doc, a: u64, b: u64, look: MdLook) {
+    let t: str = d.text
     let tb: [u8] = t
-    let size = m.size
     let i = a
     // Plain text not placed yet starts here.
     let from = a
     while i < b {
         let c = tb[i]
-        let kind: MdInk = .Text
-        let lo: u64 = 0
-        let hi: u64 = 0
-        let next = i
         if c == '`' {
-            let j = i + 1u64
-            while j < b && tb[j] != '`' { j += 1u64 }
-            kind = .Chip
-            lo = i + 1u64
-            hi = j
-            next = std.num.min(j + 1u64, b)
+            // As many ticks end it as began it, so it can hold shorter runs.
+            let n: u64 = 1
+            while i + n < b && tb[i + n] == '`' { n += 1u64 }
+            let lo = i + n
+            let j = lo
+            let hi = NONE
+            while j < b {
+                if tb[j] != '`' { j += 1u64; continue }
+                let e = j
+                while e < b && tb[e] == '`' { e += 1u64 }
+                if e - j == n { hi = j; break }
+                j = e
+            }
+            if hi == NONE { i = lo; continue }
+            md_plain(mut m, t, from, i, look)
+            i = hi + n
+            from = i
+            // One space inside each end keeps ticks apart from the marks.
+            if hi > lo + 2u64 && tb[lo] == 32u8 && tb[hi - 1u64] == 32u8 { lo += 1u64; hi -= 1u64 }
+            if hi > lo { md_place(mut m, t, .Chip, lo, hi, md_chip_size(m.size)) }
         } else if c == '*' && i + 1u64 < b && tb[i + 1u64] == '*' {
             let j = i + 2u64
             while j + 1u64 < b && !(tb[j] == '*' && tb[j + 1u64] == '*') { j += 1u64 }
-            if j + 1u64 < b { kind = .Bold; lo = i + 2u64; hi = j; next = j + 2u64 }
+            if j + 1u64 >= b { i += 2u64; continue }
+            md_plain(mut m, t, from, i, look)
+            md_spans(mut m, d, i + 2u64, j, MdLook { bold: true, ..look })
+            i = j + 2u64
+            from = i
         } else if c == '*' {
+            // One with a space after it is a star, as in `2 * 3`.
             let j = i + 1u64
-            while j < b && tb[j] != '*' { j += 1u64 }
-            if j < b && j > i + 1u64 { kind = .Italic; lo = i + 1u64; hi = j; next = j + 1u64 }
+            if j < b && is_blank(tb[j]) { i = j; continue }
+            while j < b && (tb[j] != '*' || is_blank(tb[j - 1u64])) { j += 1u64 }
+            if j >= b || j == i + 1u64 { i += 1u64; continue }
+            md_plain(mut m, t, from, i, look)
+            md_spans(mut m, d, i + 1u64, j, MdLook { italic: true, ..look })
+            i = j + 1u64
+            from = i
         } else if c == '[' {
-            let j = i + 1u64
-            while j < b && tb[j] != ']' { j += 1u64 }
-            if j + 1u64 < b && tb[j + 1u64] == '(' {
-                let k = j + 2u64
-                while k < b && tb[k] != ')' { k += 1u64 }
-                if k < b { kind = .Link; lo = i + 1u64; hi = j; next = k + 1u64 }
-            }
-        }
-        if next == i { i += 1u64; continue }
-        if i > from { md_place(mut m, t, .Text, from, i, size) }
-        if hi > lo { md_place(mut m, t, kind, lo, hi, if kind == .Chip { md_chip_size(size) } else { size }) }
-        i = next
-        from = i
+            let to = md_link(t, i, b)
+            if to[3u64] == i { i += 1u64; continue }
+            md_plain(mut m, t, from, i, look)
+            md_spans(mut m, d, i + 1u64, to[0u64], MdLook { link: true, ..look })
+            i = to[3u64]
+            from = i
+        } else if c == '!' || c == '<' {
+            let k = pic_at(d, i)
+            if k != NONE && d.pics[k].end <= b {
+                md_plain(mut m, t, from, i, look)
+                if !md_pic(mut m, d, k) {
+                    let alt = d.pics[k].alt
+                    if alt[1u64] > alt[0u64] { md_place(mut m, t, if look.bold { .BoldLink } else { .Link }, alt[0u64], alt[1u64], look.size) }
+                }
+                i = d.pics[k].end
+                from = i
+            } else if c == '<' && quiet_tag(t, i, b) {
+                let end = tag_end(t, i, b)
+                if end == NONE { i += 1u64; continue }
+                md_plain(mut m, t, from, i, look)
+                m.hid = true
+                i = end
+                from = i
+            } else { i += 1u64 }
+        } else { i += 1u64 }
     }
-    if from < b { md_place(mut m, t, .Text, from, b, size) }
+    md_plain(mut m, t, from, b, look)
 }
 
 fn md_line(d: Doc, a: u64, b: u64, in_code: bool) -> MdLine {
@@ -177,18 +263,32 @@ fn md_break(mut m: MdLay, d: Doc, line: MdLine, a: u64, b: u64) -> u64 {
     m.x = 0.0
     m.inked = false
     m.can = false
+    m.full = false
+    m.hid = false
     let page = m.wide
+    let look = MdLook { size: m.size }
     m.wide = page - md_indent(line)
     match line {
         .Blank | .Fence | .Rule => {}
         .Block => { let size = m.size; md_place(mut m, d.text, .Block, a, b, size) }
-        .Heading(lvl) => { let size = m.size + md_grow(lvl); md_place(mut m, d.text, .Bold, std.num.min(a + lvl + 1u64, b), b, size) }
-        .Quote => md_spans(mut m, d.text, if a + 1u64 < b && d.text.byte(a + 1u64) == 32u8 { a + 2u64 } else { a + 1u64 }, b)
-        .Item => md_spans(mut m, d.text, a + 2u64, b)
-        .Text => md_spans(mut m, d.text, a, b)
+        .Heading(lvl) => md_spans(mut m, d, std.num.min(a + lvl + 1u64, b), b, MdLook { bold: true, size: m.size + md_grow(lvl) })
+        .Quote => md_spans(mut m, d, if a + 1u64 < b && d.text.byte(a + 1u64) == 32u8 { a + 2u64 } else { a + 1u64 }, b, look)
+        .Item => md_spans(mut m, d, a + 2u64, b, look)
+        .Text => md_spans(mut m, d, a, b, look)
     }
     m.wide = page
-    m.row + 1u64
+    // Tags alone, as around a picture, leave no gap.
+    if m.hid && m.segs.is_empty() { 0u64 } else { m.row + 1u64 }
+}
+
+/// Whether a line's height can differ from its text's: a picture in it, or tags left out.
+fn md_special(d: Doc, a: u64, b: u64) -> bool {
+    let i = a
+    while i < b && is_blank(d.text.byte(i)) { i += 1u64 }
+    if i < b && d.text.byte(i) == '<' { return true }
+    if d.pics.is_empty() { return false }
+    let k = pic_from(d, a)
+    k < d.pics.len() && d.pics[k].at < b
 }
 
 fn md_fence_line(d: Doc, l: u64) -> bool { md_is_fence(d.text, d.lines[l], line_end(d, l)) }
@@ -198,12 +298,16 @@ fn md_height(mut m: MdLay, d: Doc, l: u64, in_code: bool, lh: f32) -> f32 {
     let a = d.lines[l]
     let b = shown_end(d, l)
     // Too short to wrap, even in the widest letters of the largest heading.
-    let rows = if (b - a).to_f32() * (m.size + 6.0) * 1.2 < m.wide - 20.0 { 1u64 } else { let line = md_line(d, a, b, in_code); md_break(mut m, d, line, a, b) }
+    let rows = if (b - a).to_f32() * (m.size + 6.0) * 1.2 < m.wide - 20.0 && !md_special(d, a, b) { 1u64 } else { let line = md_line(d, a, b, in_code); md_break(mut m, d, line, a, b) }
     rows.to_f32() * lh + (if l == 0u64 { MD_TOP } else { 0.0 })
 }
 
+/// A picture to draw once everything else is: nothing painted on a node after a child is added shows up.
+@derive(Copy) struct MdPut { id: ui.ImageId, at: ui.Rect }
+
 /// Paint the rows a line was broken into, from `x0` and `y0`; `base` colours its plain text.
-fn paint_md_rows(mut v: ui.View<Msg>, m: MdLay, t: str, x0: f32, y0: f32, lh: f32, grow: f32, base: u32, th: Theme) {
+/// Its pictures are left in `put`.
+fn paint_md_rows(mut v: ui.View<Msg>, m: MdLay, d: Doc, mut put: Vec<MdPut>, x0: f32, y0: f32, lh: f32, grow: f32, base: u32, th: Theme) {
     let reg = ui.Font.sized(m.size, ui.FACE_REGULAR)
     let bold = ui.Font.sized(m.size + grow, FACE_SANS_BOLD)
     let chip = ui.Font.sized(md_chip_size(m.size), ui.FACE_MONO)
@@ -218,7 +322,16 @@ fn paint_md_rows(mut v: ui.View<Msg>, m: MdLay, t: str, x0: f32, y0: f32, lh: f3
         if g.row != row { row = g.row; x = x0 }
         if g.b <= g.a { continue }
         let y = y0 + g.row.to_f32() * lh
-        let text = t[g.a..g.b]
+        if g.kind == .Pic {
+            // Sized for the page the line was broken for.
+            let size = pic_size(d, g.a, m.wide - (x0 - MD_PAD))
+            let id = d.shots[d.pics[g.a].shot].id
+            let at = ui.Rect.new(std.f32.round(x), std.f32.round(if size[1u64] <= lh { y + (lh - size[1u64]) / 2.0 } else { y }), size[0u64], size[1u64])
+            if id.is_none() { round_fill(mut v, at.x, at.y, at.w, at.h, 4.0, ink(raised(th))) } else { put.push(MdPut { id, at }) }
+            x += size[0u64]
+            continue
+        }
+        let text = d.text[g.a..g.b]
         // Slack, because the breaks come from rounded widths.
         let w = m.wide - (x - x0) + 32.0
         // Only what something follows, or is drawn around, needs its width.
@@ -230,10 +343,12 @@ fn paint_md_rows(mut v: ui.View<Msg>, m: MdLay, t: str, x0: f32, y0: f32, lh: f3
                 label(mut v, text, x + 4.0, y, w, lh, ink(th.string), chip)
                 x += cw + MD_CHIP
             }
-            .Link => {
-                label(mut v, text, x, y, w, lh, ink(th.func), reg)
-                let lw = v.measure_text(text, reg)
-                fill(mut v, x, y + lh - 4.0, lw, 1.0, ink(th.func))
+            .Link | .BoldLink => {
+                let font = if g.kind == .Link { reg } else { bold }
+                label(mut v, text, x, y - grow * 0.35, w, lh + grow * 0.7, ink(th.func), font)
+                let lw = v.measure_text(text, font)
+                // Under the larger letters of a heading, which are centred in the row too.
+                fill(mut v, x, std.f32.floor(y + lh - 4.0 + grow * 0.35), lw, 1.0, ink(th.func))
                 x += lw
             }
             .Bold => {
@@ -241,6 +356,7 @@ fn paint_md_rows(mut v: ui.View<Msg>, m: MdLay, t: str, x0: f32, y0: f32, lh: f3
                 if more { x += v.measure_text(text, bold) }
             }
             .Block => label(mut v, text, x, y, w, lh, ink(th.fg), block)
+            .Pic => {}
             .Text | .Italic => {
                 label(mut v, text, x, y, w, lh, ink(if g.kind == .Italic { th.prop } else { base }), reg)
                 if more { x += v.measure_text(text, reg) }
@@ -263,6 +379,7 @@ fn paint_md_preview(mut v: ui.View<Msg>, s: State, n: u64, top: f32, wide: f32) 
     let view_h = code_h(s)
     let y: f32 = 0.0
     let first = true
+    let put: Vec<MdPut> = []
     while l < nlines && y < view_h {
         let a = s.docs[n].lines[l]
         let b = shown_end(s.docs[n], l)
@@ -280,22 +397,22 @@ fn paint_md_preview(mut v: ui.View<Msg>, s: State, n: u64, top: f32, wide: f32) 
             }
             .Block => {
                 fill(mut v, MD_PAD - 8.0, y, page + 16.0, tall, ink(raised(th)))
-                paint_md_rows(mut v, m, s.docs[n].text, MD_PAD, y, lh, 0.0, th.fg, th)
+                paint_md_rows(mut v, m, s.docs[n], mut put, MD_PAD, y, lh, 0.0, th.fg, th)
             }
             .Heading(lvl) => {
-                paint_md_rows(mut v, m, s.docs[n].text, MD_PAD, y, lh, md_grow(lvl), th.fg, th)
+                paint_md_rows(mut v, m, s.docs[n], mut put, MD_PAD, y, lh, md_grow(lvl), th.fg, th)
                 if lvl <= 2u64 { fill(mut v, MD_PAD, y + tall - 1.0, page, 1.0, ink(seam(th))) }
             }
             .Rule => fill(mut v, MD_PAD, y + lh * 0.5, page, 1.0, ink(edge(th)))
             .Quote => {
                 fill(mut v, MD_PAD, y + 2.0, 3.0, tall - 4.0, ink(edge(th)))
-                paint_md_rows(mut v, m, s.docs[n].text, MD_PAD + md_indent(line), y, lh, 0.0, soft(th), th)
+                paint_md_rows(mut v, m, s.docs[n], mut put, MD_PAD + md_indent(line), y, lh, 0.0, soft(th), th)
             }
             .Item => {
                 label(mut v, "•", MD_PAD + 4.0, y, 16.0, lh, ink(dimmed(th)), sans())
-                paint_md_rows(mut v, m, s.docs[n].text, MD_PAD + md_indent(line), y, lh, 0.0, th.fg, th)
+                paint_md_rows(mut v, m, s.docs[n], mut put, MD_PAD + md_indent(line), y, lh, 0.0, th.fg, th)
             }
-            .Text => paint_md_rows(mut v, m, s.docs[n].text, MD_PAD, y, lh, 0.0, th.fg, th)
+            .Text => paint_md_rows(mut v, m, s.docs[n], mut put, MD_PAD, y, lh, 0.0, th.fg, th)
         }
         y += tall
         l += 1u64
@@ -303,5 +420,17 @@ fn paint_md_preview(mut v: ui.View<Msg>, s: State, n: u64, top: f32, wide: f32) 
     if has_bar(s, n) {
         let at = bar_thumb(s, n, top)
         round_fill(mut v, wide - 7.0, at[0u64], 4.0, at[1u64], 2.0, ink(edge(th)))
+    }
+    if put.is_empty() { return }
+    // Each hangs from the bottom right of a box that starts at the top of the pane: a box can't
+    // start above it, but what is in one can.
+    v.stack("pics", ui.Box { h: .Fill }) { mut v =>
+        for k in 0..put.len() {
+            let at = put[k].at
+            if at.y + at.h <= 0.0 || at.y >= view_h { continue }
+            v.col("pic_${k}", ui.Box { w: .Fixed(at.x + at.w), h: .Fixed(at.y + at.h), align: .End, justify: .End }) { mut v =>
+                v.image("img", ui.Size { w: at.w, h: at.h }, put[k].id)
+            }
+        }
     }
 }

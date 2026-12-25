@@ -356,7 +356,7 @@ pub fn update(mut s: State, move msg: Msg) {
         .TermDown(p, row, col, shift, clicks) => { focus_pane(mut s, p); term_down(mut s, row, col, shift, clicks) }
         .TermDrag(row, col) => term_drag(mut s, row, col)
         .TermWheel(p, dy, row, col) => term_wheel(mut s, p, dy, row, col)
-        .TermShown => {}
+        .TermShown | .PicsShown => {}
         .DiskChanged => s.request = .Sync
         .Nudge => let_go(mut s)
     }

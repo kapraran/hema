@@ -82,6 +82,9 @@ pub fn main() -> u8 {
         let live: Vec<Live> = []
         let waiting: Vec<Start> = []
         let starts = std.sync.Shared.new_mutex(move waiting)
+        let pics = std.sync.Shared.new_mutex(PicBox {})
+        // Decoded pictures may be waiting: the thread that makes them was started.
+        let decoding = false
         scope {
         let jobs: Vec<std.tasks.Task<(), std.tasks.NoError>> = []
         while r.next(
@@ -190,6 +193,19 @@ pub fn main() -> u8 {
                 }
                 if fresh { let _ = r.send(mut state, ui.app.MAIN, .TermShown, |mut s, move msg, mut cmds| { update(mut s, move msg); perform(mut s, mut cmds, host) }) }
             }
+            if inited && !state.pic_jobs.is_empty() {
+                let more: Vec<PicJob> = []
+                pour(mut state.pic_jobs, mut more)
+                if std.sync.Shared.with_mutex(pics, |mut b| give_pics(mut b, mut more)) { jobs.push(fork { pic_thread(move pics.share(), host) }) }
+                decoding = true
+            }
+            if decoding {
+                let done: Vec<PicDone> = []
+                decoding = std.sync.Shared.with_mutex(pics, |mut b| take_pics(mut b, mut done))
+                if !done.is_empty() && show_pics(mut state, done, host) {
+                    let _ = r.send(mut state, ui.app.MAIN, .PicsShown, |mut s, move msg, mut cmds| { update(mut s, move msg); perform(mut s, mut cmds, host) })
+                }
+            }
             let now = clock.elapsed_ns()
             if inited && now - checked >= CHECK_NS {
                 checked = now
@@ -197,7 +213,7 @@ pub fn main() -> u8 {
                     let _ = r.send(mut state, ui.app.MAIN, .TermShown, |mut s, move msg, mut cmds| { update(mut s, move msg); perform(mut s, mut cmds, host) })
                 }
                 let tree = names_changed(state) && refresh_tree(mut state)
-                if tree || disk_changed(state) {
+                if tree || disk_changed(state) || pics_changed(state) {
                     let _ = r.send(mut state, ui.app.MAIN, .DiskChanged, |mut s, move msg, mut cmds| { update(mut s, move msg); perform(mut s, mut cmds, host) })
                 }
                 let incoming: Vec<str> = []
@@ -250,6 +266,8 @@ pub fn main() -> u8 {
                 }
             }
         }
+        // Don't wait for pictures nobody will see.
+        std.sync.Shared.with_mutex(pics, |mut b| b.jobs.clear())
         while live.len() > 0u64 {
             let last = live.len() - 1u64
             let p = end_live(take_live(mut live, last))
@@ -263,6 +281,7 @@ pub fn main() -> u8 {
         }
         std.Vec.drain_with<Live>(move live, |move l: Live| -> () { let _ = end_live(move l) })
         release_starts(move starts)
+        std.sync.Shared.release_mutex(move pics)
         // The window is closed: unsaved changes to files were discarded on purpose, so the
         // snapshot keeps only the untitled tabs.
         let _ = save_untitled(state)

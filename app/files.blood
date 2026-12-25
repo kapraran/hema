@@ -457,7 +457,7 @@ fn perform(mut s: State, mut cmds: ui.Cmds<Msg>, host: u64) needs { std.sys.Fs, 
             record_recent_folder(mut s, s.root)
         }
         .Reload => { reload(mut s); s.docs[s.cur].git_loaded = false }
-        .Sync => { sync_disk(mut s); s.branch = folder_branch(s) }
+        .Sync => { sync_disk(mut s); sync_pics(mut s); s.branch = folder_branch(s) }
         .Reveal => {
             let c = s.cur
             let path = copy_str(if s.target.len() > 0u64 { s.target } else { s.docs[c].path })
@@ -552,6 +552,7 @@ fn perform(mut s: State, mut cmds: ui.Cmds<Msg>, host: u64) needs { std.sys.Fs, 
             else { s.untitled_stuck = true; s.armed = ARMED_QUIT }
         }
     }
+    load_pics(mut s)
     flush_images(mut s, host)
     flush_mark(mut s, host)
     // A click on a panel or menu takes the keyboard with it; hand it back to the editor.

@@ -98,6 +98,14 @@ pub struct Doc {
     view_mode: ViewMode = .Source
     /// How far down the Markdown preview scrolls, as `settle_preview` last measured it.
     md_most: f32 = 0.0
+    /// The pictures the preview shows (`editor/pictures`): where the text names them, the files,
+    /// and which text, path and kind of scheme that was worked out for. Typing joins the edit
+    /// before it, so a text is known by its length too.
+    pics: Vec<MdPic> = []
+    shots: Vec<Shot> = []
+    pics_of: [u64; 2] = [18446744073709551615, 0]
+    pics_path: str = ""
+    pics_dark: bool = false
     /// Bounded byte slice (up to `HEX_CAP`) for virtualized hex peek on binary files.
     hex_bytes: Vec<u8> = []
     /// Git HEAD line hashes and per-line diff marks for the gutter.
