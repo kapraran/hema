@@ -77,7 +77,7 @@ fn paint_status(mut v: ui.View<Msg>, s: State, width: f32) {
     if s.docs[n].view_mode == .Table {
         let delim = csv_delim(s.docs[n])
         let kind = if delim == 9u8 { "TSV Table" } else { "CSV Table" }
-        let rows = if s.docs[n].lines.len() > 1u64 { s.docs[n].lines.len() - 1u64 } else { 0u64 }
+        let rows = table_rows(s.docs[n])
         label(mut v, "${status_path(s.root, s.docs[n].path)}     ${rows} rows     ${s.note}", 16.0, 0.0, std.f32.max(width - 220.0, 60.0), STATUS_H, color, sans())
         label_end(mut v, "${kind}     Read-only", width - 216.0, 0.0, 200.0, STATUS_H, color, sans())
         return

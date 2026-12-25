@@ -59,7 +59,7 @@ Every file is `namespace hema`; folders are only for people. `*_tests.blood` sit
 | `editor/` | `doc` (text, line index, lex checkpoints), `edit`, `cursors`, `editorconfig` (rules, globs, found indentation, tidying on save), `find`, `symbols`, `complete` |
 | `cli/` | `cli` (headless dispatcher), `hash` (2-char base32 FNV-1a hashlines, workspace walker), `outline` (`outline`, token-budgeted `map`), `read` (batch symbol/range hashline reader), `find` (lexer-aware SIMD search), `edit` (hash-anchored atomic single/batch patches) |
 | `lang/` | `highlight` (Lang, lex_line, Go and Markdown), `scanners` (other languages) |
-| `view/` | `draw` (layout and input), `paint` (primitives), `code` (editor and welcome), `tabs` (the top bar), `menu`, `sidebar`, `minimap`, `status`, `prompt`, `wordmark` (the "hema" lettering, a tinted picture), `theme` (schemes and derived tones) |
+| `view/` | `draw` (layout and input), `paint` (primitives), `code` (editor and welcome), `tabs` (the top bar), `menu`, `sidebar`, `minimap`, `status`, `prompt`, `rich` (table and hex views), `markdown` (the wrapped preview), `wordmark` (the "hema" lettering, a tinted picture), `theme` (schemes and derived tones) |
 | `docs/` | `index.html` — public project website (keep updated when user-facing features, CLI commands, or benchmarks change) |
 | `assets/` | `hema.ico`, and `make-icon.ps1` which draws it (a Greek alpha) and copies it to `docs/`; `build.ps1` puts it in the exe |
 | `bench/` | `bench_tests` |
@@ -69,7 +69,7 @@ Every file is `namespace hema`; folders are only for people. `*_tests.blood` sit
 - Chrome tones (`hovered`, `raised`, `panel`, `picked`, `seam`, `edge`, `soft`, `dimmed`, `faint`, and the fills `marked`
   for matches and `paired` for brackets, in `view/theme`) are mixed from
   each scheme's own background and text. Don't add chrome colours per scheme, or fixed reds: the accent is for the caret,
-  unsaved work and matches; solid red (`ALARM_RED`) is for warnings only.
+  unsaved work, matches and (mixed down) the outline of the active tab; solid red (`ALARM_RED`) is for warnings only.
 - One 38 px top bar holds the menu button, the folder name and the tabs. The menu titles take its place while a menu is open.
 - Tabs never get narrower than `TAB_MIN`: the strip scrolls (wheel, or the "+N" button). `Strip` in `app/layout` is worked
   out from the current tab, `first` and `seen`, for clicks and paint alike; `settle_tabs` stores it after each message.
@@ -85,6 +85,11 @@ Every file is `namespace hema`; folders are only for people. `*_tests.blood` sit
 - `paint_run` carries the column along a row and stops at the right edge. Never call `column()` from the line start
   once per token: that made a minified file take 146 ms a frame.
 - Lex state is checkpointed every `STRIDE` lines; a frame lexes from the nearest checkpoint.
+- The Markdown preview never measures the whole file. Its `top` counts source lines, with the fraction being how much of
+  the first one is scrolled past; `scrolled` lays out the lines passed, `settle_preview` the last screenful. Breaks come
+  from letter widths in `view/markdown`, since `update` has no renderer to ask.
+- Fold arrows ask `can_fold` for each row on screen, which compares two indents. `fold_range_at` can walk 4000 lines:
+  clicks only.
 - Byte scans use `std.bytes.find`, `find_byte`, `find_byte2` (SIMD). Find jumps between copies of the query's rarest byte
   (`pivot`), not its first.
 - Everything that opens (menus, palette, goto, find, tabs) shows in the next frame, with no transition. The `bench_open_*`

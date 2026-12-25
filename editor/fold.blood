@@ -64,6 +64,47 @@ fn fold_range_at(d: Doc, line: u64) -> Option<Fold> {
     if last > line { .Some(Fold { start: line, end: last }) } else { .None }
 }
 
+/// Whether to show a fold arrow on `line`. Painted rows ask this every frame, so it reads only the
+/// indents of `line` and of the next line with text; `fold_range_at` finds the real end on a click.
+fn can_fold(d: Doc, line: u64) -> bool {
+    let nlines = d.lines.len()
+    if line + 1u64 >= nlines { return false }
+    let tb: [u8] = d.text
+    let a = d.lines[line]
+    let e = line_end(d, line)
+    if d.lang == .Markdown {
+        let lvl: u64 = 0
+        while a + lvl < e && tb[a + lvl] == '#' { lvl += 1u64 }
+        if lvl == 0u64 { return false }
+        // A heading right under this one, as high or higher, leaves nothing to fold.
+        let na = d.lines[line + 1u64]
+        let ne = line_end(d, line + 1u64)
+        let k: u64 = 0
+        while na + k < ne && tb[na + k] == '#' { k += 1u64 }
+        return !(k > 0u64 && k <= lvl && (na + k == ne || tb[na + k] == 32u8 || tb[na + k] == 9u8))
+    }
+    let own = lead_width(d, line)
+    let l = line + 1u64
+    let stop = std.num.min(nlines, line + 17u64)
+    while l < stop {
+        let w = lead_width(d, l)
+        // Past its indent, a line with text still has some left.
+        if w > own || w == 0u64 {
+            let i = d.lines[l]
+            let le = line_end(d, l)
+            while i < le && (tb[i] == 32u8 || tb[i] == 9u8) { i += 1u64 }
+            if i < le {
+                if w <= own { return false }
+                let j = a
+                while j < e && (tb[j] == 32u8 || tb[j] == 9u8) { j += 1u64 }
+                return j < e
+            }
+        } else { return false }
+        l += 1u64
+    }
+    false
+}
+
 /// If `line` is the header of an active fold, return that fold.
 fn fold_at_start(d: Doc, line: u64) -> Option<Fold> {
     if d.folds.is_empty() { return .None }

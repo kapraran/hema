@@ -190,6 +190,22 @@ fn toggle_flag(mut s: State, k: u64) {
     if s.mode == .Find { live_find(mut s) }
 }
 
+/// The viewers show no caret, so the keys that would move it scroll. Returns false for other keys.
+fn viewer_key(mut s: State, key: ui.KeyIn) -> bool {
+    let lh = line_h(s)
+    let screen = std.f32.max(code_h(s) - lh * 2.0, lh)
+    match key {
+        .Up => scroll_by(mut s, 0.0 - lh)
+        .Down => scroll_by(mut s, lh)
+        .PageUp => scroll_by(mut s, 0.0 - screen)
+        .PageDown => scroll_by(mut s, screen)
+        .Home => scroll_to(mut s, 0.0)
+        .End => scroll_to(mut s, 1000000000.0)
+        _ => return false
+    }
+    true
+}
+
 fn key_press(mut s: State, key: ui.KeyIn, mods: ui.Mods) {
     if s.menu != .Closed && menu_key(mut s, key) { return }
     if key is .F { n } && n == 3u8 {
@@ -223,6 +239,7 @@ fn key_press(mut s: State, key: ui.KeyIn, mods: ui.Mods) {
         return
     }
     if s.mode != .Edit && !mods.cmd { prompt_key(mut s, key); return }
+    if s.docs[s.cur].view_mode != .Source && viewer_key(mut s, key) { return }
     if mods.cmd { command(mut s, key, mods.shift); return }
     // Carrying on with the text withdraws a pending "discard?".
     s.armed = 0u64

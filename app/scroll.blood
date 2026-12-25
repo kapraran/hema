@@ -2,11 +2,21 @@ namespace hema
 
 // Scrolling, keeping the caret on screen, and zoom.
 
-fn max_top(s: State) -> f32 {
-    let i = s.cur
-    let rows = if s.docs[i].view_mode == .Hex { hex_row_count(s.docs[i].hex_bytes.len()) } else { visible_line_count(s.docs[i]) }
-    std.f32.max(rows.to_f32() * line_h(s) - code_h(s), 0.0)
+/// Height of everything document `d` shows: its rows, and the space a viewer leaves above them.
+fn content_h(s: State, d: u64) -> f32 {
+    let lh = line_h(s)
+    match s.docs[d].view_mode {
+        .Source => visible_line_count(s.docs[d]).to_f32() * lh
+        .Markdown => s.docs[d].md_most + code_h(s)
+        // The first line is the pinned header, `TABLE_RIM` taller than a row.
+        .Table => visible_line_count(s.docs[d]).to_f32() * lh + TABLE_RIM
+        .Hex => hex_row_count(s.docs[d].hex_bytes.len()).to_f32() * lh + HEX_TOP
+    }
 }
+
+/// How far down document `d` scrolls.
+fn doc_max_top(s: State, d: u64) -> f32 { std.f32.max(content_h(s, d) - code_h(s), 0.0) }
+fn max_top(s: State) -> f32 { doc_max_top(s, s.cur) }
 
 fn scroll_to(mut s: State, y: f32) {
     let t = std.f32.min(std.f32.max(y, 0.0), max_top(s))
@@ -14,20 +24,73 @@ fn scroll_to(mut s: State, y: f32) {
     s.docs[i].top = t
 }
 
+/// Scroll by `dy` points on screen.
+fn scroll_by(mut s: State, dy: f32) {
+    let y = scrolled(s, s.cur, s.docs[s.cur].top, dy)
+    scroll_to(mut s, y)
+}
+
+// A preview's lines wrap, so they differ in height. Its `top` still counts source lines, `line_h`
+// each, and the fraction is how much of the first one is scrolled past. So the file is never
+// measured whole: moving measures the lines passed, and the end measures the last screenful.
+
+/// Where document `d`, scrolled to `top`, is after moving `dy` points. Not held to its end.
+fn scrolled(s: State, d: u64, top: f32, dy: f32) -> f32 {
+    let n = s.docs[d].lines.len()
+    if s.docs[d].view_mode != .Markdown || n == 0u64 { return top + dy }
+    let lh = line_h(s)
+    let m = md_lay(s, pane_w(s))
+    let at = top / lh
+    let l = std.num.min(at.to_u64(), n - 1u64)
+    let in_code = md_in_fence_at(s.docs[d], l)
+    let tall = md_height(mut m, s.docs[d], l, in_code, lh)
+    let left = (at - l.to_f32()) * tall + dy
+    while left < 0.0 && l > 0u64 {
+        l -= 1u64
+        if md_fence_line(s.docs[d], l) { in_code = !in_code }
+        tall = md_height(mut m, s.docs[d], l, in_code, lh)
+        left += tall
+    }
+    while left >= tall && l + 1u64 < n {
+        left -= tall
+        if md_fence_line(s.docs[d], l) { in_code = !in_code }
+        l += 1u64
+        tall = md_height(mut m, s.docs[d], l, in_code, lh)
+    }
+    (l.to_f32() + std.f32.min(std.f32.max(left, 0.0) / tall, 1.0)) * lh
+}
+
+/// Measure where document `d`'s preview ends: the `top` that puts its last row at the bottom.
+/// Every message ends with this, so scrolling and drawing only read the result.
+fn settle_preview(mut s: State, d: u64) {
+    if s.docs[d].view_mode != .Markdown { return }
+    let lh = line_h(s)
+    let m = md_lay(s, pane_w(s))
+    let room = code_h(s)
+    let l = s.docs[d].lines.len()
+    let in_code = md_in_fence_at(s.docs[d], l)
+    let most: f32 = 0.0
+    while l > 0u64 {
+        l -= 1u64
+        if md_fence_line(s.docs[d], l) { in_code = !in_code }
+        let tall = md_height(mut m, s.docs[d], l, in_code, lh)
+        if tall >= room { most = (l.to_f32() + (tall - room) / tall) * lh; break }
+        room -= tall
+    }
+    s.docs[d].md_most = most
+}
+
 /// The scroll bar stands in where no minimap shows the place: without one, and in split panes.
 fn has_bar(s: State, d: u64) -> bool {
-    let rich = s.docs[d].view_mode == .Hex || s.docs[d].view_mode == .Table || s.docs[d].view_mode == .Markdown
-    let rows = if s.docs[d].view_mode == .Hex { hex_row_count(s.docs[d].hex_bytes.len()) } else { visible_line_count(s.docs[d]) }
-    (!s.map || s.panes.len() > 1u64 || rich) && !s.docs[d].blank
+    (!s.map || s.panes.len() > 1u64 || s.docs[d].view_mode != .Source) && !s.docs[d].blank
         && (s.docs[d].view_mode == .Hex || s.docs[d].unopened.len() == 0u64)
-        && rows.to_f32() * line_h(s) > code_h(s)
+        && doc_max_top(s, d) > 0.0
 }
 
 /// Top and height of its thumb for document `d` scrolled to `top`.
 fn bar_thumb(s: State, d: u64, top: f32) -> [f32; 2] {
     let h = code_h(s)
-    let rows = if s.docs[d].view_mode == .Hex { hex_row_count(s.docs[d].hex_bytes.len()) } else { visible_line_count(s.docs[d]) }
-    let most = std.f32.max(rows.to_f32() * line_h(s) - h, 1.0)
+    let most = std.f32.max(doc_max_top(s, d), 1.0)
     let tall = std.f32.min(std.f32.max(h * h / (most + h), 28.0), h)
     [(h - tall) * std.f32.min(top / most, 1.0), tall]
 }

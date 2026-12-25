@@ -18,6 +18,9 @@ test "csv_delim and csv_next_field handle quotes and tabs" {
     assert(is_csv_or_tsv("data.TSV"))
     assert(!is_csv_or_tsv("main.blood"))
     assert(csv_delim(d_csv) == ',')
+    assert(table_rows(d_csv) == 1u64)
+    assert(table_rows(new_doc("a.csv", copy_str("a,b\n1,2"))) == 1u64)
+    assert(table_rows(new_doc("a.csv", copy_str(""))) == 0u64)
 
     let line = "\"Doe, Jane\",Athens,31"
     let f0 = csv_next_field(line, 0u64, line.len(), ',')

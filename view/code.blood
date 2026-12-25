@@ -156,7 +156,7 @@ fn paint_code_pane(mut v: ui.View<Msg>, s: State, n: u64, top: f32, view_left: u
     if s.docs[n].view_mode == .Hex && !s.docs[n].hex_bytes.is_empty() { paint_hex_view(mut v, s, n, top, wide, cw); return }
     if s.docs[n].unopened.len() > 0u64 { paint_unopened(mut v, s, n, wide); return }
     if is_img_doc(s.docs[n]) { paint_image_pane(mut v, s, n, wide, code_h(s)); return }
-    if s.docs[n].view_mode == .Markdown { paint_md_preview(mut v, s, n, top, wide, cw); return }
+    if s.docs[n].view_mode == .Markdown { paint_md_preview(mut v, s, n, top, wide); return }
     if s.docs[n].view_mode == .Table { paint_table_view(mut v, s, n, top, view_left, wide, cw); return }
     let lh = line_h(s)
     let gut = gutter_for(s, n)
@@ -194,6 +194,8 @@ fn paint_code_pane(mut v: ui.View<Msg>, s: State, n: u64, top: f32, view_left: u
     let number_right = gut - 18.0
     let number_ink = ink(faint(th))
     let guide_ink = ink(seam(th))
+    let arrow_ink = ink(dimmed(th))
+    let arrow_font = glyph(std.f32.round(s.size * 0.62))
     let show_nums = s.settings.line_numbers
     let show_guides = s.settings.indent_guides
     let hi_line = s.settings.highlight_line
@@ -245,6 +247,10 @@ fn paint_code_pane(mut v: ui.View<Msg>, s: State, n: u64, top: f32, view_left: u
                 let wide_d = digits(row.line + 1u64).to_f32() * cw
                 code_put(mut v, s, "${row.line + 1u64}", number_right - wide_d, y + 1.0, wide_d + 10.0, if active && row.line == caret_line { ink(th.fg) } else { number_ink }, ui.FACE_MONO)
             }
+            // What a click here folds away, or brings back.
+            let shut = has_folds && !fold_at_start(s.docs[n], row.line).is_none()
+            if shut { label(mut v, GLYPH_RIGHT, gut - 15.0, y, 14.0, lh, ink(th.accent), arrow_font) }
+            else if can_fold(s.docs[n], row.line) { label(mut v, GLYPH_DOWN, gut - 15.0, y, 14.0, lh, arrow_ink, arrow_font) }
             if show_guides && a < b && (doc_bytes[a] == 32u8 || doc_bytes[a] == 9u8) {
                 paint_indent_guides(mut v, s.docs[n], cw, gut, lh, left, limit, a, b, y, guide_ink)
             }
@@ -313,9 +319,8 @@ fn paint_code_pane(mut v: ui.View<Msg>, s: State, n: u64, top: f32, view_left: u
             }
         }
         if done < row.end { col = paint_run(mut v, s.docs[n].text, doc_bytes, doc_tab, cw, gut, lh, left, limit, done, row.end, col, y + 1.0, fg_ink, mono_font) }
-        // Fold indicator: chevron in gutter + `… N` pill at end of folded header line.
+        // How many lines are folded away, at the end of their header.
         if has_folds && row.start == a && fold_at_start(s.docs[n], row.line) is .Some(f) {
-            code_put(mut v, s, "▸", gut - 14.0, y + 1.0, 14.0, ink(th.accent), ui.FACE_MONO)
             if col >= left && col < limit {
                 let badge = " … ${f.end - f.start} "
                 let bx = gut + (col - left).to_f32() * cw + 6.0

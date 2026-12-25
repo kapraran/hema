@@ -88,6 +88,8 @@ pub struct Doc {
     folds: Vec<Fold> = []
     /// Display mode (source editor, rendered Markdown, aligned CSV/TSV, or hex dump).
     view_mode: ViewMode = .Source
+    /// How far down the Markdown preview scrolls, as `settle_preview` last measured it.
+    md_most: f32 = 0.0
     /// Bounded byte slice (up to `HEX_CAP`) for virtualized hex peek on binary files.
     hex_bytes: Vec<u8> = []
     /// Git HEAD line hashes and per-line diff marks for the gutter.

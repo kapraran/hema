@@ -22,7 +22,8 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
     let tab_first = tabs.first
     let blank = s.docs[n].blank
     let unopened = s.docs[n].unopened.len() > 0u64
-    let readonly = is_readonly_doc(s.docs[n])
+    // Nothing to click in: no text, or a viewer that shows no caret.
+    let readonly = is_readonly_doc(s.docs[n]) || s.docs[n].view_mode != .Source
     let scroll_speed = s.settings.scroll_speed
     let bare = s.panes.len() > 1u64 || (blank && s.docs.len() == 1u64)
     let open_tabs: u64 = if bare { 0u64 } else { tabs.shown }
@@ -75,12 +76,13 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                 let on_tab = slot < open_tabs
                 let t = if on_tab { tab_first + slot } else { NONE }
                 let on_more = more_tabs && slot != NONE && !on_tab
+                let on_close = on_tab && ev.x - tabs_left - slot.to_f32() * tab_wide > tab_wide - TAB_CLOSE
                 match ev.kind {
                     .Down { .. } => {
                         if on_button { .Send(.ShowMenu(.Bar(0u64))) }
                         else if on_more { .Send(.TabPage(0u64)) }
                         else if !on_tab { .Take }
-                        else if ev.x - tabs_left - slot.to_f32() * tab_wide > tab_wide - 30.0 { .Send(.CloseTab(t)) }
+                        else if on_close { .Send(.CloseTab(t)) }
                         else { .Send(.Tab(t)) }
                     }
                     .Move => {
@@ -89,7 +91,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                             let to = title_at(ev.x)
                             if to != NONE && to != o { .Send(.ShowMenu(.Bar(to))) } else { .Take }
                         } else {
-                            let z: Zone = if on_button { .Title(0u64) } else if on_tab { .Tab(t) } else if on_more { .More } else { .Nowhere }
+                            let z: Zone = if on_button { .Title(0u64) } else if on_close { .TabClose(t) } else if on_tab { .Tab(t) } else if on_more { .More } else { .Nowhere }
                             if z != zone { .Send(.Over(z)) } else { .Pass }
                         }
                     }
@@ -208,8 +210,8 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                         else if greet != NONE { .Send(.Run(HELLO[greet])) }
                         else if unop_hit != NONE { .Send(.UnopenedAction(unop_hit)) }
                         else if readonly && (split_n <= 1u64 || hit_pane == active_pane) { .Take }
+                        else if px < p_gut && !blank && !ev.mods.cmd && !ev.mods.shift && !ev.mods.opt { .Send(.FoldClick(hit_pane, line)) }
                         else if split_n > 1u64 && hit_pane != active_pane { .Send(.PaneClick(hit_pane, line, col, ev.mods.shift, clicks)) }
-                        else if px < gut && !ev.mods.cmd && !ev.mods.shift && !ev.mods.opt { .Send(.FoldClick(line)) }
                         else if ev.mods.cmd && ev.mods.shift { .Send(.AddCursor(line, col)) }
                         else if ev.mods.cmd { .Send(.CtrlClick(line, col)) }
                         else if ev.mods.opt { .Send(.BoxClick(line, col)) }
@@ -222,12 +224,15 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                             let z: Zone = if on_row { .Row } else if flag != NONE { .Flag(flag) } else if on_panel { .Panel }
                                 else if on_ptab && hit_pane < 3u64 {
                                     let pslot = (std.f32.max(px, 0.0) / pt_wide[hit_pane]).to_u64()
-                                    if pslot < pt_shown[hit_pane] { .PaneTab(hit_pane, pt_first[hit_pane] + pslot) }
+                                    if pslot < pt_shown[hit_pane] {
+                                        let pt = pt_first[hit_pane] + pslot
+                                        if px - pslot.to_f32() * pt_wide[hit_pane] > pt_wide[hit_pane] - PANE_TAB_CLOSE { .PaneTabClose(hit_pane, pt) } else { .PaneTab(hit_pane, pt) }
+                                    }
                                     else if pt_more[hit_pane] { .PaneMore(hit_pane) }
                                     else { .Nowhere }
                                 }
                                 else if greet != NONE { .Hello(greet) } else if unop_hit != NONE { .Unopened(unop_hit) }
-                                else if on_bar || blank || readonly { .Nowhere } else { .Code }
+                                else if on_bar || blank || readonly { .Nowhere } else if px < p_gut { .Gutter } else { .Code }
                             if z != zone { .Send(.Over(z)) }
                             else if on_row && row != hit { .Send(.Hover(row)) }
                             else { .Pass }

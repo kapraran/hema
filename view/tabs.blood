@@ -20,11 +20,11 @@ fn paint_top(mut v: ui.View<Msg>, s: State) {
     while k < std.num.min(st.first + st.shown, s.docs.len()) && !s.docs[k].blank {
         let x = tabs_x(s) + (k - st.first).to_f32() * width
         let on = k == s.cur
-        let hover = s.zone is .Tab(t) && t == k
+        let closing = s.zone is .TabClose(c) && c == k
+        let hover = closing || (s.zone is .Tab(t) && t == k)
         if on {
-            round_fill(mut v, x + 2.0, 5.0, width - 4.0, TAB_H - 10.0, 7.0, ink(edge(th)))
+            round_fill(mut v, x + 2.0, 5.0, width - 4.0, TAB_H - 10.0, 7.0, ink(mix(th.side, th.accent, 140u32)))
             round_fill(mut v, x + 3.0, 6.0, width - 6.0, TAB_H - 12.0, 6.0, ink(raised(th)))
-            round_fill(mut v, x + 6.5, TAB_H / 2.0 - 6.0, 2.5, 12.0, 1.25, ink(th.accent))
         } else if hover {
             round_fill(mut v, x + 2.0, 5.0, width - 4.0, TAB_H - 10.0, 7.0, ink(hovered(th)))
         }
@@ -36,7 +36,8 @@ fn paint_top(mut v: ui.View<Msg>, s: State) {
         if s.docs[k].dirty && !hover {
             round_fill(mut v, x + width - 21.0, TAB_H / 2.0 - 3.5, 7.0, 7.0, 3.5, ink(th.accent))
         } else if on || hover {
-            label_mid(mut v, GLYPH_CLOSE, x + width - 28.0, 0.0, 20.0, TAB_H, ink(if hover { th.fg } else { faint(th) }), glyph(9.0))
+            if closing { round_fill(mut v, x + width - 28.0, TAB_H / 2.0 - 10.0, 20.0, 20.0, 5.0, ink(paired(th))) }
+            label_mid(mut v, GLYPH_CLOSE, x + width - 28.0, 0.0, 20.0, TAB_H, ink(if closing { th.fg } else if hover { soft(th) } else { faint(th) }), glyph(9.0))
         }
         k += 1u64
     }
@@ -72,11 +73,11 @@ fn paint_pane_tabs(mut v: ui.View<Msg>, s: State, p: u64, wide: f32, active_pane
         if d >= s.docs.len() { k += 1u64; continue }
         let x = (k - st.first).to_f32() * tw
         let on = k == act
-        let hover = s.zone is .PaneTab(zp, zt) && zp == p && zt == k
+        let closing = s.zone is .PaneTabClose(cp, ct) && cp == p && ct == k
+        let hover = closing || (s.zone is .PaneTab(zp, zt) && zp == p && zt == k)
         if on && active_pane {
-            round_fill(mut v, x + 2.0, 3.0, tw - 4.0, PANE_TAB_H - 6.0, 6.0, ink(edge(th)))
+            round_fill(mut v, x + 2.0, 3.0, tw - 4.0, PANE_TAB_H - 6.0, 6.0, ink(mix(th.side, th.accent, 140u32)))
             round_fill(mut v, x + 3.0, 4.0, tw - 6.0, PANE_TAB_H - 8.0, 5.0, ink(raised(th)))
-            round_fill(mut v, x + 5.5, PANE_TAB_H / 2.0 - 5.0, 2.0, 10.0, 1.0, ink(th.accent))
         } else if on || hover {
             round_fill(mut v, x + 2.0, 3.0, tw - 4.0, PANE_TAB_H - 6.0, 6.0, ink(hovered(th)))
         }
@@ -88,7 +89,8 @@ fn paint_pane_tabs(mut v: ui.View<Msg>, s: State, p: u64, wide: f32, active_pane
         if s.docs[d].dirty && !hover {
             round_fill(mut v, x + tw - 18.0, PANE_TAB_H / 2.0 - 3.5, 7.0, 7.0, 3.5, ink(th.accent))
         } else if on || hover {
-            label_mid(mut v, GLYPH_CLOSE, x + tw - 24.0, 0.0, 18.0, PANE_TAB_H, ink(if hover { th.fg } else { faint(th) }), glyph(8.5))
+            if closing { round_fill(mut v, x + tw - 24.0, PANE_TAB_H / 2.0 - 9.0, 18.0, 18.0, 5.0, ink(paired(th))) }
+            label_mid(mut v, GLYPH_CLOSE, x + tw - 24.0, 0.0, 18.0, PANE_TAB_H, ink(if closing { th.fg } else if hover { soft(th) } else { faint(th) }), glyph(8.5))
         }
         k += 1u64
     }

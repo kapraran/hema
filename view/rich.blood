@@ -1,12 +1,17 @@
 namespace hema
 
-// Virtualized O(visible) rich viewers: Markdown preview, CSV/TSV aligned table, and Hex peek.
+// Virtualized O(visible) rich viewers: CSV/TSV aligned table and Hex peek, and what the Markdown
+// preview (`markdown.blood`) asks of a line.
 // Every mode draws only the rows on screen through `paint_rect` / `paint_text` — zero per-line widgets.
 
 const HEX_CAP: u64 = 262144
 const HEX_COLS: u64 = 16
 const TABLE_MAX_COLS: u64 = 16
 const TABLE_MAX_CELL: u64 = 28
+/// Space above the first row, scrolled with it.
+const HEX_TOP: f32 = 6.0
+/// How much taller the table's pinned header is than a row.
+const TABLE_RIM: f32 = 4.0
 const HEX_DIGITS: str = "0123456789abcdef"
 
 // ---- shared helpers ---------------------------------------------------------
@@ -152,179 +157,14 @@ fn csv_paint_cell(mut v: ui.View<Msg>, raw: str, x: f32, y: f32, w: f32, h: f32,
     label(mut v, out, x, y, w, h, color, font)
 }
 
-/// Thin bordered pill badge used by rich preview viewers.
-fn paint_rich_badge(mut v: ui.View<Msg>, th: Theme, text: str, wide: f32, y: f32) {
-    let bw = v.measure_text(text, sans()) + 16.0
-    let at = ui.Rect.new(wide - bw - 14.0, y, bw, 22.0)
-    let _ = v.paint_rect(ui.PaintRect { at, fill: ink(panel(th)), radius: 5.0, border_w: 1.0, border_color: ink(edge(th)) })
-    label_mid(mut v, text, wide - bw - 14.0, y, bw, 22.0, ink(dimmed(th)), sans())
-}
-
-// ---- Markdown preview -------------------------------------------------------
-
-/// Paint inline Markdown spans (`**bold**`, `*italic*`, `` `code` ``, `[label](url)`).
-fn paint_md_inline(mut v: ui.View<Msg>, s: State, t: str, a: u64, b: u64, x0: f32, y: f32, h: f32, right: f32, base_size: f32, base_col: u32, th: Theme) {
-    let tb: [u8] = t
-    let x = x0
-    let reg = ui.Font.sized(base_size, ui.FACE_REGULAR)
-    let mono = ui.Font.sized(std.f32.max(base_size - 1.0, 10.0), ui.FACE_MONO)
-    let i = a
-    let run_start = a
-    while i < b && x < right {
-        let c = tb[i]
-        // Inline code: `...`
-        if c == '`' {
-            if i > run_start {
-                let seg = t[run_start..i]
-                label(mut v, seg, x, y, right - x, h, ink(base_col), reg)
-                x += v.measure_text(seg, reg)
-            }
-            let j = i + 1u64
-            while j < b && tb[j] != '`' { j += 1u64 }
-            let code_seg = t[i + 1u64..j]
-            let cw = v.measure_text(code_seg, mono)
-            round_fill(mut v, x, y + 3.0, cw + 8.0, h - 6.0, 4.0, ink(raised(th)))
-            label(mut v, code_seg, x + 4.0, y, right - x, h, ink(th.string), mono)
-            x += cw + 10.0
-            i = if j < b { j + 1u64 } else { b }
-            run_start = i
-            continue
-        }
-        // Bold: **...**
-        if c == '*' && i + 1u64 < b && tb[i + 1u64] == '*' {
-            let j = i + 2u64
-            while j + 1u64 < b && !(tb[j] == '*' && tb[j + 1u64] == '*') { j += 1u64 }
-            if j + 1u64 < b {
-                if i > run_start {
-                    let seg = t[run_start..i]
-                    label(mut v, seg, x, y, right - x, h, ink(base_col), reg)
-                    x += v.measure_text(seg, reg)
-                }
-                let bold_seg = t[i + 2u64..j]
-                let bfont = ui.Font.sized(base_size, FACE_SANS_BOLD)
-                label(mut v, bold_seg, x, y, right - x, h, ink(th.fg), bfont)
-                x += v.measure_text(bold_seg, bfont)
-                i = j + 2u64
-                run_start = i
-                continue
-            }
-        }
-        // Italic: *...*
-        if c == '*' {
-            let j = i + 1u64
-            while j < b && tb[j] != '*' { j += 1u64 }
-            if j < b && j > i + 1u64 {
-                if i > run_start {
-                    let seg = t[run_start..i]
-                    label(mut v, seg, x, y, right - x, h, ink(base_col), reg)
-                    x += v.measure_text(seg, reg)
-                }
-                let it_seg = t[i + 1u64..j]
-                label(mut v, it_seg, x, y, right - x, h, ink(th.prop), reg)
-                x += v.measure_text(it_seg, reg)
-                i = j + 1u64
-                run_start = i
-                continue
-            }
-        }
-        // Link: [label](url)
-        if c == '[' {
-            let j = i + 1u64
-            while j < b && tb[j] != ']' { j += 1u64 }
-            if j + 1u64 < b && tb[j + 1u64] == '(' {
-                let k = j + 2u64
-                while k < b && tb[k] != ')' { k += 1u64 }
-                if k < b {
-                    if i > run_start {
-                        let seg = t[run_start..i]
-                        label(mut v, seg, x, y, right - x, h, ink(base_col), reg)
-                        x += v.measure_text(seg, reg)
-                    }
-                    let link_seg = t[i + 1u64..j]
-                    label(mut v, link_seg, x, y, right - x, h, ink(th.func), reg)
-                    let lw = v.measure_text(link_seg, reg)
-                    fill(mut v, x, y + h - 4.0, lw, 1.0, ink(th.func))
-                    x += lw
-                    i = k + 1u64
-                    run_start = i
-                    continue
-                }
-            }
-        }
-        i += 1u64
-    }
-    if run_start < b && x < right {
-        label(mut v, t[run_start..b], x, y, right - x, h, ink(base_col), reg)
-    }
-}
-
-fn paint_md_preview(mut v: ui.View<Msg>, s: State, n: u64, top: f32, wide: f32, cw: f32) {
-    let th = theme(s.theme)
-    let lh = line_h(s)
-    let pad_x: f32 = 36.0
-    let max_w = std.f32.min(wide - pad_x * 2.0, 860.0)
-    let right = pad_x + std.f32.max(max_w, 120.0)
-    let nlines = s.docs[n].lines.len()
-    let first = (top / lh).to_u64()
-    let count = page(s) + 3u64
-    let in_code = md_in_fence_at(s.docs[n], first)
-    let mono = ui.Font.sized(s.size, ui.FACE_MONO)
-    let tb: [u8] = s.docs[n].text
-    let y = first.to_f32() * lh - top + 8.0
-    let l = first
-    let shown: u64 = 0
-    while l < nlines && shown < count {
-        let a = s.docs[n].lines[l]
-        let b = shown_end(s.docs[n], l)
-        if md_is_fence(s.docs[n].text, a, b) {
-            fill(mut v, pad_x - 8.0, y, max_w + 16.0, lh, ink(raised(th)))
-            label(mut v, s.docs[n].text[a..b], pad_x, y, max_w, lh, ink(faint(th)), mono)
-            in_code = !in_code
-            y += lh
-            l += 1u64
-            shown += 1u64
-            continue
-        }
-        if in_code {
-            fill(mut v, pad_x - 8.0, y, max_w + 16.0, lh, ink(raised(th)))
-            label(mut v, s.docs[n].text[a..b], pad_x, y, max_w, lh, ink(th.fg), mono)
-            y += lh
-            l += 1u64
-            shown += 1u64
-            continue
-        }
-        let lvl = md_heading_level(s.docs[n].text, a, b)
-        if lvl > 0u64 {
-            let extra: f32 = match lvl { 1u64 => 6.0, 2u64 => 3.5, 3u64 => 1.5, _ => 0.5 }
-            let hsize = s.size + extra
-            let hfont = ui.Font.sized(hsize, FACE_SANS_BOLD)
-            label(mut v, s.docs[n].text[a + lvl + 1u64..b], pad_x, y - extra * 0.35, max_w, lh + extra * 0.7, ink(th.fg), hfont)
-            if lvl <= 2u64 { fill(mut v, pad_x, y + lh - 1.0, max_w, 1.0, ink(seam(th))) }
-        } else if md_is_rule(s.docs[n].text, a, b) {
-            fill(mut v, pad_x, y + lh * 0.5, max_w, 1.0, ink(edge(th)))
-        } else if a < b && tb[a] == '>' {
-            fill(mut v, pad_x, y + 2.0, 3.0, lh - 4.0, ink(th.accent))
-            let qa = if a + 1u64 < b && tb[a + 1u64] == 32u8 { a + 2u64 } else { a + 1u64 }
-            paint_md_inline(mut v, s, s.docs[n].text, qa, b, pad_x + 14.0, y, lh, right, s.size, soft(th), th)
-        } else if a + 1u64 < b && (tb[a] == '-' || tb[a] == '*' || tb[a] == '+') && tb[a + 1u64] == 32u8 {
-            label(mut v, "•", pad_x + 4.0, y, 16.0, lh, ink(th.accent), sans())
-            paint_md_inline(mut v, s, s.docs[n].text, a + 2u64, b, pad_x + 20.0, y, lh, right, s.size, th.fg, th)
-        } else if a < b {
-            paint_md_inline(mut v, s, s.docs[n].text, a, b, pad_x, y, lh, right, s.size, th.fg, th)
-        }
-        y += lh
-        l += 1u64
-        shown += 1u64
-    }
-    paint_rich_badge(mut v, th, "MD PREVIEW  ·  Ctrl+Shift+M", wide, 10.0)
-    if has_bar(s, n) {
-        let at = bar_thumb(s, n, top)
-        round_fill(mut v, wide - 7.0, at[0u64], 4.0, at[1u64], 2.0, ink(edge(th)))
-    }
-    let _ = cw
-}
-
 // ---- CSV / TSV aligned table view -------------------------------------------
+
+/// Rows under the header, without the empty line a final newline leaves.
+fn table_rows(d: Doc) -> u64 {
+    let n = d.lines.len()
+    if n > 0u64 && d.lines[n - 1u64] == d.text.len() { n -= 1u64 }
+    if n > 0u64 { n - 1u64 } else { 0u64 }
+}
 
 fn paint_table_view(mut v: ui.View<Msg>, s: State, n: u64, top: f32, view_left: u64, wide: f32, cw: f32) {
     let th = theme(s.theme)
@@ -332,8 +172,8 @@ fn paint_table_view(mut v: ui.View<Msg>, s: State, n: u64, top: f32, view_left: 
     let nlines = s.docs[n].lines.len()
     if nlines == 0u64 { return }
     let delim = csv_delim(s.docs[n])
-    let first = (top / lh).to_u64()
-    if first == 0u64 { first = 1u64 }
+    // Line 0 is the pinned header, so the rows start at line 1.
+    let first = (top / lh).to_u64() + 1u64
     let count = page(s) + 1u64
     let widths: [u64; 16] = [4u64; 16]
     let max_cols: u64 = 1u64
@@ -365,32 +205,14 @@ fn paint_table_view(mut v: ui.View<Msg>, s: State, n: u64, top: f32, view_left: 
     let gut: f32 = 52.0
     let pad: f32 = 12.0
     let scroll_x = view_left.to_f32() * cw
-    // Pinned header row (line 0).
-    fill(mut v, 0.0, 0.0, wide, lh + 4.0, ink(raised(th)))
-    fill(mut v, 0.0, lh + 3.0, wide, 1.0, ink(th.accent))
-    let ha = s.docs[n].lines[0u64]
-    let hb = line_end(s.docs[n], 0u64)
-    let hp = ha
-    let hx = gut - scroll_x
-    let hc: u64 = 0
-    while hp < hb && hc < max_cols && hx < wide {
-        let f = csv_next_field(s.docs[n].text, hp, hb, delim)
-        let col_w = widths[hc].to_f32() * cw + pad
-        if hx + col_w > gut {
-            csv_paint_cell(mut v, s.docs[n].text[f[0u64]..f[1u64]], hx + 6.0, 2.0, col_w - 8.0, lh, ink(th.fg), font)
-            fill(mut v, hx + col_w, 0.0, 1.0, lh + 4.0, ink(seam(th)))
-        }
-        hx += col_w
-        if f[2u64] <= hp { break }
-        hp = f[2u64]
-        hc += 1u64
-    }
-    // Visible data rows.
-    let y = lh + 4.0
+    let head = lh + TABLE_RIM
+    // Visible data rows. The stripes belong to the lines, so they don't flicker while scrolling.
+    let y = head + (first - 1u64).to_f32() * lh - top
     let l = first
-    let drawn: u64 = 0
-    while l < nlines && drawn < count && y < code_h(s) {
-        if drawn % 2u64 == 1u64 { fill(mut v, 0.0, y, wide, lh, ink(hovered(th))) }
+    let tall = code_h(s)
+    while l < nlines && y < tall {
+        let striped = l % 2u64 == 0u64
+        if striped { fill(mut v, 0.0, y, wide, lh, ink(hovered(th))) }
         let a = s.docs[n].lines[l]
         let b = line_end(s.docs[n], l)
         let p = a
@@ -409,12 +231,31 @@ fn paint_table_view(mut v: ui.View<Msg>, s: State, n: u64, top: f32, view_left: 
             c += 1u64
         }
         // Re-paint line-number gutter over any horizontally scrolled cell edge.
-        fill(mut v, 0.0, y, gut, lh, ink(if drawn % 2u64 == 1u64 { hovered(th) } else { th.bg }))
+        fill(mut v, 0.0, y, gut, lh, ink(if striped { hovered(th) } else { th.bg }))
         label_end(mut v, "${l + 1u64}", 0.0, y, gut - 10.0, lh, ink(faint(th)), font)
         fill(mut v, gut - 1.0, y, 1.0, lh, ink(seam(th)))
         y += lh
         l += 1u64
-        drawn += 1u64
+    }
+    // The pinned header (line 0), over a row scrolled halfway under it.
+    fill(mut v, 0.0, 0.0, wide, head, ink(raised(th)))
+    fill(mut v, 0.0, lh + 3.0, wide, 1.0, ink(edge(th)))
+    let ha = s.docs[n].lines[0u64]
+    let hb = line_end(s.docs[n], 0u64)
+    let hp = ha
+    let hx = gut - scroll_x
+    let hc: u64 = 0
+    while hp < hb && hc < max_cols && hx < wide {
+        let f = csv_next_field(s.docs[n].text, hp, hb, delim)
+        let col_w = widths[hc].to_f32() * cw + pad
+        if hx + col_w > gut {
+            csv_paint_cell(mut v, s.docs[n].text[f[0u64]..f[1u64]], hx + 6.0, 2.0, col_w - 8.0, lh, ink(th.fg), font)
+            fill(mut v, hx + col_w, 0.0, 1.0, head, ink(seam(th)))
+        }
+        hx += col_w
+        if f[2u64] <= hp { break }
+        hp = f[2u64]
+        hc += 1u64
     }
     fill(mut v, 0.0, 0.0, gut, lh + 3.0, ink(raised(th)))
     fill(mut v, gut - 1.0, 0.0, 1.0, lh + 3.0, ink(seam(th)))
@@ -437,7 +278,7 @@ fn paint_hex_view(mut v: ui.View<Msg>, s: State, n: u64, top: f32, wide: f32, cw
     let pad_x: f32 = 16.0
     let hex_x = pad_x + 10.0 * cw
     let ascii_x = hex_x + (HEX_COLS * 3u64 + 2u64).to_f32() * cw
-    let y = first.to_f32() * lh - top + 6.0
+    let y = first.to_f32() * lh - top + HEX_TOP
     let r = first
     while r < rows && r < first + count {
         let off = r * HEX_COLS
@@ -458,8 +299,6 @@ fn paint_hex_view(mut v: ui.View<Msg>, s: State, n: u64, top: f32, wide: f32, cw
         y += lh
         r += 1u64
     }
-    let total_note = if s.docs[n].size_bytes > data_len { "HEX  ·  first ${format_bytes(data_len)} of ${format_bytes(s.docs[n].size_bytes)}" } else { "HEX  ·  ${format_bytes(data_len)}" }
-    paint_rich_badge(mut v, th, total_note, wide, 10.0)
     if has_bar(s, n) {
         let at = bar_thumb(s, n, top)
         round_fill(mut v, wide - 7.0, at[0u64], 4.0, at[1u64], 2.0, ink(edge(th)))

@@ -160,6 +160,31 @@ pub fn bench_frame_chrome(mut b: std.perf.Bencher) -> u64 {
     acc
 }
 
+/// Scrolling the Markdown preview through long paragraphs, lists and code.
+pub fn bench_frame_preview(mut b: std.perf.Bencher) -> u64 {
+    let text = ""
+    for _ in 0..2000u64 {
+        text.push("## A heading\n\nSome **bold** and *slanted* text with `code` and a [link](https://example.com), in a paragraph that goes on for long enough that it has to take up several rows of the preview, because nobody broke it into lines and **it still has** more to say.\n\n- one item with `code`\n- another item\n\n```\nlet x = 1\n```\n\n")
+    }
+    let s = loaded("notes.md", move text)
+    s.docs[0u64].view_mode = .Markdown
+    update(mut s, .Release)
+    update(mut s, .Wheel(60000.0))
+    let w = ui.Scene.open<Msg>(8192, 1200.0, 760.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let dir: f32 = 60.0
+    let acc: u64 = 0
+    while b.step() {
+        update(mut s, .Wheel(dir))
+        dir = 0.0 - dir
+        w.invalidate()
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+        acc += 1u64
+    }
+    acc
+}
+
 // What opening each thing costs, from the click or key to its first full frame, over a 5 MB file
 // with 5000 files in the folder. A 144 Hz frame is 6.9 ms.
 

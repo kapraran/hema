@@ -6,7 +6,7 @@ namespace hema
 fn cursor_for(z: Zone) -> ui.PointerCursor {
     match z {
         .Code => ui.PointerCursor.Text
-        .Tab(_) | .More | .PaneTab(_, _) | .PaneMore(_) | .Side(_) | .Row | .Title(_) | .Flag(_) | .Hello(_) | .Unopened(_) => ui.PointerCursor.Pointer
+        .Gutter | .Tab(_) | .TabClose(_) | .More | .PaneTab(_, _) | .PaneTabClose(_, _) | .PaneMore(_) | .Side(_) | .Row | .Title(_) | .Flag(_) | .Hello(_) | .Unopened(_) => ui.PointerCursor.Pointer
         .Nowhere | .Map | .Panel | .SideBar => ui.PointerCursor.Default
     }
 }
@@ -21,10 +21,9 @@ fn point(s: State, l: u64, col: u64) -> u64 {
 /// Open the menu for whatever is under `(x, y)`: a tab, a sidebar row or the text.
 fn right_click(mut s: State, x: f32, y: f32) {
     let top = TAB_H
-    if y < 0.0 || y >= top + code_h(s) { close_menu(mut s); return }
+    if y < 0.0 || y >= top + body_h(s) { close_menu(mut s); return }
     s.refocus = true
     close_palette(mut s)
-    let i = s.cur
     if y < top {
         let st = top_strip(s)
         let slot = (std.f32.max(x - tabs_x(s), 0.0) / st.wide).to_u64()
@@ -45,11 +44,34 @@ fn right_click(mut s: State, x: f32, y: f32) {
             s.target = copy_str("")
         }
     } else if x < side_w(s) + code_w(s) {
+        // The point inside the editor, or inside the split pane it falls in.
+        let px = x - side_w(s)
+        let py = y - top
+        if s.panes.len() > 1u64 {
+            let step = pane_w(s) + 1.0
+            let p = std.num.min((px / step).to_u64(), s.panes.len() - 1u64)
+            px -= p.to_f32() * step
+            if py < PANE_TAB_H {
+                let st = pane_strip(s, p)
+                let slot = (px / st.wide).to_u64()
+                let t = st.first + slot
+                if slot >= st.shown || t >= s.panes[p].tabs.len() { close_menu(mut s); return }
+                // Choosing the current tab again would pin a preview.
+                if p != s.pane { focus_pane(mut s, p) }
+                if t != s.panes[p].active { select_pane_tab(mut s, p, t) }
+                open_menu(mut s, .TabTitle, x, top + PANE_TAB_H - 4.0)
+                return
+            }
+            py -= PANE_TAB_H
+            focus_pane(mut s, p)
+        }
+        let i = s.cur
         open_menu(mut s, .Text, x, y)
+        if s.docs[i].view_mode != .Source { return }
         // Outside the selection, the click also moves the caret there. The column is
         // estimated from the mono face's width: only drawing can measure it.
-        let line = (std.f32.max(y - top + s.docs[i].top, 0.0) / line_h(s)).to_u64()
-        let col = (std.f32.max(x - side_w(s) - gutter(s), 0.0) / (s.size * 0.586) + 0.5).to_u64() + s.docs[i].left
+        let line = (std.f32.max(py + s.docs[i].top, 0.0) / line_h(s)).to_u64()
+        let col = (std.f32.max(px - gutter(s), 0.0) / (s.size * 0.586) + 0.5).to_u64() + s.docs[i].left
         let p = point(s, line, col)
         if p < sel_from(s.docs[i]) || p >= sel_to(s.docs[i]) {
             s.docs[i].extra.clear()
@@ -70,7 +92,7 @@ pub fn update(mut s: State, move msg: Msg) {
             else if !is_readonly_doc(s.docs[i]) { s.armed = 0u64; type_text_paired(mut s.docs[i], t, s.settings.auto_pairs); reveal(mut s) }
         }
         .Key(k, m) => key_press(mut s, k, m)
-        .Wheel(dy) => { let y = s.docs[i].top + dy; scroll_to(mut s, y) }
+        .Wheel(dy) => scroll_by(mut s, dy)
         .Zoom(step) => {
             if is_img_doc(s.docs[i]) { zoom_image(mut s, step) }
             else { let to = s.size + step; zoom_to(mut s, to) }
@@ -128,26 +150,36 @@ pub fn update(mut s: State, move msg: Msg) {
             s.docs[i].anchor = p
             s.docs[i].caret = p
         }
-        .FoldClick(vrow) => {
+        .FoldClick(p, vrow) => {
+            focus_pane(mut s, p)
             close_palette(mut s)
             s.refocus = true
-            let dl = visual_to_doc_line(s.docs[i], vrow)
-            let _ = toggle_fold(mut s.docs[i], dl)
+            let c = s.cur
+            if !is_readonly_doc(s.docs[c]) && s.docs[c].view_mode == .Source {
+                let dl = line_of(s.docs[c], point(s, vrow, 0u64))
+                let _ = toggle_fold(mut s.docs[c], dl)
+                // What is left may be shorter than how far down it was scrolled.
+                let top = s.docs[c].top
+                if !s.wrap { scroll_to(mut s, top) }
+            }
         }
         .PaneClick(p, l, col, shift, clicks) => {
             focus_pane(mut s, p)
             let ci = s.cur
             close_palette(mut s)
             s.armed = 0u64
-            s.dragging = true
             s.refocus = true
-            s.docs[ci].extra.clear()
-            s.docs[ci].run = .Apart
-            let at_p = point(s, l, col)
-            s.docs[ci].caret = at_p
-            if !shift { s.docs[ci].anchor = at_p }
-            if clicks == 2u32 { select_word(mut s.docs[ci]) }
-            if clicks > 2u32 { select_line(mut s.docs[ci]) }
+            // The viewers show no caret to move.
+            if s.docs[ci].view_mode == .Source {
+                s.dragging = true
+                s.docs[ci].extra.clear()
+                s.docs[ci].run = .Apart
+                let at_p = point(s, l, col)
+                s.docs[ci].caret = at_p
+                if !shift { s.docs[ci].anchor = at_p }
+                if clicks == 2u32 { select_word(mut s.docs[ci]) }
+                if clicks > 2u32 { select_line(mut s.docs[ci]) }
+            }
         }
         .PaneTabHit(p, px) => {
             s.refocus = true
@@ -160,20 +192,18 @@ pub fn update(mut s: State, move msg: Msg) {
                 let t = st.first + slot
                 if slot >= st.shown { if st.more { turn_tabs(mut s, p, .Page) } }
                 else if t < s.panes[p].tabs.len() {
-                    if px - slot.to_f32() * tw > tw - 28.0 { close_pane_tab(mut s, p, t) }
+                    if px - slot.to_f32() * tw > tw - PANE_TAB_CLOSE { close_pane_tab(mut s, p, t) }
                     else { select_pane_tab(mut s, p, t) }
                 }
             }
         }
         .PaneWheel(p, dy) => {
             if p == s.pane || s.panes.is_empty() {
-                let y = s.docs[i].top + dy
-                scroll_to(mut s, y)
+                scroll_by(mut s, dy)
             } else if p < s.panes.len() {
                 let d = pane_doc(s, p)
-                let rows = if s.docs[d].view_mode == .Hex { hex_row_count(s.docs[d].hex_bytes.len()) } else { visible_line_count(s.docs[d]) }
-                let max_t = std.f32.max(rows.to_f32() * line_h(s) - code_h(s), 0.0)
-                s.panes[p].top = std.f32.min(std.f32.max(s.panes[p].top + dy, 0.0), max_t)
+                let to = scrolled(s, d, s.panes[p].top, dy)
+                s.panes[p].top = std.f32.min(std.f32.max(to, 0.0), doc_max_top(s, d))
             }
         }
         .Drag(l, col) => {
@@ -297,6 +327,7 @@ pub fn update(mut s: State, move msg: Msg) {
     let c = s.cur
     let lh = line_h(s)
     let want = page(s) + 2u64
+    settle_preview(mut s, c)
     if s.docs[c].unopened.len() == 0u64 {
         ensure_ckpts(mut s.docs[c], lh)
         ensure_spans(mut s.docs[c], lh, want)
@@ -305,6 +336,7 @@ pub fn update(mut s: State, move msg: Msg) {
         let pk: u64 = 0
         while pk < s.panes.len() {
             let pd = pane_doc(s, pk)
+            if pd != c { settle_preview(mut s, pd) }
             if pd != c && pd < s.docs.len() && s.docs[pd].unopened.len() == 0u64 { ensure_ckpts(mut s.docs[pd], lh) }
             pk += 1u64
         }

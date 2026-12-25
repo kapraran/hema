@@ -15,6 +15,9 @@ const TAB_W: f32 = 180.0
 const TAB_MIN: f32 = 110.0
 /// The count of hidden tabs, at the end of a strip that does not fit.
 const TAB_MORE: f32 = 56.0
+/// The end of a tab that closes it, in the top bar and in a split pane's.
+const TAB_CLOSE: f32 = 30.0
+const PANE_TAB_CLOSE: f32 = 28.0
 const LINE_H: f32 = 20.0
 const SIDE_ROW: f32 = 26.0
 /// Room above the first sidebar row.
@@ -70,15 +73,20 @@ const ARMED_QUIT: u64 = 18446744073709551615
 @derive(Copy, Eq) pub enum Zone {
     Nowhere
     Code
+    /// Left of the text, where a click folds.
+    Gutter
     Map
     /// The palette panel, off its rows, and on one of them.
     Panel
     Row
     Tab(u64)
+    /// A tab's close button.
+    TabClose(u64)
     /// The count of tabs out of view.
     More
-    /// A tab or overflow button inside a split pane.
+    /// A tab, its close button or the overflow button inside a split pane.
     PaneTab(u64, u64)
+    PaneTabClose(u64, u64)
     PaneMore(u64)
     Side(u64)
     /// The sidebar's scroll bar strip.
@@ -119,8 +127,8 @@ pub enum Msg {
     AddCursor(u64, u64)
     /// Alt+click: start column/box selection at line, column
     BoxClick(u64, u64)
-    /// Click in gutter to toggle fold at visual row
-    FoldClick(u64)
+    /// Click in pane `p`'s gutter to toggle the fold at a visual row
+    FoldClick(u64, u64)
     /// Click inside split pane `p` (pane, line, col, shift, clicks)
     PaneClick(u64, u64, u64, bool, u32)
     /// Click inside split pane `p`'s tab strip at local x coordinate `px`

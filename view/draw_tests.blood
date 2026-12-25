@@ -149,6 +149,125 @@ test "the pointer's place is tracked for hover and cursor shape" {
     let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
     w.input_with(mut s, .Move { x: SIDE_W + GUTTER + 40.0, y: TOP + 10.0 }, draw, test_on)
     assert s.zone == .Code && s.pointer == ui.PointerCursor.Text
+    // A tab's close button lights on its own, over exactly the part that closes.
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let end = tabs_x(s) + top_strip(s).wide
+    w.input_with(mut s, .Move { x: end - TAB_CLOSE - 2.0, y: 20.0 }, draw, test_on)
+    assert s.zone == .Tab(0u64)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    w.input_with(mut s, .Move { x: end - TAB_CLOSE + 2.0, y: 20.0 }, draw, test_on)
+    assert s.zone == .TabClose(0u64)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    w.input_with(mut s, .Down { x: end - TAB_CLOSE + 2.0, y: 20.0 }, draw, test_on)
+    assert s.docs[0u64].blank
+}
+
+test "a right click in a split pane acts on that pane" {
+    let s = new_state()
+    show_doc(mut s, "a.js", "one\ntwo\nthree\n")
+    show_doc(mut s, "b.js", "four\nfive\nsix\n")
+    update(mut s, .Window(1200.0, 760.0))
+    split_pane(mut s)
+    focus_pane(mut s, 0u64)
+    let step = pane_w(s) + 1.0
+    let there = pane_doc(s, 1u64)
+    // The second line of the second pane.
+    update(mut s, .RightClick(side_w(s) + step + gutter_for(s, there) + 1.0, TAB_H + PANE_TAB_H + LINE_H * 1.5))
+    assert s.pane == 1u64 && s.cur == there && s.menu == .Text
+    assert line_of(s.docs[there], s.docs[there].caret) == 1u64
+    // The first pane's tab.
+    update(mut s, .RightClick(side_w(s) + 20.0, TAB_H + 10.0))
+    assert s.pane == 0u64 && s.menu == .TabTitle && s.cur == pane_doc(s, 0u64)
+    // Past the last tab there is nothing to act on.
+    update(mut s, .RightClick(side_w(s) + step - 4.0, TAB_H + 10.0))
+    assert s.menu == .Closed
+}
+
+test "rich views scroll until their last row is whole" {
+    let s = new_state()
+    let text = ""
+    for _ in 0..200u64 { text.push("a,b\n") }
+    show_doc(mut s, "a.csv", move text)
+    update(mut s, .Window(1200.0, 760.0))
+    let rows = visible_line_count(s.docs[0u64]).to_f32() * line_h(s)
+    for m in [ViewMode.Markdown, ViewMode.Table] {
+        s.docs[0u64].view_mode = m
+        update(mut s, .Release)
+        scroll_to(mut s, 100000.0)
+        // The preview counts the space above its first line as part of that line.
+        let above: f32 = if m == .Table { TABLE_RIM } else { 0.0 }
+        assert std.f32.abs(rows + above - s.docs[0u64].top - code_h(s)) < 0.01
+    }
+}
+
+test "the preview wraps, scrolls by points and stops at its last row" {
+    let s = new_state()
+    let text = ""
+    for _ in 0..100u64 {
+        for _ in 0..60u64 { text.push("some **bold** words ") }
+        text.push("\n\n```\nlet x = 1\n```\n")
+    }
+    show_doc(mut s, "a.md", move text)
+    update(mut s, .Window(1200.0, 760.0))
+    s.docs[0u64].view_mode = .Markdown
+    update(mut s, .Release)
+    let lh = line_h(s)
+    let m = md_lay(s, pane_w(s))
+    let tall = md_height(mut m, s.docs[0u64], 5u64, false, lh)
+    assert tall >= lh * 4.0
+    // Every row holds text, in order, and none is wider than the page.
+    let rows = md_break(mut m, s.docs[0u64], .Text, s.docs[0u64].lines[5u64], line_end(s.docs[0u64], 5u64))
+    let at: u64 = 0
+    let row: u64 = 0
+    for g in m.segs {
+        assert g.a >= at && g.b >= g.a && (g.row == row || g.row == row + 1u64)
+        at = g.b
+        row = g.row
+    }
+    assert row + 1u64 == rows && at + 1u64 == line_end(s.docs[0u64], 5u64) + 1u64
+    // A notch down and one up end where they began, across lines of different heights.
+    update(mut s, .Wheel(1000.0))
+    let mid = s.docs[0u64].top
+    update(mut s, .Wheel(333.0))
+    assert s.docs[0u64].top > mid
+    update(mut s, .Wheel(-333.0))
+    assert std.f32.abs(s.docs[0u64].top - mid) < 0.1
+    // The end: what is left from there is exactly a screenful.
+    update(mut s, .Key(.End, ui.Mods {}))
+    let end = s.docs[0u64].top
+    let l = (end / lh).to_u64()
+    let in_code = md_in_fence_at(s.docs[0u64], l)
+    let left = 0.0 - (end / lh - l.to_f32()) * md_height(mut m, s.docs[0u64], l, in_code, lh)
+    while l < s.docs[0u64].lines.len() {
+        left += md_height(mut m, s.docs[0u64], l, in_code, lh)
+        if md_fence_line(s.docs[0u64], l) { in_code = !in_code }
+        l += 1u64
+    }
+    assert std.f32.abs(left - code_h(s)) < 0.5
+    update(mut s, .Wheel(100.0))
+    assert s.docs[0u64].top == end
+    update(mut s, .Key(.Home, ui.Mods {}))
+    assert s.docs[0u64].top == 0.0
+}
+
+test "a click in the gutter folds, in either pane" {
+    let s = new_state()
+    show_doc(mut s, "a.js", "function a() {\n  one\n  two\n}\n")
+    show_doc(mut s, "b.js", "function b() {\n  one\n}\n")
+    update(mut s, .Window(1200.0, 760.0))
+    split_pane(mut s)
+    focus_pane(mut s, 0u64)
+    let w = ui.Scene.open<Msg>(4096, 1200.0, 760.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let there = pane_doc(s, 1u64)
+    let x = side_w(s) + pane_w(s) + 6.0
+    let y = TAB_H + PANE_TAB_H + 5.0
+    w.input_with(mut s, .Move { x, y }, draw, test_on)
+    assert s.zone == .Gutter && s.pointer == ui.PointerCursor.Pointer
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    w.input_with(mut s, .Down { x, y }, draw, test_on)
+    assert s.pane == 1u64 && s.docs[there].folds.len() == 1u64
 }
 
 test "a click lands on the row under the pointer" {
