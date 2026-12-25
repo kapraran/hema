@@ -166,6 +166,16 @@ fn add_row(mut s: State, down: bool) {
     reveal(mut s)
 }
 
+/// Flip a find toggle, in the order `flag_count` lists them.
+fn toggle_flag(mut s: State, k: u64) {
+    if k >= flag_count(s.mode) { return }
+    if k == 0u64 { s.find_case = !s.find_case }
+    else if k == 1u64 { s.find_word = !s.find_word }
+    else if k == 2u64 { s.find_regex = !s.find_regex }
+    else { s.find_in_sel = !s.find_in_sel; return }
+    if s.mode == .Find { live_find(mut s) }
+}
+
 fn key_press(mut s: State, key: ui.KeyIn, mods: ui.Mods) {
     if s.menu != .Closed && menu_key(mut s, key) { return }
     if key is .F { n } && n == 3u8 {
@@ -184,10 +194,10 @@ fn key_press(mut s: State, key: ui.KeyIn, mods: ui.Mods) {
     }
     if mods.opt && !mods.cmd && is_find_mode(s.mode) && key is .Char { ch } {
         let lc = if ch >= 65u32 && ch <= 90u32 { ch + 32u32 } else { ch }
-        if lc == 99u32 { s.find_case = !s.find_case; if s.mode == .Find { live_find(mut s) }; return }
-        if lc == 119u32 { s.find_word = !s.find_word; if s.mode == .Find { live_find(mut s) }; return }
-        if lc == 114u32 { s.find_regex = !s.find_regex; if s.mode == .Find { live_find(mut s) }; return }
-        if lc == 108u32 && (s.mode == .Replace || s.mode == .ReplaceWith) { s.find_in_sel = !s.find_in_sel; return }
+        if lc == 99u32 { toggle_flag(mut s, 0u64); return }
+        if lc == 119u32 { toggle_flag(mut s, 1u64); return }
+        if lc == 114u32 { toggle_flag(mut s, 2u64); return }
+        if lc == 108u32 && flag_count(s.mode) == 4u64 { toggle_flag(mut s, 3u64); return }
     }
     if s.mode == .Edit && mods.opt && (mods.cmd || mods.shift) && key is .Up { add_row(mut s, false); return }
     if s.mode == .Edit && mods.opt && (mods.cmd || mods.shift) && key is .Down { add_row(mut s, true); return }

@@ -15,9 +15,9 @@ Named after Greek *αίμα* (*aíma*, blood).
 - Goto anything (`.gitignore`-aware, ranked fuzzy scoring), goto symbol, jump to definition (`F12`), navigation history (`Alt+Left` / `Alt+Right`), and a command palette
 - Code folding (brace, indent, and Markdown heading spans) with gutter fold toggles
 - Multiple cursors (`Ctrl+D`, `Alt+F3` select all, `Alt+drag` box selection), join lines, and indent guides
-- Find and replace with exact case (`Alt+C`), whole word (`Alt+W`), regex (`Alt+R`), in-selection (`Alt+L`), find in files, and replace in files (`Ctrl+Shift+H`)
+- Find and replace with exact case (`Alt+C`), whole word (`Alt+W`), regex (`Alt+R`), in-selection (`Alt+L`), by key or by click, find in files, and replace in files (`Ctrl+Shift+H`)
 - Git branch in the status bar, live diff gutter markers (added / modified / deleted), and hunk navigation (`Alt+F5`)
-- Folder tree with preview tabs, reopen closed tab (`Ctrl+Shift+T`), tabs and minimap
+- Folder tree with preview tabs, reopen closed tab (`Ctrl+Shift+T`), tabs that scroll when there are many, and a minimap that marks the caret and matches (a scroll bar takes its place when it is off)
 - Reads `.editorconfig`, and otherwise keeps to the indentation a file already uses
 - Settings in a JSON file that allows comments
 - Highlighting for JS, Go, Markdown and many more (no LSP)

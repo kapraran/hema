@@ -10,6 +10,9 @@ pub struct Pane {
     pub active: u64 = 0
     pub top: f32 = 0.0
     pub left: u64 = 0
+    /// First tab in view, and the active one when that was settled.
+    pub first: u64 = 0
+    pub seen: u64 = 0
 }
 
 fn pane_count(s: State) -> u64 {
@@ -69,10 +72,44 @@ fn select_pane_tab(mut s: State, p: u64, tab_idx: u64) {
     s.panes[p].left = s.docs[d].left
 }
 
-/// Width of one tab in pane `p`'s tab strip.
-fn pane_tab_w(s: State, p: u64, wide: f32) -> f32 {
-    if s.panes.is_empty() || p >= s.panes.len() || s.panes[p].tabs.is_empty() { return wide }
-    std.f32.min(TAB_W, std.f32.max(wide, 1.0) / s.panes[p].tabs.len().to_f32())
+/// Keep the first tabs in view as they are now, so later scrolling starts from there.
+fn settle_tabs(mut s: State) {
+    let f = top_strip(s).first
+    let c = s.cur
+    s.tab_first = f
+    s.tab_seen = c
+    let p: u64 = 0
+    while p < s.panes.len() {
+        let pf = pane_strip(s, p).first
+        let pa = s.panes[p].active
+        s.panes[p].first = pf
+        s.panes[p].seen = pa
+        p += 1u64
+    }
+}
+
+/// After a resize, bring the current tabs back into view.
+fn unsettle_tabs(mut s: State) {
+    s.tab_seen = NONE
+    let p: u64 = 0
+    while p < s.panes.len() { s.panes[p].seen = NONE; p += 1u64 }
+}
+
+/// How far to scroll a tab strip: a tab back, a tab on, or a stripful that wraps around.
+@derive(Copy, Eq) pub enum Turn { Back, On, Page }
+
+/// Scroll pane `p`'s tabs, or the top bar's when there are no panes.
+fn turn_tabs(mut s: State, p: u64, by: Turn) {
+    settle_tabs(mut s)
+    let top = s.panes.is_empty()
+    if !top && p >= s.panes.len() { return }
+    let st = if top { top_strip(s) } else { pane_strip(s, p) }
+    let count = if top { s.docs.len() } else { s.panes[p].tabs.len() }
+    let last = if count > st.shown { count - st.shown } else { 0u64 }
+    let to = if by == .Page { if st.first >= last { 0u64 } else { std.num.min(st.first + st.shown, last) } }
+        else if by == .On { std.num.min(st.first + 1u64, last) }
+        else if st.first > 0u64 { st.first - 1u64 } else { 0u64 }
+    if top { s.tab_first = to } else { s.panes[p].first = to }
 }
 
 /// Ctrl+\: split the editor into 2 or 3 side-by-side panes, each with its own tab bar.

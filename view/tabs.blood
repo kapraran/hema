@@ -5,6 +5,7 @@ namespace hema
 
 fn paint_top(mut v: ui.View<Msg>, s: State) {
     let th = theme(s.theme)
+    fill(mut v, 0.0, TAB_H - 1.0, s.w, 1.0, ink(seam(th)))
     let open = s.menu is .Bar(_)
     let lit = open || s.zone is .Title(_)
     if lit { round_fill(mut v, 8.0, 5.0, 30.0, TAB_H - 10.0, 6.0, ink(raised(th))) }
@@ -13,10 +14,11 @@ fn paint_top(mut v: ui.View<Msg>, s: State) {
     if s.side { label(mut v, base_name(s.root), MENU_BTN + 2.0, 0.0, SIDE_W - MENU_BTN - 12.0, TAB_H, ink(soft(th)), sans()) }
     // When split into 2-3 panes, each pane renders its own tab bar.
     if s.panes.len() > 1u64 { return }
-    let width = tab_w(s)
-    let k: u64 = 0
-    while k < s.docs.len() && !s.docs[k].blank {
-        let x = tabs_x(s) + k.to_f32() * width
+    let st = top_strip(s)
+    let width = st.wide
+    let k = st.first
+    while k < std.num.min(st.first + st.shown, s.docs.len()) && !s.docs[k].blank {
+        let x = tabs_x(s) + (k - st.first).to_f32() * width
         let on = k == s.cur
         let hover = s.zone is .Tab(t) && t == k
         if on || hover { round_fill(mut v, x + 2.0, 5.0, width - 4.0, TAB_H - 10.0, 7.0, ink(if on { raised(th) } else { hovered(th) })) }
@@ -29,6 +31,14 @@ fn paint_top(mut v: ui.View<Msg>, s: State) {
         }
         k += 1u64
     }
+    if st.more { paint_more(mut v, s, tabs_x(s) + st.shown.to_f32() * width, TAB_H, s.docs.len() - st.shown, s.zone == .More) }
+}
+
+/// How many tabs are out of view, at the end of a bar.
+fn paint_more(mut v: ui.View<Msg>, s: State, x: f32, tall: f32, count: u64, lit: bool) {
+    let th = theme(s.theme)
+    if lit { round_fill(mut v, x + 2.0, 5.0, TAB_MORE - 6.0, tall - 10.0, 6.0, ink(hovered(th))) }
+    label_mid(mut v, "+${count}", x, 0.0, TAB_MORE - 2.0, tall, ink(if lit { th.fg } else { dimmed(th) }), sans())
 }
 
 /// Tab bar for one split pane (`p`), showing only the tabs belonging to that pane.
@@ -36,13 +46,14 @@ fn paint_pane_tabs(mut v: ui.View<Msg>, s: State, p: u64, wide: f32, active_pane
     let th = theme(s.theme)
     fill(mut v, 0.0, PANE_TAB_H - 1.0, wide, 1.0, ink(edge(th)))
     if p >= s.panes.len() { return }
-    let tw = pane_tab_w(s, p, wide)
+    let st = pane_strip(s, p)
+    let tw = st.wide
     let act = s.panes[p].active
-    let k: u64 = 0
-    while k < s.panes[p].tabs.len() {
+    let k = st.first
+    while k < std.num.min(st.first + st.shown, s.panes[p].tabs.len()) {
         let d = s.panes[p].tabs[k]
         if d >= s.docs.len() { k += 1u64; continue }
-        let x = k.to_f32() * tw
+        let x = (k - st.first).to_f32() * tw
         let on = k == act
         if on {
             round_fill(mut v, x + 2.0, 3.0, tw - 4.0, PANE_TAB_H - 6.0, 6.0, ink(if active_pane { raised(th) } else { hovered(th) }))
@@ -60,4 +71,5 @@ fn paint_pane_tabs(mut v: ui.View<Msg>, s: State, p: u64, wide: f32, active_pane
         }
         k += 1u64
     }
+    if st.more { paint_more(mut v, s, st.shown.to_f32() * tw, PANE_TAB_H, s.panes[p].tabs.len() - st.shown, false) }
 }

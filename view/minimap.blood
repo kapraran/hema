@@ -44,4 +44,22 @@ fn paint_map(mut v: ui.View<Msg>, s: State, height: f32) {
         }
         l += 1u64
     }
+    // The caret's line on the left, lines with a match on the right.
+    let mark = ink(th.accent)
+    let at = line_of(s.docs[n], s.docs[n].caret)
+    if at >= first && at < l { fill(mut v, 0.0, (at - first).to_f32() * MAP_ROW, 4.0, 2.0, mark) }
+    let wanted = sought_now(s)
+    // One pass over the bytes shown. A regular expression is too slow to run over this many lines.
+    if wanted.len() == 0u64 || s.find_regex || l == first { return }
+    let opts = find_opts(s)
+    let piv = pivot(wanted)
+    let end = shown_end(s.docs[n], l - 1u64)
+    let k = first
+    while k < l {
+        let hit = scan_match(s.docs[n].text, s.docs[n].lines[k], end, wanted, opts, piv)
+        let m = if hit is .Some(m) { m.anchor } else { break }
+        while k + 1u64 < l && s.docs[n].lines[k + 1u64] <= m { k += 1u64 }
+        fill(mut v, MAP_W - 5.0, (k - first).to_f32() * MAP_ROW, 4.0, 2.0, mark)
+        k += 1u64
+    }
 }

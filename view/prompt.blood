@@ -63,8 +63,11 @@ fn paint_command(mut v: ui.View<Msg>, s: State, k: u64, y: f32, wide: f32) {
     }
     let of = theme(k - ACTION_COUNT)
     let x = wide - 76.0
+    let ring = ink(faint(theme(s.theme)))
     for c in [of.bg, of.accent, of.string, of.func] {
-        round_fill(mut v, x, y + PAL_ROW / 2.0 - 5.0, 10.0, 10.0, 5.0, ink(c))
+        // Ringed, so a scheme's background shows on a panel of the same tone.
+        let at = ui.Rect.new(x, y + PAL_ROW / 2.0 - 5.0, 10.0, 10.0)
+        let _ = v.paint_rect(ui.PaintRect { at, fill: ink(c), radius: 5.0, border_w: 1.0, border_color: ring })
         x += 16.0
     }
 }
@@ -112,23 +115,21 @@ fn verdict(s: State) -> str {
     else { copy_str("") }
 }
 
-fn paint_find_flags(mut v: ui.View<Msg>, s: State, right: f32) -> f32 {
-    if !is_find_mode(s.mode) { return right }
+/// The toggles, always in the same place so they can be clicked. Returns where they start.
+fn paint_find_flags(mut v: ui.View<Msg>, s: State, wide: f32) -> f32 {
+    let count = flag_count(s.mode)
+    if count == 0u64 { return wide - 18.0 }
     let th = theme(s.theme)
-    let x = right
-    let show_sel = s.mode == .Replace || s.mode == .ReplaceWith
-    if show_sel {
-        x -= 28.0
-        let col = if s.find_in_sel { th.accent } else { faint(th) }
-        label_mid(mut v, "sel", x, 0.0, 24.0, PAL_HEAD, ink(col), sans())
+    let from = wide - FLAG_END - count.to_f32() * FLAG_W
+    let names = ["Aa", "W", ".*", "sel"]
+    let set = [s.find_case, s.find_word, s.find_regex, s.find_in_sel]
+    for k in 0..count {
+        let x = from + k.to_f32() * FLAG_W
+        let hover = s.zone == .Flag(k)
+        if set[k] || hover { round_fill(mut v, x + 1.0, PAL_BOX / 2.0 - 11.0, FLAG_W - 2.0, 22.0, 5.0, ink(if set[k] { marked(th) } else { picked(th) })) }
+        label_mid(mut v, names[k], x, 0.0, FLAG_W, PAL_BOX, ink(if set[k] || hover { th.fg } else { dimmed(th) }), sans())
     }
-    x -= 24.0
-    label_mid(mut v, ".*", x, 0.0, 20.0, PAL_HEAD, ink(if s.find_regex { th.accent } else { faint(th) }), sans())
-    x -= 24.0
-    label_mid(mut v, "W", x, 0.0, 20.0, PAL_HEAD, ink(if s.find_word { th.accent } else { faint(th) }), sans())
-    x -= 26.0
-    label_mid(mut v, "Aa", x, 0.0, 22.0, PAL_HEAD, ink(if s.find_case { th.accent } else { faint(th) }), sans())
-    x - 6.0
+    from - 10.0
 }
 
 fn paint_prompt(mut v: ui.View<Msg>, s: State) {
@@ -144,20 +145,27 @@ fn paint_prompt(mut v: ui.View<Msg>, s: State) {
         else if s.mode == .ReplaceWith || s.mode == .SearchReplaceWith { "${short(s.needle)}  →  " }
         else { copy_str("") }
     if lead.len() > 0u64 {
-        label(mut v, lead, x, 0.0, wide - 36.0, PAL_HEAD, ink(dimmed(th)), big)
+        label(mut v, lead, x, 0.0, wide - 36.0, PAL_BOX, ink(dimmed(th)), big)
         x += v.measure_text(lead, big)
     }
     let word = verdict(s)
     let word_w = v.measure_text(word, sans())
-    let right_edge = paint_find_flags(mut v, s, wide - word_w - 18.0)
-    let room = std.f32.max(right_edge - x - 14.0, 20.0)
-    label(mut v, word, wide - word_w - 18.0, 0.0, word_w + 8.0, PAL_HEAD, ink(dimmed(th)), sans())
-    if s.query.len() == 0u64 { label(mut v, invitation(s.mode), x + 6.0, 0.0, room, PAL_HEAD, ink(faint(th)), big) }
+    let word_x = paint_find_flags(mut v, s, wide) - word_w
+    let room = std.f32.max(word_x - x - 14.0, 20.0)
+    label(mut v, word, word_x, 0.0, word_w + 8.0, PAL_BOX, ink(dimmed(th)), sans())
+    if s.query.len() == 0u64 { label(mut v, invitation(s.mode), x + 6.0, 0.0, room, PAL_BOX, ink(faint(th)), big) }
     let typed_w = std.f32.min(v.measure_text(s.query, big), room)
     // Text the box came with is shown selected: typing replaces it.
-    if s.seeded { round_fill(mut v, x - 2.0, PAL_HEAD / 2.0 - 10.0, typed_w + 4.0, 20.0, 3.0, ink(th.sel)) }
-    label(mut v, s.query, x, 0.0, room, PAL_HEAD, ink(th.fg), big)
-    fill(mut v, x + typed_w + 1.0, PAL_HEAD / 2.0 - 9.0, 2.0, 18.0, ink(th.accent))
+    if s.seeded { round_fill(mut v, x - 2.0, PAL_BOX / 2.0 - 10.0, typed_w + 4.0, 20.0, 3.0, ink(th.sel)) }
+    label(mut v, s.query, x, 0.0, room, PAL_BOX, ink(th.fg), big)
+    fill(mut v, x + typed_w + 1.0, PAL_BOX / 2.0 - 9.0, 2.0, 18.0, ink(th.accent))
+    if rows > 0u64 { fill(mut v, 0.0, PAL_BOX, wide, 1.0, ink(edge(th))) }
+    if s.hits.len() > rows && rows > 0u64 {
+        let room_y = rows.to_f32() * PAL_ROW
+        let tall = std.f32.max(room_y * rows.to_f32() / s.hits.len().to_f32(), 24.0)
+        let y = PAL_HEAD + (room_y - tall) * first.to_f32() / (s.hits.len() - rows).to_f32()
+        round_fill(mut v, wide - 5.0, y, 3.0, tall, 1.5, ink(edge(th)))
+    }
     let k: u64 = 0
     while k < rows {
         let y = PAL_HEAD + k.to_f32() * PAL_ROW

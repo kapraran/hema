@@ -5,7 +5,37 @@ namespace hema
 
 /// Where the tabs start: over the editor, or beside the menu button when the sidebar is hidden.
 fn tabs_x(s: State) -> f32 { if s.side { SIDE_W } else { MENU_BTN } }
-fn tab_w(s: State) -> f32 { std.f32.min(TAB_W, std.f32.max(s.w - tabs_x(s), 1.0) / s.docs.len().to_f32()) }
+
+/// The tabs of one bar that are in view.
+@derive(Copy) pub struct Strip {
+    pub first: u64
+    pub shown: u64
+    pub wide: f32
+    /// Some do not fit, so their count stands at the end.
+    pub more: bool
+}
+
+/// Fit `count` tabs into `room`. From `first`, moved only as far as brings `cur` into view when it
+/// is not the tab `seen` last.
+fn strip(room: f32, count: u64, cur: u64, first: u64, seen: u64) -> Strip {
+    let n = std.num.max(count, 1u64)
+    let even = std.f32.max(room, 1.0) / n.to_f32()
+    if even >= TAB_MIN || n == 1u64 { return Strip { first: 0u64, shown: n, wide: std.f32.min(TAB_W, even), more: false } }
+    let left = std.f32.max(room - TAB_MORE, 1.0)
+    let shown = std.num.min(std.num.max((left / TAB_MIN).to_u64(), 1u64), n - 1u64)
+    let at = std.num.min(first, n - shown)
+    if cur != seen {
+        if cur < at { at = cur } else if cur >= at + shown { at = std.num.min(cur + 1u64, n) - shown }
+    }
+    Strip { first: at, shown, wide: left / shown.to_f32(), more: true }
+}
+
+fn top_strip(s: State) -> Strip { strip(s.w - tabs_x(s), s.docs.len(), s.cur, s.tab_first, s.tab_seen) }
+
+fn pane_strip(s: State, p: u64) -> Strip {
+    if p >= s.panes.len() { return strip(pane_w(s), 1u64, 0u64, 0u64, 0u64) }
+    strip(pane_w(s), s.panes[p].tabs.len(), s.panes[p].active, s.panes[p].first, s.panes[p].seen)
+}
 
 fn side_w(s: State) -> f32 { if s.side { SIDE_W } else { 0.0 } }
 fn map_w(s: State) -> f32 { if s.map { MAP_W } else { 0.0 } }
@@ -69,7 +99,7 @@ fn pal_first(s: State) -> u64 {
 
 fn pal_h(s: State) -> f32 {
     let rows = pal_rows(s)
-    if rows == 0u64 { PAL_HEAD } else { PAL_HEAD + 8.0 + rows.to_f32() * PAL_ROW }
+    if rows == 0u64 { PAL_BOX } else { PAL_HEAD + 8.0 + rows.to_f32() * PAL_ROW }
 }
 
 fn in_corner(m: Mode) -> bool { m == .Find || m == .Replace || m == .ReplaceWith }
@@ -80,6 +110,40 @@ fn pal_x(s: State) -> f32 {
     let spare = code_w(s) - pal_w(s)
     std.f32.max(if in_corner(s.mode) { spare - 12.0 } else { spare / 2.0 }, 0.0)
 }
+
+/// Toggles in the find box: case, word, regex and, when replacing, in the selection.
+fn flag_count(m: Mode) -> u64 {
+    if !is_find_mode(m) { 0u64 } else if m == .Replace || m == .ReplaceWith { 4u64 } else { 3u64 }
+}
+
+/// The toggle under `x` in a box `wide` with `count` of them, or `NONE`.
+fn flag_at(wide: f32, count: u64, x: f32) -> u64 {
+    let from = wide - FLAG_END - count.to_f32() * FLAG_W
+    if x < from || x >= wide - FLAG_END { NONE } else { ((x - from) / FLAG_W).to_u64() }
+}
+
+// ---- welcome screen ---------------------------------------------------------
+
+const HELLO_W: f32 = 280.0
+const HELLO_ROW: f32 = 30.0
+/// From its top to its first row.
+const HELLO_HEAD: f32 = 84.0
+/// The commands it lists.
+const HELLO: [u64; 5] = [30, 29, 4, 1, 36]
+
+/// Its top left corner.
+fn hello_place(s: State) -> [f32; 2] {
+    [std.f32.max((code_w(s) + map_w(s) - HELLO_W) / 2.0, 16.0), std.f32.max(code_h(s) / 2.0 - 140.0, 16.0)]
+}
+
+/// The row under a point measured from that corner, or `NONE`.
+fn hello_at(x: f32, y: f32) -> u64 {
+    let down = y - HELLO_HEAD
+    if x < -10.0 || x >= HELLO_W + 10.0 || down < 0.0 || down >= 5.0 * HELLO_ROW { NONE } else { (down / HELLO_ROW).to_u64() }
+}
+
+/// How far the sidebar scrolls.
+fn side_most(s: State) -> f32 { std.f32.max(s.tree.len().to_f32() * SIDE_ROW + SIDE_HEAD * 2.0 - body_h(s), 0.0) }
 
 // ---- word wrap --------------------------------------------------------------
 

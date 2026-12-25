@@ -17,6 +17,8 @@ fn paint_side(mut v: ui.View<Msg>, s: State, height: f32) {
     let bright = ink(th.fg)
     let calm = ink(soft(th))
     let quiet = ink(faint(th))
+    let guide = ink(seam(th))
+    fill(mut v, SIDE_W - 1.0, 0.0, 1.0, height, guide)
     let k = (s.side_top / SIDE_ROW).to_u64()
     let i = s.cur
     while k < s.tree.len() {
@@ -26,6 +28,12 @@ fn paint_side(mut v: ui.View<Msg>, s: State, height: f32) {
         let on = s.tree[k].path == s.docs[i].path
         let hover = s.zone is .Side(t) && t == k
         if on || hover { round_fill(mut v, 8.0, y + 1.0, SIDE_W - 16.0, SIDE_ROW - 2.0, 6.0, ink(if on { raised(th) } else { hovered(th) })) }
+        // One line down from each open folder's arrow.
+        let g: u64 = 0
+        while g < s.tree[k].depth {
+            fill(mut v, 20.0 + g.to_f32() * 14.0, y, 1.0, SIDE_ROW, guide)
+            g += 1u64
+        }
         let ink_name = if on || hover { bright } else { calm }
         let room = SIDE_W - x - 34.0
         if s.tree[k].dir {
@@ -39,5 +47,10 @@ fn paint_side(mut v: ui.View<Msg>, s: State, height: f32) {
             if cut < n && wide < room { label(mut v, s.tree[k].name[cut..n], x + 18.0 + wide, y, room - wide, SIDE_ROW, quiet, sans()) }
         }
         k += 1u64
+    }
+    let most = side_most(s)
+    if most > 0.0 {
+        let tall = std.f32.max(height * height / (most + height), 28.0)
+        round_fill(mut v, SIDE_W - 6.0, (height - tall) * std.f32.min(s.side_top / most, 1.0), 3.0, tall, 1.5, ink(edge(th)))
     }
 }

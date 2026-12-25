@@ -31,6 +31,7 @@ fn paint_status(mut v: ui.View<Msg>, s: State, width: f32) {
         paint_alarm(mut v, what, width)
         return
     }
+    fill(mut v, 0.0, 0.0, width, 1.0, ink(seam(th)))
     let color = ink(dimmed(th))
     if s.docs[n].blank {
         label(mut v, s.note, 16.0, 0.0, width - 32.0, STATUS_H, color, sans())

@@ -72,10 +72,18 @@ fn paint_selection(mut v: ui.View<Msg>, s: State, n: u64, gut: f32, cw: f32, a: 
     if c1 > v0 { round_fill(mut v, gut + (v0 - left).to_f32() * cw, y, (c1 - v0).to_f32() * cw, line_h(s), 3.0, ink(theme(s.theme).sel)) }
 }
 
-/// Underline columns `[c0, c1)` of a row.
-fn paint_under(mut v: ui.View<Msg>, s: State, gut: f32, cw: f32, left: u64, c0: u64, c1: u64, y: f32, color: u32) {
+/// Fill columns `[c0, c1)` of a row, under its text; the current match also gets an outline.
+fn paint_mark(mut v: ui.View<Msg>, s: State, gut: f32, cw: f32, left: u64, c0: u64, c1: u64, y: f32, color: u32, current: bool) {
     let v0 = std.num.max(c0, left)
-    if c1 > v0 { fill(mut v, gut + (v0 - left).to_f32() * cw, y + line_h(s) - 2.0, (c1 - v0).to_f32() * cw, 2.0, ink(color)) }
+    if c1 <= v0 { return }
+    let at = ui.Rect.new(gut + (v0 - left).to_f32() * cw, y + 1.0, (c1 - v0).to_f32() * cw, line_h(s) - 2.0)
+    let border_w: f32 = if current { 1.0 } else { 0.0 }
+    let _ = v.paint_rect(ui.PaintRect { at, fill: ink(color), radius: 3.0, border_w, border_color: ink(theme(s.theme).accent) })
+}
+
+/// What the open find or replace box is looking for, or nothing.
+fn sought_now(s: State) -> str {
+    copy_str(if s.mode == .Find { s.query } else if s.mode == .ReplaceWith { s.needle } else { "" })
 }
 
 /// Subtle 1 px vertical indent guides for leading whitespace on a visible row.
@@ -171,14 +179,16 @@ fn paint_code_pane(mut v: ui.View<Msg>, s: State, n: u64, top: f32, view_left: u
     let caret_line = line_of(s.docs[n], caret)
     let plain = sel_from(s.docs[n]) == sel_to(s.docs[n])
     let marks: Option<Sel> = if active { bracket_pair(s.docs[n].text, caret) } else { .None }
-    let wanted = copy_str(if active && s.mode == .Find { s.query } else if active && s.mode == .ReplaceWith { s.needle } else { "" })
+    let wanted = if active { sought_now(s) } else { copy_str("") }
+    let picked_a = sel_from(s.docs[n])
+    let picked_b = sel_to(s.docs[n])
     let finding = wanted.len() > 0u64
     let exact = finding && exact_case(wanted)
     let piv = if finding { pivot(wanted) } else { 0u64 }
     let across = (wide / cw).to_u64() + 1u64
     let number_right = gut - 18.0
     let number_ink = ink(faint(th))
-    let guide_ink = ink(edge(th))
+    let guide_ink = ink(seam(th))
     let has_git = !s.docs[n].git_marks.is_empty()
     let has_folds = !s.docs[n].folds.is_empty()
     let doc_bytes: [u8] = s.docs[n].text
@@ -226,6 +236,38 @@ fn paint_code_pane(mut v: ui.View<Msg>, s: State, n: u64, top: f32, view_left: u
                 paint_indent_guides(mut v, s.docs[n], cw, gut, lh, left, limit, a, b, y, guide_ink)
             }
         }
+        // Every match on screen is filled in while the find box is open; the current one is outlined.
+        if finding {
+            let j = row.start
+            let at_col = start_col
+            let opts = find_opts(s)
+            while j < row.end && at_col < limit {
+                let hit_a = row.end
+                let hit_b = row.end
+                if !opts.word && !opts.regex && !opts.exact {
+                    hit_a = scan_from(s.docs[n].text, j, row.end, wanted, exact, piv)
+                    hit_b = std.num.min(hit_a + wanted.len(), row.end)
+                } else if scan_match(s.docs[n].text, j, row.end, wanted, opts, piv) is .Some(m) {
+                    hit_a = m.anchor
+                    hit_b = std.num.min(m.caret, row.end)
+                }
+                if hit_a >= row.end { break }
+                at_col = column_from(s.docs[n].text, j, hit_a, at_col, s.docs[n].tab)
+                if at_col >= limit { break }
+                let end_col = column_from(s.docs[n].text, hit_a, hit_b, at_col, s.docs[n].tab)
+                if end_col > at_col { paint_mark(mut v, s, gut, cw, left, at_col, end_col, y, marked(th), hit_a == picked_a && hit_b == picked_b) }
+                at_col = end_col
+                j = if hit_b > j { hit_b } else { next_char(s.docs[n].text, j) }
+            }
+        }
+        if marks is .Some(m) {
+            for at in [m.anchor, m.caret] {
+                if at >= row.start && at < row.end {
+                    let c0 = column(s.docs[n].text, a, at, s.docs[n].tab)
+                    paint_mark(mut v, s, gut, cw, left, c0, c0 + 1u64, y, paired(th), false)
+                }
+            }
+        }
         let done = row.start
         let col = start_col
         let fg_ink = ink(th.fg)
@@ -269,43 +311,15 @@ fn paint_code_pane(mut v: ui.View<Msg>, s: State, n: u64, top: f32, view_left: u
                 code_put(mut v, s, badge, bx, y + 1.0, bw + 8.0, ink(soft(th)), ui.FACE_MONO)
             }
         }
-        // Every other match on screen is underlined while the find box is open.
-        if finding {
-            let j = row.start
-            let at_col = start_col
-            let opts = find_opts(s)
-            while j < row.end && at_col < limit {
-                let hit_a = row.end
-                let hit_b = row.end
-                if !opts.word && !opts.regex && !opts.exact {
-                    hit_a = scan_from(s.docs[n].text, j, row.end, wanted, exact, piv)
-                    hit_b = std.num.min(hit_a + wanted.len(), row.end)
-                } else if scan_match(s.docs[n].text, j, row.end, wanted, opts, piv) is .Some(m) {
-                    hit_a = m.anchor
-                    hit_b = std.num.min(m.caret, row.end)
-                }
-                if hit_a >= row.end { break }
-                at_col = column_from(s.docs[n].text, j, hit_a, at_col, s.docs[n].tab)
-                if at_col >= limit { break }
-                let end_col = column_from(s.docs[n].text, hit_a, hit_b, at_col, s.docs[n].tab)
-                if end_col > at_col { paint_under(mut v, s, gut, cw, left, at_col, end_col, y, th.accent) }
-                at_col = end_col
-                j = if hit_b > j { hit_b } else { next_char(s.docs[n].text, j) }
-            }
-        }
-        if marks is .Some(m) {
-            for at in [m.anchor, m.caret] {
-                if at >= row.start && at < row.end {
-                    let c0 = column(s.docs[n].text, a, at, s.docs[n].tab)
-                    paint_under(mut v, s, gut, cw, left, c0, c0 + 1u64, y, soft(th))
-                }
-            }
-        }
         if active {
             paint_caret(mut v, s, n, gut, cw, a, row, left, y, caret)
             for e in s.docs[n].extra { paint_caret(mut v, s, n, gut, cw, a, row, left, y, e.caret) }
         }
         y += lh
+    }
+    if has_bar(s, n) {
+        let at = bar_thumb(s, n, top)
+        round_fill(mut v, wide - 7.0, at[0u64], 4.0, at[1u64], 2.0, ink(if active && s.bar_grab { faint(th) } else { edge(th) }))
     }
     // A thin bar along the bottom, only while something on screen runs past the edge.
     if active && !s.wrap {
@@ -320,21 +334,22 @@ fn paint_code_pane(mut v: ui.View<Msg>, s: State, n: u64, top: f32, view_left: u
     }
 }
 
-/// Shown instead of an editor when nothing is open.
+/// Shown instead of an editor when nothing is open. Its rows can be clicked.
 fn paint_welcome(mut v: ui.View<Msg>, s: State) {
     let th = theme(s.theme)
-    let wide: f32 = 280.0
-    let x = std.f32.max((code_w(s) + map_w(s) - wide) / 2.0, 16.0)
-    let y = std.f32.max(code_h(s) / 2.0 - 140.0, 16.0)
+    let at = hello_place(s)
+    let x = at[0u64]
+    let y = at[1u64]
     let name = ui.Font.sized(44.0, ui.FACE_LIGHT)
-    label(mut v, "hema", x, y, wide, 60.0, ink(th.fg), name)
+    label(mut v, "hema", x, y, HELLO_W, 60.0, ink(th.fg), name)
     // The name ends in a caret.
     fill(mut v, x + v.measure_text("hema", name) + 6.0, y + 13.0, 3.0, 40.0, ink(th.accent))
     let does = ["Open folder", "Open file", "Go to file", "New file", "Commands and themes"]
-    let keys = ["Ctrl+Shift+O", "Ctrl+O", "Ctrl+P", "Ctrl+N", "Ctrl+Shift+P"]
     for k in 0..5u64 {
-        let row = y + 84.0 + k.to_f32() * 30.0
-        label(mut v, does[k], x, row, 170.0, 30.0, ink(soft(th)), sans())
-        label_end(mut v, keys[k], x + wide - 110.0, row, 110.0, 30.0, ink(faint(th)), sans())
+        let row = y + HELLO_HEAD + k.to_f32() * HELLO_ROW
+        let lit = s.zone == .Hello(k)
+        if lit { round_fill(mut v, x - 10.0, row, HELLO_W + 20.0, HELLO_ROW, 6.0, ink(raised(th))) }
+        label(mut v, does[k], x, row, 170.0, HELLO_ROW, ink(if lit { th.fg } else { soft(th) }), sans())
+        label_end(mut v, menu_text(HELLO[k])[1u64], x + HELLO_W - 110.0, row, 110.0, HELLO_ROW, ink(if lit { dimmed(th) } else { faint(th) }), sans())
     }
 }

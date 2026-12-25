@@ -13,6 +13,41 @@ fn scroll_to(mut s: State, y: f32) {
     s.docs[i].top = t
 }
 
+/// The scroll bar stands in where no minimap shows the place: without one, and in split panes.
+fn has_bar(s: State, d: u64) -> bool {
+    (!s.map || s.panes.len() > 1u64) && !s.docs[d].blank
+        && visible_line_count(s.docs[d]).to_f32() * line_h(s) > code_h(s)
+}
+
+/// Top and height of its thumb for document `d` scrolled to `top`.
+fn bar_thumb(s: State, d: u64, top: f32) -> [f32; 2] {
+    let h = code_h(s)
+    let most = std.f32.max((visible_line_count(s.docs[d]).to_f32() - 1.0) * line_h(s), 1.0)
+    let tall = std.f32.min(std.f32.max(h * h / (most + h), 28.0), h)
+    [(h - tall) * std.f32.min(top / most, 1.0), tall]
+}
+
+fn grab_bar(mut s: State, y: f32) {
+    let i = s.cur
+    let at = bar_thumb(s, i, s.docs[i].top)
+    // Off the thumb, bring its middle there first.
+    if y < at[0u64] || y >= at[0u64] + at[1u64] {
+        let to = (y - at[1u64] / 2.0) * max_top(s) / std.f32.max(code_h(s) - at[1u64], 1.0)
+        scroll_to(mut s, to)
+    }
+    s.bar_grab = true
+    s.grab_y = y
+    let top = s.docs[i].top
+    s.grab_top = top
+}
+
+fn drag_bar(mut s: State, y: f32) {
+    let i = s.cur
+    let tall = bar_thumb(s, i, s.docs[i].top)[1u64]
+    let to = s.grab_top + (y - s.grab_y) * max_top(s) / std.f32.max(code_h(s) - tall, 1.0)
+    scroll_to(mut s, to)
+}
+
 /// Scroll just enough that the caret is on screen.
 fn reveal(mut s: State) {
     let view_h = code_h(s)

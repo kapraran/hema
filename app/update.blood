@@ -6,7 +6,7 @@ namespace hema
 fn cursor_for(z: Zone) -> ui.PointerCursor {
     match z {
         .Code => ui.PointerCursor.Text
-        .Tab(_) | .Side(_) | .Row | .Title(_) => ui.PointerCursor.Pointer
+        .Tab(_) | .More | .Side(_) | .Row | .Title(_) | .Flag(_) | .Hello(_) => ui.PointerCursor.Pointer
         .Nowhere | .Map | .Panel => ui.PointerCursor.Default
     }
 }
@@ -26,8 +26,11 @@ fn right_click(mut s: State, x: f32, y: f32) {
     close_palette(mut s)
     let i = s.cur
     if y < top {
-        let t = (std.f32.max(x - tabs_x(s), 0.0) / tab_w(s)).to_u64()
-        if x >= tabs_x(s) && t < s.docs.len() && !s.docs[t].blank {
+        let st = top_strip(s)
+        let slot = (std.f32.max(x - tabs_x(s), 0.0) / st.wide).to_u64()
+        let t = st.first + slot
+        // Split panes have tab bars of their own.
+        if s.panes.is_empty() && x >= tabs_x(s) && slot < st.shown && t < s.docs.len() && !s.docs[t].blank {
             s.cur = t
             open_menu(mut s, .TabTitle, x, top - 6.0)
         } else { close_menu(mut s) }
@@ -57,7 +60,7 @@ pub fn update(mut s: State, move msg: Msg) {
     let i = s.cur
     match move msg {
         .Init => s.request = .Start
-        .Window(w, h) => { s.w = w; s.h = h }
+        .Window(w, h) => { s.w = w; s.h = h; unsettle_tabs(mut s) }
         .Typed(t) => {
             close_menu(mut s)
             if s.mode != .Edit { type_query(mut s, t) }
@@ -128,10 +131,13 @@ pub fn update(mut s: State, move msg: Msg) {
             close_palette(mut s)
             s.armed = 0u64
             if p < s.panes.len() && !s.panes[p].tabs.is_empty() {
-                let tw = pane_tab_w(s, p, pane_w(s))
-                let t = (std.f32.max(px, 0.0) / tw).to_u64()
-                if t < s.panes[p].tabs.len() {
-                    if px - t.to_f32() * tw > tw - 26.0 { close_pane_tab(mut s, p, t) }
+                let st = pane_strip(s, p)
+                let tw = st.wide
+                let slot = (std.f32.max(px, 0.0) / tw).to_u64()
+                let t = st.first + slot
+                if slot >= st.shown { if st.more { turn_tabs(mut s, p, .Page) } }
+                else if t < s.panes[p].tabs.len() {
+                    if px - slot.to_f32() * tw > tw - 26.0 { close_pane_tab(mut s, p, t) }
                     else { select_pane_tab(mut s, p, t) }
                 }
             }
@@ -156,7 +162,7 @@ pub fn update(mut s: State, move msg: Msg) {
             }
             reveal(mut s)
         }
-        .Release => { s.dragging = false; s.box_drag = false; s.map_grab = false; tidy_cursors(mut s.docs[i]) }
+        .Release => { s.dragging = false; s.box_drag = false; s.map_grab = false; s.bar_grab = false; tidy_cursors(mut s.docs[i]) }
         .Tab(t) => {
             s.refocus = true
             if t < s.docs.len() {
@@ -167,6 +173,8 @@ pub fn update(mut s: State, move msg: Msg) {
             }
         }
         .CloseTab(t) => { s.refocus = true; close_palette(mut s); close_tab(mut s, t) }
+        .TabWheel(p, down) => turn_tabs(mut s, p, if down { .On } else { .Back })
+        .TabPage(p) => turn_tabs(mut s, p, .Page)
         .Side(row, clicks) => {
             s.refocus = true
             if row < s.tree.len() {
@@ -181,7 +189,7 @@ pub fn update(mut s: State, move msg: Msg) {
             }
         }
         .SideWheel(dy) => {
-            let most = std.f32.max(s.tree.len().to_f32() * SIDE_ROW - code_h(s), 0.0)
+            let most = side_most(s)
             let y = std.f32.min(std.f32.max(s.side_top + dy, 0.0), most)
             s.side_top = y
         }
@@ -205,6 +213,10 @@ pub fn update(mut s: State, move msg: Msg) {
             let to = s.grab_top + (y - s.grab_y) * max_top(s) / track
             scroll_to(mut s, to)
         }
+        .BarDown(p, y) => { s.refocus = true; focus_pane(mut s, p); grab_bar(mut s, y) }
+        .BarDrag(y) => drag_bar(mut s, y)
+        .FindFlag(k) => { s.refocus = true; toggle_flag(mut s, k) }
+        .Run(id) => { s.refocus = true; run_command(mut s, id) }
         .Pick(row) => { if row < s.hits.len() { s.hit = row; submit(mut s) } }
         .Hover(row) => { if row < s.hits.len() { s.hit = row; preview(mut s) } }
         .PalWheel(down) => { let k: ui.KeyIn = if down { .Down } else { .Up }; prompt_key(mut s, k) }
@@ -224,6 +236,7 @@ pub fn update(mut s: State, move msg: Msg) {
         .DiskChanged => s.request = .Sync
     }
     sync_active_pane(mut s)
+    settle_tabs(mut s)
     let c = s.cur
     let lh = line_h(s)
     let want = page(s) + 2u64

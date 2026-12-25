@@ -11,6 +11,10 @@ const STATUS_H: f32 = 26.0
 const SIDE_W: f32 = 230.0
 const MAP_W: f32 = 84.0
 const TAB_W: f32 = 180.0
+/// Tabs never get narrower than this: the ones that do not fit are scrolled to instead.
+const TAB_MIN: f32 = 110.0
+/// The count of hidden tabs, at the end of a strip that does not fit.
+const TAB_MORE: f32 = 40.0
 const LINE_H: f32 = 20.0
 const SIDE_ROW: f32 = 26.0
 /// Room above the first sidebar row.
@@ -22,8 +26,14 @@ const FIND_W: f32 = 380.0
 /// Gap between the tabs and the palette.
 const PAL_Y: f32 = 10.0
 const PAL_ROW: f32 = 30.0
-/// Where the palette's rows start, below its input box.
-const PAL_HEAD: f32 = 46.0
+/// The palette's input box, and where its rows start: a hairline and a gap lie between.
+const PAL_BOX: f32 = 44.0
+const PAL_HEAD: f32 = 50.0
+/// One find toggle, and the space right of the last.
+const FLAG_W: f32 = 28.0
+const FLAG_END: f32 = 10.0
+/// The strip at the editor's right edge that grabs the scroll bar.
+const BAR_W: f32 = 12.0
 const PAL_SHOWN: u64 = 12
 const PAL_MAX: u64 = 12
 const MAP_ROW: f32 = 3.0
@@ -57,9 +67,15 @@ const ARMED_QUIT: u64 = 18446744073709551615
     Panel
     Row
     Tab(u64)
+    /// The count of tabs out of view.
+    More
     Side(u64)
     /// The menu button.
     Title(u64)
+    /// A toggle in the find box.
+    Flag(u64)
+    /// A row of the welcome screen.
+    Hello(u64)
 }
 
 /// One row of the folder sidebar.
@@ -98,11 +114,22 @@ pub enum Msg {
     Release
     Tab(u64)
     CloseTab(u64)
+    /// Scroll the tabs of pane `p` by one; true moves on to later ones.
+    TabWheel(u64, bool)
+    /// Show the next stripful of pane `p`'s tabs, from the start again after the last.
+    TabPage(u64)
     Side(u64, u32)
     SideWheel(f32)
     /// pointer y in the minimap, first line the minimap shows
     MapDown(f32, u64)
     MapDrag(f32)
+    /// Press on pane `p`'s scroll bar at y, then drag it.
+    BarDown(u64, f32)
+    BarDrag(f32)
+    /// Click on a find toggle.
+    FindFlag(u64)
+    /// Run a command by its id.
+    Run(u64)
     Pick(u64)
     Hover(u64)
     /// The wheel over the palette: true moves the highlight down.
@@ -124,6 +151,9 @@ pub enum Msg {
 pub struct State {
     docs: Vec<Doc> = []
     cur: u64 = 0
+    /// First tab in view, and the current tab when that was settled: another one is brought into view.
+    tab_first: u64 = 0
+    tab_seen: u64 = 0
     tree: Vec<Node> = []
     side_top: f32 = 0.0
     side: bool = true
@@ -142,6 +172,7 @@ pub struct State {
     revealed: bool = false
     dragging: bool = false
     map_grab: bool = false
+    bar_grab: bool = false
     grab_y: f32 = 0.0
     grab_top: f32 = 0.0
     /// Unsaved work waiting for a second press: 0 nothing, tab index + 1, or `ARMED_QUIT`.

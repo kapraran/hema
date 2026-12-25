@@ -85,8 +85,13 @@ fn hovered(th: Theme) -> u32 { mix(th.side, th.fg, 12u32) }
 fn raised(th: Theme) -> u32 { mix(th.side, th.fg, 26u32) }
 fn panel(th: Theme) -> u32 { if is_light(th) { th.bg } else { mix(th.bg, th.fg, 12u32) } }
 fn picked(th: Theme) -> u32 { mix(panel(th), th.fg, 24u32) }
+/// Quieter than a hairline: where two regions of the window meet, and indent guides.
+fn seam(th: Theme) -> u32 { mix(th.bg, th.fg, 24u32) }
 /// Hairlines.
 fn edge(th: Theme) -> u32 { mix(th.bg, th.fg, 38u32) }
+/// Behind find matches and bracket pairs. Solid, so text over them stays sharp.
+fn marked(th: Theme) -> u32 { mix(th.bg, th.accent, 60u32) }
+fn paired(th: Theme) -> u32 { mix(th.bg, th.fg, 54u32) }
 /// Text, from calm to barely there.
 fn soft(th: Theme) -> u32 { mix(th.side, th.fg, 184u32) }
 fn dimmed(th: Theme) -> u32 { mix(th.side, th.fg, 150u32) }

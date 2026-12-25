@@ -350,11 +350,12 @@ fn count_matches_from(t: str, q: str, at: u64, origin: u64) -> [u64; 2] {
     // Forward search found `at >= origin`: `[origin, at)` has no matches.
     let i: u64 = 0
     while total < COUNT_MAX && i < origin {
-        i = scan_from(t, i, origin, q, exact, k)
-        if i >= origin { break }
+        // A miss is `t.len()`: it must not move `i`, or the matches from `at` on are never counted.
+        let hit = scan_from(t, i, origin, q, exact, k)
+        if hit >= origin { break }
         total += 1u64
-        if i == at { which = total }
-        i += qn
+        if hit == at { which = total }
+        i = hit + qn
     }
     if i < at { i = at }
     while total < COUNT_MAX && i < n {

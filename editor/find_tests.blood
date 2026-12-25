@@ -24,3 +24,15 @@ test "counting says how many and which" {
     assert count_matches("one two One", "One", 8u64) == [1u64, 1u64]
     assert count_matches("one", "x", 0u64) == [0u64, 0u64]
 }
+
+test "counting from where the search began agrees with counting the whole text" {
+    let t = "one two One three one four"
+    for q in ["one", "One", "t", "four", "two"] {
+        for origin in 0..t.len() + 1u64 {
+            let exact = exact_case(q)
+            let at = scan_from(t, origin, t.len(), q, exact, pivot(q))
+            if at >= t.len() { at = scan_from(t, 0u64, origin, q, exact, pivot(q)) }
+            assert count_matches_from(t, q, at, origin) == count_matches(t, q, at)
+        }
+    }
+}

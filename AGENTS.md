@@ -66,10 +66,14 @@ Every file is `namespace hema`; folders are only for people. `*_tests.blood` sit
 
 ## Look
 
-- Chrome tones (`hovered`, `raised`, `panel`, `picked`, `edge`, `soft`, `dimmed`, `faint` in `view/theme`) are mixed from
+- Chrome tones (`hovered`, `raised`, `panel`, `picked`, `seam`, `edge`, `soft`, `dimmed`, `faint`, and the fills `marked`
+  for matches and `paired` for brackets, in `view/theme`) are mixed from
   each scheme's own background and text. Don't add chrome colours per scheme, or fixed reds: the accent is for the caret,
   unsaved work and matches; solid red (`ALARM_RED`) is for warnings only.
 - One 38 px top bar holds the menu button, the folder name and the tabs. The menu titles take its place while a menu is open.
+- Tabs never get narrower than `TAB_MIN`: the strip scrolls (wheel, or the "+N" button). `Strip` in `app/layout` is worked
+  out from the current tab, `first` and `seen`, for clicks and paint alike; `settle_tabs` stores it after each message.
+- The minimap marks matches with a plain scan of the lines it shows. Regex matches aren't marked: that would be too slow.
 - Interface text is the sans face and goes through `label`, `label_mid` or `label_end`, which centre it. `PaintText.pin_y`
   centres in the whole node, not in the text's box.
 - Two installed faces are registered in `add_fonts`: `FACE_ICON` (Segoe MDL2 Assets) and `FACE_MONO_BOLD`.
