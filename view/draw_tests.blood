@@ -137,6 +137,23 @@ test "a row of the welcome screen runs its command" {
     assert s.mode == .Command
 }
 
+test "a double click beside the welcome screen's rows starts an untitled file" {
+    // In the open space, and over the empty minimap.
+    for x in [SIDE_W + 40.0, 1190.0] {
+        let s = new_state()
+        update(mut s, .Window(1200.0, 760.0))
+        let w = ui.Scene.open<Msg>(4096, 1200.0, 760.0)
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+        w.input_with(mut s, .Down { x, y: TOP + 20.0 }, draw, test_on)
+        w.input_with(mut s, .Up { x, y: TOP + 20.0 }, draw, test_on)
+        assert s.docs[0u64].blank
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+        w.input_with(mut s, .Down { x, y: TOP + 20.0 }, draw, test_on)
+        assert !s.docs[0u64].blank && s.docs.len() == 1u64 && s.docs[0u64].path.len() == 0u64
+    }
+}
+
 test "the pointer's place is tracked for hover and cursor shape" {
     let s = new_state()
     show_doc(mut s, "a.js", "one\n")

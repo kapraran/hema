@@ -216,6 +216,8 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                         else if on_ptab { .Send(.PaneTabHit(hit_pane, px, y + TAB_H)) }
                         else if on_bar { .Send(.BarDown(hit_pane, py)) }
                         else if greet != NONE { .Send(.Run(HELLO[greet])) }
+                        // Beside the welcome screen's rows, a double click starts an untitled file.
+                        else if blank && split_n <= 1u64 && clicks == 2u32 { .Send(.Run(1u64)) }
                         else if unop_hit != NONE { .Send(.UnopenedAction(unop_hit)) }
                         else if readonly && (split_n <= 1u64 || hit_pane == active_pane) { .Take }
                         else if px < p_gut && !blank && !ev.mods.cmd && !ev.mods.shift && !ev.mods.opt { .Send(.FoldClick(hit_pane, line)) }
@@ -274,7 +276,8 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
             if s.map && split_n <= 1u64 {
                 v.col("map", ui.Box { w: .Fixed(MAP_W), h: .Fill, style: area }) { mut v => paint_map(mut v, s, height) }
                 v.on_input(|move ev| match ev.kind {
-                    .Down { .. } => .Send(.MapDown(ev.y, map_line))
+                    // The welcome screen spans the empty minimap too.
+                    .Down { clicks, .. } => .Send(if blank && clicks == 2u32 { .Run(1u64) } else { .MapDown(ev.y, map_line) })
                     .Move => {
                         if map_grab { .Send(.MapDrag(ev.y)) }
                         else if zone != .Map { .Send(.Over(.Map)) }
