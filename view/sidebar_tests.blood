@@ -1,0 +1,43 @@
+namespace hema
+
+test "file_icon classifies common languages, configs, docs, media and special files" {
+    assert file_icon("main.blood", stem_len("main.blood")) == .Blood
+    assert file_icon("package.blood", stem_len("package.blood")) == .Config
+    assert file_icon("package.lock", stem_len("package.lock")) == .Lock
+    assert file_icon("package-lock.json", stem_len("package-lock.json")) == .Lock
+    assert file_icon("app.tsx", stem_len("app.tsx")) == .JsTs
+    assert file_icon("index.JS", stem_len("index.JS")) == .JsTs
+    assert file_icon("server.go", stem_len("server.go")) == .Systems
+    assert file_icon("lib.rs", stem_len("lib.rs")) == .Systems
+    assert file_icon("script.py", stem_len("script.py")) == .Script
+    assert file_icon("schema.sql", stem_len("schema.sql")) == .Data
+    assert file_icon("index.html", stem_len("index.html")) == .Web
+    assert file_icon("styles.scss", stem_len("styles.scss")) == .Style
+    assert file_icon("README.md", stem_len("README.md")) == .Doc
+    assert file_icon("LICENSE", stem_len("LICENSE")) == .Doc
+    assert file_icon("build.ps1", stem_len("build.ps1")) == .Shell
+    assert file_icon("Makefile", stem_len("Makefile")) == .Shell
+    assert file_icon("Cargo.toml", stem_len("Cargo.toml")) == .Config
+    assert file_icon(".gitignore", stem_len(".gitignore")) == .Dotfile
+    assert file_icon(".env.local", stem_len(".env.local")) == .Dotfile
+    assert file_icon("hema.ico", stem_len("hema.ico")) == .Image
+    assert file_icon("logo.svg", stem_len("logo.svg")) == .Image
+    assert file_icon("hema.exe", stem_len("hema.exe")) == .Pkg
+    assert file_icon("Dockerfile", stem_len("Dockerfile")) == .Docker
+    assert file_icon("Dockerfile.prod", stem_len("Dockerfile.prod")) == .Docker
+    assert file_icon("fix.patch", stem_len("fix.patch")) == .Diff
+    assert file_icon("notes.txt", stem_len("notes.txt")) == .Plain
+    assert file_icon("unknown", stem_len("unknown")) == .Plain
+}
+
+test "every FileIcon maps to a non-empty glyph and valid theme color" {
+    let th = theme(0u64)
+    let kinds: [FileIcon; 17] = [
+        .Plain, .Blood, .JsTs, .Systems, .Script, .Data, .Web, .Style,
+        .Doc, .Shell, .Config, .Dotfile, .Lock, .Image, .Pkg, .Docker, .Diff
+    ]
+    for k in kinds {
+        assert icon_glyph(k).len() > 0u64
+        assert icon_color(k, th) <= 0xffffffu32
+    }
+}

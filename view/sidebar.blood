@@ -1,6 +1,6 @@
 namespace hema
 
-// The folder sidebar: names only, with the extension toned down.
+// The folder sidebar: minimal per-type icons with theme syntax tones, and names with toned-down extensions.
 
 /// Where the extension of `name` starts, or its length. A leading dot is part of the name.
 fn stem_len(name: str) -> u64 {
@@ -12,10 +12,202 @@ fn stem_len(name: str) -> u64 {
     name.len()
 }
 
+/// Visual icon category for a file in the sidebar tree.
+@derive(Copy, Eq) pub enum FileIcon {
+    Plain
+    Blood
+    JsTs
+    Systems
+    Script
+    Data
+    Web
+    Style
+    Doc
+    Shell
+    Config
+    Dotfile
+    Lock
+    Image
+    Pkg
+    Docker
+    Diff
+}
+
+fn ext_is(name: str, cut: u64, ext: str) -> bool {
+    let n = name.len()
+    if n - cut != ext.len() { return false }
+    let i: u64 = 0
+    while i < ext.len() {
+        if lower(name.byte(cut + i)) != ext.byte(i) { return false }
+        i += 1u64
+    }
+    true
+}
+
+fn name_is(name: str, want: str) -> bool {
+    if name.len() != want.len() { return false }
+    let i: u64 = 0
+    while i < want.len() {
+        if lower(name.byte(i)) != want.byte(i) { return false }
+        i += 1u64
+    }
+    true
+}
+
+/// Classify `name` into a minimal sidebar icon without allocating. `cut` is `stem_len(name)`.
+fn file_icon(name: str, cut: u64) -> FileIcon {
+    let n = name.len()
+    if n == 0u64 { return .Plain }
+    if name_is(name, "package.blood") { return .Config }
+    if name_is(name, "package.lock") || name_is(name, "package-lock.json") || name_is(name, "pnpm-lock.yaml") || name_is(name, "yarn.lock") || name_is(name, "cargo.lock") {
+        return .Lock
+    }
+    if name_is(name, "dockerfile") || name_is(name, "containerfile") || starts_with_ci(name, "dockerfile.") || starts_with_ci(name, "containerfile.") {
+        return .Docker
+    }
+    if name_is(name, "makefile") || name_is(name, "gnumakefile") || name_is(name, "cmakelists.txt") {
+        return .Shell
+    }
+    if name_is(name, "gemfile") || name_is(name, "rakefile") { return .Script }
+    if name_is(name, "readme") || name_is(name, "license") || name_is(name, "changelog") || name_is(name, "copying") || name_is(name, "authors") {
+        return .Doc
+    }
+    if name.byte(0u64) == '.' {
+        if cut == n || starts_with_ci(name, ".env.") { return .Dotfile }
+    }
+    if cut >= n || cut + 1u64 >= n { return .Plain }
+    let first = lower(name.byte(cut + 1u64))
+    match first {
+        '7' => if ext_is(name, cut, ".7z") { .Pkg } else { .Plain }
+        'a' => if ext_is(name, cut, ".astro") { .Web } else if ext_is(name, cut, ".a") { .Pkg } else { .Plain }
+        'b' => if ext_is(name, cut, ".blood") { .Blood }
+            else if ext_is(name, cut, ".bash") || ext_is(name, cut, ".bat") { .Shell }
+            else if ext_is(name, cut, ".bmp") { .Image }
+            else if ext_is(name, cut, ".bin") { .Pkg }
+            else { .Plain }
+        'c' => if ext_is(name, cut, ".c") || ext_is(name, cut, ".cc") || ext_is(name, cut, ".cpp") || ext_is(name, cut, ".cxx") || ext_is(name, cut, ".cs") { .Systems }
+            else if ext_is(name, cut, ".css") { .Style }
+            else if ext_is(name, cut, ".cjs") || ext_is(name, cut, ".cts") { .JsTs }
+            else if ext_is(name, cut, ".cmd") || ext_is(name, cut, ".cmake") { .Shell }
+            else if ext_is(name, cut, ".conf") || ext_is(name, cut, ".cfg") { .Config }
+            else if ext_is(name, cut, ".com") { .Pkg }
+            else { .Plain }
+        'd' => if ext_is(name, cut, ".dart") { .Systems }
+            else if ext_is(name, cut, ".diff") { .Diff }
+            else if ext_is(name, cut, ".dll") { .Pkg }
+            else { .Plain }
+        'e' => if ext_is(name, cut, ".exe") { .Pkg } else { .Plain }
+        'g' => if ext_is(name, cut, ".go") { .Systems }
+            else if ext_is(name, cut, ".graphql") || ext_is(name, cut, ".gql") { .Data }
+            else if ext_is(name, cut, ".gif") { .Image }
+            else if ext_is(name, cut, ".gz") { .Pkg }
+            else { .Plain }
+        'h' => if ext_is(name, cut, ".html") || ext_is(name, cut, ".htm") { .Web }
+            else if ext_is(name, cut, ".h") || ext_is(name, cut, ".hpp") || ext_is(name, cut, ".hh") { .Systems }
+            else if ext_is(name, cut, ".hcl") { .Config }
+            else { .Plain }
+        'i' => if ext_is(name, cut, ".ini") { .Config }
+            else if ext_is(name, cut, ".ico") { .Image }
+            else { .Plain }
+        'j' => if ext_is(name, cut, ".js") || ext_is(name, cut, ".jsx") { .JsTs }
+            else if ext_is(name, cut, ".json") || ext_is(name, cut, ".jsonc") || ext_is(name, cut, ".json5") || ext_is(name, cut, ".jsonl") { .Config }
+            else if ext_is(name, cut, ".java") { .Systems }
+            else if ext_is(name, cut, ".jpg") || ext_is(name, cut, ".jpeg") { .Image }
+            else { .Plain }
+        'k' => if ext_is(name, cut, ".kt") || ext_is(name, cut, ".kts") { .Systems }
+            else if ext_is(name, cut, ".ksh") { .Shell }
+            else { .Plain }
+        'l' => if ext_is(name, cut, ".lua") { .Script }
+            else if ext_is(name, cut, ".less") { .Style }
+            else if ext_is(name, cut, ".lock") { .Lock }
+            else if ext_is(name, cut, ".lib") { .Pkg }
+            else { .Plain }
+        'm' => if ext_is(name, cut, ".md") || ext_is(name, cut, ".markdown") || ext_is(name, cut, ".mdown") || ext_is(name, cut, ".mkd") || ext_is(name, cut, ".mdx") { .Doc }
+            else if ext_is(name, cut, ".mjs") || ext_is(name, cut, ".mts") { .JsTs }
+            else if ext_is(name, cut, ".m") || ext_is(name, cut, ".mm") { .Systems }
+            else if ext_is(name, cut, ".mk") { .Shell }
+            else if ext_is(name, cut, ".msi") { .Pkg }
+            else { .Plain }
+        'o' => if ext_is(name, cut, ".o") || ext_is(name, cut, ".obj") { .Pkg } else { .Plain }
+        'p' => if ext_is(name, cut, ".py") || ext_is(name, cut, ".py3") || ext_is(name, cut, ".php") { .Script }
+            else if ext_is(name, cut, ".ps1") || ext_is(name, cut, ".psm1") || ext_is(name, cut, ".psd1") { .Shell }
+            else if ext_is(name, cut, ".png") { .Image }
+            else if ext_is(name, cut, ".proto") { .Data }
+            else if ext_is(name, cut, ".properties") { .Config }
+            else if ext_is(name, cut, ".patch") { .Diff }
+            else if ext_is(name, cut, ".pdb") || ext_is(name, cut, ".pack") { .Pkg }
+            else { .Plain }
+        'r' => if ext_is(name, cut, ".rs") { .Systems }
+            else if ext_is(name, cut, ".rb") { .Script }
+            else { .Plain }
+        's' => if ext_is(name, cut, ".sh") { .Shell }
+            else if ext_is(name, cut, ".scss") { .Style }
+            else if ext_is(name, cut, ".sql") { .Data }
+            else if ext_is(name, cut, ".svg") { .Image }
+            else if ext_is(name, cut, ".swift") { .Systems }
+            else if ext_is(name, cut, ".svelte") { .Web }
+            else if ext_is(name, cut, ".so") { .Pkg }
+            else { .Plain }
+        't' => if ext_is(name, cut, ".ts") || ext_is(name, cut, ".tsx") { .JsTs }
+            else if ext_is(name, cut, ".toml") || ext_is(name, cut, ".tf") || ext_is(name, cut, ".tfvars") { .Config }
+            else { .Plain }
+        'v' => if ext_is(name, cut, ".vue") { .Web } else { .Plain }
+        'w' => if ext_is(name, cut, ".webp") { .Image }
+            else if ext_is(name, cut, ".wasm") { .Pkg }
+            else { .Plain }
+        'x' => if ext_is(name, cut, ".xml") { .Web } else { .Plain }
+        'y' => if ext_is(name, cut, ".yaml") || ext_is(name, cut, ".yml") { .Config } else { .Plain }
+        'z' => if ext_is(name, cut, ".zig") { .Systems }
+            else if ext_is(name, cut, ".zon") { .Config }
+            else if ext_is(name, cut, ".zsh") { .Shell }
+            else if ext_is(name, cut, ".zip") { .Pkg }
+            else { .Plain }
+        _ => .Plain
+    }
+}
+
+fn icon_glyph(k: FileIcon) -> str {
+    match k {
+        .Blood | .JsTs | .Systems | .Script | .Data => GLYPH_CODE
+        .Web => GLYPH_WEB
+        .Style => GLYPH_STYLE
+        .Doc | .Diff => GLYPH_DOC
+        .Shell => GLYPH_TERM
+        .Config | .Dotfile => GLYPH_CONFIG
+        .Lock => GLYPH_LOCK
+        .Image => GLYPH_IMAGE
+        .Pkg | .Docker => GLYPH_PKG
+        .Plain => GLYPH_PAGE
+    }
+}
+
+fn icon_color(k: FileIcon, th: Theme) -> u32 {
+    match k {
+        .Blood => th.keyword
+        .JsTs => th.kind
+        .Systems => th.func
+        .Script => th.string
+        .Data => th.prop
+        .Web => th.number
+        .Style => th.prop
+        .Doc => th.func
+        .Shell => th.string
+        .Config => th.number
+        .Dotfile => dimmed(th)
+        .Lock => faint(th)
+        .Image => th.prop
+        .Pkg => faint(th)
+        .Docker => th.op
+        .Diff => th.op
+        .Plain => faint(th)
+    }
+}
+
 fn paint_side(mut v: ui.View<Msg>, s: State, height: f32) {
     let th = theme(s.theme)
     let bright = ink(th.fg)
     let calm = ink(soft(th))
+    let folder_col = ink(dimmed(th))
     let quiet = ink(faint(th))
     let guide = ink(seam(th))
     fill(mut v, SIDE_W - 1.0, 0.0, 1.0, height, guide)
@@ -24,27 +216,30 @@ fn paint_side(mut v: ui.View<Msg>, s: State, height: f32) {
     while k < s.tree.len() {
         let y = SIDE_HEAD + k.to_f32() * SIDE_ROW - s.side_top
         if y > height { break }
-        let x = 16.0 + s.tree[k].depth.to_f32() * 14.0
+        let x = 12.0 + s.tree[k].depth.to_f32() * 14.0
         let on = s.tree[k].path == s.docs[i].path
         let hover = s.zone is .Side(t) && t == k
         if on || hover { round_fill(mut v, 8.0, y + 1.0, SIDE_W - 16.0, SIDE_ROW - 2.0, 6.0, ink(if on { raised(th) } else { hovered(th) })) }
         // One line down from each open folder's arrow.
         let g: u64 = 0
         while g < s.tree[k].depth {
-            fill(mut v, 20.0 + g.to_f32() * 14.0, y, 1.0, SIDE_ROW, guide)
+            fill(mut v, 18.0 + g.to_f32() * 14.0, y, 1.0, SIDE_ROW, guide)
             g += 1u64
         }
         let ink_name = if on || hover { bright } else { calm }
-        let room = SIDE_W - x - 34.0
+        let room = std.f32.max(SIDE_W - x - 43.0, 24.0)
         if s.tree[k].dir {
-            label(mut v, if s.tree[k].open { GLYPH_DOWN } else { GLYPH_RIGHT }, x, y, 14.0, SIDE_ROW, quiet, glyph(8.0))
-            label(mut v, s.tree[k].name, x + 18.0, y, room, SIDE_ROW, ink_name, sans())
+            label_mid(mut v, if s.tree[k].open { GLYPH_DOWN } else { GLYPH_RIGHT }, x, y, 12.0, SIDE_ROW, quiet, glyph(8.0))
+            label_mid(mut v, if s.tree[k].open { GLYPH_FOLDER_OPEN } else { GLYPH_FOLDER }, x + 13.0, y, 14.0, SIDE_ROW, if on || hover { bright } else { folder_col }, glyph(11.5))
+            label(mut v, s.tree[k].name, x + 31.0, y, room, SIDE_ROW, ink_name, sans())
         } else {
             let cut = stem_len(s.tree[k].name)
             let n = s.tree[k].name.len()
+            let ic = file_icon(s.tree[k].name, cut)
+            label_mid(mut v, icon_glyph(ic), x + 13.0, y, 14.0, SIDE_ROW, ink(icon_color(ic, th)), glyph(11.5))
             let wide = v.measure_text(s.tree[k].name[0u64..cut], sans())
-            label(mut v, s.tree[k].name[0u64..cut], x + 18.0, y, room, SIDE_ROW, ink_name, sans())
-            if cut < n && wide < room { label(mut v, s.tree[k].name[cut..n], x + 18.0 + wide, y, room - wide, SIDE_ROW, quiet, sans()) }
+            label(mut v, s.tree[k].name[0u64..cut], x + 31.0, y, room, SIDE_ROW, ink_name, sans())
+            if cut < n && wide < room { label(mut v, s.tree[k].name[cut..n], x + 31.0 + wide, y, room - wide, SIDE_ROW, quiet, sans()) }
         }
         k += 1u64
     }
