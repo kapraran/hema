@@ -1,0 +1,97 @@
+namespace aima
+
+// The folder sidebar and its file-type marks.
+
+/// A 16x14 file-type mark at `(x, y)`: a few rectangles and at most two characters.
+fn paint_icon(mut v: ui.View<Msg>, th: Theme, name: str, dir: bool, x: f32, y: f32) {
+    if dir {
+        round_fill(mut v, x + 1.0, y + 1.0, 7.0, 4.0, 1.5, ink(th.kind))
+        round_fill(mut v, x + 1.0, y + 3.0, 14.0, 10.0, 2.0, ink(th.kind))
+        return
+    }
+    let font = ui.Font.sized(8.5, ui.FACE_BOLD)
+    if is_binary(name) {
+        round_fill(mut v, x + 1.0, y + 1.0, 14.0, 12.0, 2.0, ink(th.op))
+        put(mut v, "01", x + 3.0, y + 1.0, 14.0, ink(th.side), font)
+        return
+    }
+    if is_image(name) {
+        round_fill(mut v, x + 1.0, y + 1.0, 14.0, 12.0, 2.0, ink(th.string))
+        fill(mut v, x + 3.0, y + 8.0, 10.0, 3.0, ink(th.side))
+        fill(mut v, x + 9.0, y + 3.0, 3.0, 3.0, ink(th.side))
+        return
+    }
+    let lang = Lang.from_name(name)
+    if lang == .Plain {
+        // A plain page with two lines of text.
+        round_fill(mut v, x + 3.0, y, 10.0, 14.0, 1.5, ink(th.dim))
+        fill(mut v, x + 5.0, y + 4.0, 6.0, 1.0, ink(th.side))
+        fill(mut v, x + 5.0, y + 7.0, 6.0, 1.0, ink(th.side))
+        return
+    }
+    let tag: str = match lang {
+        .Blood => "BL"
+        .Js | .Jsx => "JS"
+        .Ts | .Tsx => "TS"
+        .Go => "GO"
+        .Markdown => "MD"
+        .Rust => "RS"
+        .Python => "PY"
+        .Json => "{}"
+        .Shell => ">_"
+        .C => "C"
+        .Config => "≡"
+        .Swift => "SW"
+        .Kotlin => "KT"
+        .Sql => "DB"
+        .Markup => "<>"
+        .Css => "#"
+        .Java => "JV"
+        .CSharp => "C#"
+        .Php => "PH"
+        .PowerShell => ">_"
+        .Ruby => "RB"
+        .Lua => "LU"
+        .Docker => "DK"
+        .Dart => "DT"
+        _ => "±"
+    }
+    let color = match lang {
+        .Blood | .Rust | .Diff => th.op
+        .Js | .Jsx | .Json | .Python => th.kind
+        .Ts | .Tsx | .Go | .C => th.func
+        .Markdown | .Shell => th.string
+        .Config => th.dim
+        _ => th.keyword
+    }
+    put(mut v, tag, x + 1.0, y + 1.0, 18.0, ink(color), font)
+}
+
+fn paint_side(mut v: ui.View<Msg>, s: State, height: f32) {
+    let th = theme(s.theme)
+    let k = (s.side_top / SIDE_ROW).to_u64()
+    let i = s.cur
+    while k < s.tree.len() {
+        let y = SIDE_HEAD + k.to_f32() * SIDE_ROW - s.side_top
+        if y > height { break }
+        let x = 14.0 + s.tree[k].depth.to_f32() * 14.0
+        let on = s.tree[k].path == s.docs[i].path
+        if on {
+            fill(mut v, 0.0, y, SIDE_W, SIDE_ROW, ink(th.line))
+            fill(mut v, 0.0, y, 3.0, SIDE_ROW, ink(th.accent))
+        } else if s.zone is .Side(t) && t == k {
+            fill(mut v, 0.0, y, SIDE_W, SIDE_ROW, tint(th.line, 0.6))
+        }
+        if s.tree[k].dir {
+            let arrow = if s.tree[k].open { "▾" } else { "▸" }
+            put(mut v, arrow, x, y + 3.0, 14.0, ink(th.dim), sans())
+        }
+        paint_icon(mut v, th, s.tree[k].name, s.tree[k].dir, x + 14.0, y + 5.0)
+        put(mut v, s.tree[k].name, x + 36.0, y + 3.0, SIDE_W - x - 42.0, ink(th.fg), sans())
+        k += 1u64
+    }
+    fill(mut v, 0.0, 0.0, SIDE_W, SIDE_HEAD, ink(th.side))
+    put(mut v, "FOLDERS", 12.0, 8.0, 120.0, ink(th.dim), strong())
+    fill(mut v, 12.0, SIDE_HEAD - 3.0, 24.0, 2.0, ink(BLOOD_RED))
+    fill(mut v, SIDE_W - 1.0, 0.0, 1.0, height, tint(0x000000, 0.35))
+}

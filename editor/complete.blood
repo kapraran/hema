@@ -1,0 +1,56 @@
+namespace aima
+
+// Tab completion from the words already in the buffer.
+
+/// How far a completion is looked for.
+const WORD_REACH: u64 = 65536
+
+fn add_word(t: str, a: u64, from: u64, caret: u64, mut out: Vec<str>) {
+    let n = t.len()
+    if a == from || (a > 0u64 && is_word(t.byte(a - 1u64))) { return }
+    let len = caret - from
+    if a + len >= n { return }
+    let j: u64 = 0
+    while j < len {
+        if t.byte(a + j) != t.byte(from + j) { return }
+        j += 1u64
+    }
+    let b = a + len
+    while b < n && b - a < 200u64 && is_word(t.byte(b)) { b += 1u64 }
+    if b == a + len { return }
+    let w = t[a..b]
+    for have in out { if have == w { return } }
+    out.push(copy_str(w))
+}
+
+/// Tab after a word: complete it from the buffer, nearest first. Tab again cycles.
+/// Returns false when there is nothing to complete.
+fn complete(mut s: State) -> bool {
+    let i = s.cur
+    let at = s.docs[i].caret
+    if at != s.docs[i].anchor || !s.docs[i].extra.is_empty() { return false }
+    if !s.comp.is_empty() && at == s.comp_end && s.comp_from < at && s.docs[i].text[s.comp_from..at] == s.comp[s.comp_at] {
+        s.comp_at = (s.comp_at + 1u64) % s.comp.len()
+    } else {
+        let from = at
+        while from > 0u64 && is_word(s.docs[i].text.byte(from - 1u64)) { from -= 1u64 }
+        if from == at || (at < s.docs[i].text.len() && is_word(s.docs[i].text.byte(at))) { return false }
+        s.comp.clear()
+        let k: u64 = 1
+        while k < WORD_REACH && s.comp.len() < 20u64 {
+            if k <= from { add_word(s.docs[i].text, from - k, from, at, mut s.comp) }
+            if at + k < s.docs[i].text.len() { add_word(s.docs[i].text, at + k, from, at, mut s.comp) }
+            k += 1u64
+        }
+        if s.comp.is_empty() { return false }
+        s.comp.push(copy_str(s.docs[i].text[from..at]))
+        s.comp_from = from
+        s.comp_at = 0u64
+    }
+    let word = copy_str(s.comp[s.comp_at])
+    let from = s.comp_from
+    edit(mut s.docs[i], from, at, word)
+    s.comp_end = s.docs[i].caret
+    reveal(mut s)
+    true
+}

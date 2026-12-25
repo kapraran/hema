@@ -1,0 +1,43 @@
+namespace aima
+
+// The minimap: one short bar per line.
+
+/// First line the minimap shows: it glides so the whole file maps onto the scroll range.
+fn map_first(s: State, height: f32) -> u64 {
+    let n = s.cur
+    let rows = (height / MAP_ROW).to_u64()
+    let total = s.docs[n].lines.len()
+    if total <= rows { return 0u64 }
+    let at = std.f32.min(s.docs[n].top / max_top(s), 1.0)
+    ((total - rows).to_f32() * at).to_u64()
+}
+
+fn paint_map(mut v: ui.View<Msg>, s: State, height: f32) {
+    let th = theme(s.theme)
+    let n = s.cur
+    if s.docs[n].blank { return }
+    let first = map_first(s, height)
+    let view_first = (s.docs[n].top / line_h(s)).to_u64()
+    let box_y = view_first.to_f32() * MAP_ROW - first.to_f32() * MAP_ROW
+    fill(mut v, 0.0, box_y, MAP_W, page(s).to_f32() * MAP_ROW, ink(th.line))
+    fill(mut v, 0.0, box_y, 2.0, page(s).to_f32() * MAP_ROW, ink(th.accent))
+    let l = first
+    while l < s.docs[n].lines.len() {
+        let y = (l - first).to_f32() * MAP_ROW
+        if y > height { break }
+        let a = s.docs[n].lines[l]
+        let e = std.num.min(line_end(s.docs[n], l), a + 90u64)
+        let i = a
+        let indent: u64 = 0
+        while i < e && (s.docs[n].text.byte(i) == 9u8 || s.docs[n].text.byte(i) == 32u8) {
+            indent += if s.docs[n].text.byte(i) == 9u8 { 4u64 } else { 1u64 }
+            i += 1u64
+        }
+        if i < e {
+            let c = s.docs[n].text.byte(i)
+            let shade = if c == '/' || c == '#' { th.sel } else { th.dim }
+            fill(mut v, 6.0 + indent.to_f32(), y, (e - i).to_f32(), 2.0, ink(shade))
+        }
+        l += 1u64
+    }
+}

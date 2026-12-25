@@ -1,0 +1,92 @@
+namespace aima
+
+// The one place messages change the state. Anything that touches the outside world is left
+// in `State.request` for `perform`.
+
+fn cursor_for(z: Zone) -> ui.PointerCursor {
+    match z {
+        .Code => ui.PointerCursor.Text
+        .Tab(_) | .Side(_) | .Row => ui.PointerCursor.Pointer
+        .Nowhere | .Map | .Panel => ui.PointerCursor.Default
+    }
+}
+
+pub fn update(mut s: State, move msg: Msg) {
+    let i = s.cur
+    match move msg {
+        .Init => s.request = .Start
+        .Window(w, h) => { s.w = w; s.h = h }
+        .Typed(t) => {
+            if s.mode != .Edit { s.query.push(t); typed_query(mut s) }
+            else { s.armed = 0u64; typed(mut s.docs[i], t); reveal(mut s) }
+        }
+        .Key(k, m) => key_press(mut s, k, m)
+        .Wheel(dy) => { let y = s.docs[i].top + dy; scroll_to(mut s, y) }
+        .Zoom(step) => { let to = s.size + step; set_size(mut s, to) }
+        .HScroll(dx) => scroll_sideways(mut s, dx)
+        .Click(l, col, shift, clicks) => {
+            close_palette(mut s)
+            s.armed = 0u64
+            s.dragging = true
+            s.docs[i].extra.clear()
+            if s.wrap { let w = unwrap(s, l, col); l = w.anchor; col = w.caret }
+            let line = std.num.min(l, s.docs[i].lines.len() - 1u64)
+            let p = offset_at(s.docs[i], line, col)
+            s.docs[i].caret = p
+            if !shift { s.docs[i].anchor = p }
+            if clicks == 2u32 { select_word(mut s.docs[i]) }
+            if clicks > 2u32 { select_line(mut s.docs[i]) }
+        }
+        .Drag(l, col) => {
+            if s.wrap { let w = unwrap(s, l, col); l = w.anchor; col = w.caret }
+            let line = std.num.min(l, s.docs[i].lines.len() - 1u64)
+            let p = offset_at(s.docs[i], line, col)
+            s.docs[i].caret = p
+            reveal(mut s)
+        }
+        .Release => { s.dragging = false; s.map_grab = false }
+        .Tab(t) => { if t < s.docs.len() { close_palette(mut s); s.armed = 0u64; s.cur = t } }
+        .CloseTab(t) => { close_palette(mut s); close_tab(mut s, t) }
+        .Side(row) => {
+            if row < s.tree.len() {
+                close_palette(mut s)
+                s.armed = 0u64
+                if s.tree[row].dir { s.folder_next = row; s.request = .OpenFolder }
+                else { s.open_next = copy_str(s.tree[row].path); s.request = .OpenPick }
+            }
+        }
+        .SideWheel(dy) => {
+            let most = std.f32.max(s.tree.len().to_f32() * SIDE_ROW - code_h(s), 0.0)
+            let y = std.f32.min(std.f32.max(s.side_top + dy, 0.0), most)
+            s.side_top = y
+        }
+        .MapDown(y, first) => {
+            // Outside the viewport box, jump there first; inside it, just grab.
+            let line = first.to_f32() + y / MAP_ROW
+            let shown = s.docs[i].top / line_h(s)
+            if line < shown || line > shown + page(s).to_f32() {
+                let to = line * line_h(s) - code_h(s) / 2.0
+                scroll_to(mut s, to)
+            }
+            s.map_grab = true
+            s.grab_y = y
+            let top = s.docs[i].top
+            s.grab_top = top
+        }
+        .MapDrag(y) => {
+            // The box travels `track` points while the file travels `max_top`.
+            let rows = std.f32.min(s.docs[i].lines.len().to_f32() * MAP_ROW, code_h(s))
+            let track = std.f32.max(rows - page(s).to_f32() * MAP_ROW, 1.0)
+            let to = s.grab_top + (y - s.grab_y) * max_top(s) / track
+            scroll_to(mut s, to)
+        }
+        .Pick(row) => { if row < s.hits.len() { s.hit = row; submit(mut s) } }
+        .Hover(row) => { if row < s.hits.len() { s.hit = row; preview(mut s) } }
+        .PalWheel(down) => { let k: ui.KeyIn = if down { .Down } else { .Up }; prompt_key(mut s, k) }
+        .Over(zone) => { s.zone = zone; s.pointer = cursor_for(zone) }
+        .CloseWindow => request_quit(mut s)
+    }
+    let c = s.cur
+    let lh = line_h(s)
+    ensure_ckpts(mut s.docs[c], lh)
+}

@@ -1,0 +1,72 @@
+namespace aima
+
+// The palette: the prompt box and the rows under it.
+
+/// One choice, in a mono face so the letters the query matched can be lit in place.
+fn paint_choice(mut v: ui.View<Msg>, s: State, name: str, x: f32, y: f32, cw: f32) {
+    let th = theme(s.theme)
+    put(mut v, name, x, y, PAL_W - 32.0, ink(th.fg), mono())
+    if !lists(s.mode) { return }
+    let room = ((PAL_W - 40.0) / cw).to_u64()
+    let i: u64 = 0
+    let j: u64 = 0
+    let col: u64 = 0
+    while i < name.len() && j < s.query.len() && col < room {
+        let c = name.byte(i)
+        if lower(c) == lower(s.query.byte(j)) {
+            if c < 128u8 { put(mut v, name[i..i + 1u64], x + col.to_f32() * cw, y, cw + 4.0, ink(th.accent), mono()) }
+            j += 1u64
+        }
+        if !is_cont(c) { col += 1u64 }
+        i += 1u64
+    }
+}
+
+fn paint_prompt(mut v: ui.View<Msg>, s: State) {
+    if s.mode == .Edit { return }
+    let th = theme(s.theme)
+    let rows = pal_rows(s)
+    let first = pal_first(s)
+    let cw = v.measure_text("00000000000000000000000000000000", mono()) / 32.0
+    fill(mut v, 0.0, 0.0, PAL_W, 3.0, ink(BLOOD_RED))
+    round_fill(mut v, 8.0, 9.0, PAL_W - 16.0, 30.0, 5.0, ink(th.line))
+    let label: str = match s.mode {
+        .Goto => "Go to  "
+        .Command => "Run  "
+        .Find => "Find  "
+        .Replace => "Replace  "
+        .ReplaceWith => "Replace with  "
+        .SaveAs => "Save as  "
+        .Search => "Find in files  "
+        .Symbol => "Symbol  "
+        .Edit => ""
+    }
+    let lead = v.measure_text(label, mono())
+    put(mut v, label, 18.0, 15.0, PAL_W - 36.0, ink(th.accent), mono())
+    put(mut v, s.query, 18.0 + lead, 15.0, PAL_W - 36.0 - lead, ink(th.fg), mono())
+    let typed_w = std.f32.min(v.measure_text(s.query, mono()), PAL_W - 36.0 - lead)
+    fill(mut v, 18.0 + lead + typed_w + 1.0, 15.0, 2.0, 18.0, ink(th.accent))
+    let hint: str = if s.mode == .Search && rows == 0u64 { "Enter to search" }
+        else if lists(s.mode) && s.hits.is_empty() { "no matches" }
+        else { "" }
+    put(mut v, hint, PAL_W - 130.0, 16.0, 120.0, ink(th.dim), sans())
+    let k: u64 = 0
+    while k < rows {
+        let y = PAL_HEAD + k.to_f32() * PAL_ROW
+        let at = first + k
+        if at == s.hit {
+            round_fill(mut v, 5.0, y, PAL_W - 10.0, PAL_ROW, 4.0, ink(th.sel))
+            fill(mut v, 5.0, y + 4.0, 3.0, PAL_ROW - 8.0, ink(BLOOD_WET))
+        }
+        if s.mode == .Command {
+            paint_choice(mut v, s, command_name(s.hits[at]), 18.0, y + 4.0, cw)
+        } else if s.mode == .Symbol {
+            paint_choice(mut v, s, s.symbols[s.hits[at]].label, 18.0, y + 4.0, cw)
+        } else if s.mode == .Search {
+            paint_choice(mut v, s, s.found[s.hits[at]].label, 18.0, y + 4.0, cw)
+        } else {
+            paint_choice(mut v, s, s.index[s.hits[at]], 18.0, y + 4.0, cw)
+        }
+        k += 1u64
+    }
+}

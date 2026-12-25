@@ -1,0 +1,55 @@
+namespace aima
+
+// Opening and closing tabs, and never dropping unsaved work on a single press.
+
+fn new_tab(mut s: State) {
+    let i = s.cur
+    if s.docs[i].blank { s.docs[i].blank = false; return }
+    s.docs.push(new_doc("", ""))
+    s.cur = s.docs.len() - 1u64
+}
+
+fn close_tab(mut s: State, i: u64) {
+    if i >= s.docs.len() { return }
+    if s.docs[i].dirty && s.armed != i + 1u64 {
+        s.armed = i + 1u64
+        return
+    }
+    s.armed = 0u64
+    let j = i
+    while j + 1u64 < s.docs.len() {
+        s.docs.swap(j, j + 1u64)
+        j += 1u64
+    }
+    s.docs.truncate(j)
+    if s.docs.is_empty() { s.docs.push(blank_doc()) }
+    if s.cur > i || s.cur >= s.docs.len() { s.cur = if s.cur == 0u64 { 0u64 } else { s.cur - 1u64 } }
+}
+
+fn unsaved_count(s: State) -> u64 {
+    let n: u64 = 0
+    for d in s.docs { if d.dirty { n += 1u64 } }
+    n
+}
+
+/// Ctrl+Q and the window's close button: unsaved tabs need a second press.
+fn request_quit(mut s: State) {
+    if unsaved_count(s) > 0u64 && s.armed != ARMED_QUIT { s.armed = ARMED_QUIT }
+    else { s.request = .Quit }
+}
+
+/// Show `path`, reusing its tab (or an untouched empty one).
+pub fn show_doc(mut s: State, path: str, move text: str) {
+    let k: u64 = 0
+    while k < s.docs.len() {
+        if s.docs[k].path == path { s.cur = k; return }
+        k += 1u64
+    }
+    let i = s.cur
+    if s.docs[i].path.len() == 0u64 && !s.docs[i].dirty {
+        s.docs[i] = new_doc(path, move text)
+    } else {
+        s.docs.push(new_doc(path, move text))
+        s.cur = s.docs.len() - 1u64
+    }
+}

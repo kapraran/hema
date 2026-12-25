@@ -1,0 +1,20 @@
+namespace aima
+
+// Windows fades a new window in; this asks it not to for ours. Together with opening hidden
+// (see `main`), the editor appears at once and already painted.
+
+extern service Dwm {
+    fn hwnd(host: u64) -> u64 = "ui_win_hwnd_for_host"
+    fn set_attribute(hwnd: u64, attribute: u32, value: [u8]) -> i32 = "DwmSetWindowAttribute"
+}
+
+const DWMWA_TRANSITIONS_FORCEDISABLED: u32 = 3
+
+/// Call while the window is still hidden.
+fn appear_at_once(host: u64) needs { Dwm } {
+    let window = Dwm.hwnd(host)
+    if window == 0u64 { return }
+    let on: [u8; 4] = [1u8, 0u8, 0u8, 0u8]
+    // Cosmetic: if Windows refuses, the window just fades in as usual.
+    let _ = Dwm.set_attribute(window, DWMWA_TRANSITIONS_FORCEDISABLED, on[..])
+}

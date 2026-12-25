@@ -1,0 +1,79 @@
+namespace aima
+
+fn test_on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    update(mut s, move msg)
+    move cmds
+}
+
+fn click_line(y: f32) -> u64 {
+    let s = new_state()
+    let text = ""
+    for _ in 0..60u64 { text.push("abcdefghij\n") }
+    show_doc(mut s, "a.js", move text)
+    update(mut s, .Window(1200.0, 760.0))
+    let w = ui.Scene.open<Msg>(4096, 1200.0, 760.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    // Just right of the gutter, so the column is 0.
+    w.input_with(mut s, .Down { x: SIDE_W + GUTTER + 1.0, y }, draw, test_on)
+    let i = s.cur
+    line_of(s.docs[i], s.docs[i].caret)
+}
+
+test "dragging the minimap scrolls, and releasing stops it" {
+    let s = new_state()
+    let text = ""
+    for _ in 0..2000u64 { text.push("abcdefghij\n") }
+    show_doc(mut s, "a.js", move text)
+    update(mut s, .Window(1200.0, 760.0))
+    let w = ui.Scene.open<Msg>(4096, 1200.0, 760.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let x = 1200.0 - MAP_W / 2.0
+    w.input_with(mut s, .Down { x, y: TAB_H + 10.0 }, draw, test_on)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let start = s.docs[0u64].top
+    w.input_with(mut s, .Move { x, y: TAB_H + 210.0 }, draw, test_on)
+    let dragged = s.docs[0u64].top
+    assert dragged > start
+    w.input_with(mut s, .Up { x, y: TAB_H + 210.0 }, draw, test_on)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    w.input_with(mut s, .Move { x, y: TAB_H + 400.0 }, draw, test_on)
+    assert s.docs[0u64].top == dragged
+}
+
+test "the palette keeps a stray click and runs the row clicked" {
+    let s = new_state()
+    show_doc(mut s, "a.js", "one\ntwo\n")
+    update(mut s, .Window(1200.0, 760.0))
+    update(mut s, .Key(ui.KeyIn.Char { ch: 80u32 }, ui.Mods { cmd: true, shift: true }))
+    let w = ui.Scene.open<Msg>(4096, 1200.0, 760.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let x = side_w(s) + pal_x(s) + 100.0
+    w.input_with(mut s, .Down { x, y: TAB_H + 20.0 }, draw, test_on)
+    assert s.mode == .Command
+    // The first command shows and hides the sidebar.
+    let shown = s.side
+    w.input_with(mut s, .Down { x, y: TAB_H + PAL_HEAD + PAL_ROW / 2.0 }, draw, test_on)
+    assert s.mode == .Edit && s.side != shown
+}
+
+test "the pointer's place is tracked for hover and cursor shape" {
+    let s = new_state()
+    show_doc(mut s, "a.js", "one\n")
+    update(mut s, .Window(1200.0, 760.0))
+    let w = ui.Scene.open<Msg>(4096, 1200.0, 760.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    w.input_with(mut s, .Move { x: 20.0, y: 20.0 }, draw, test_on)
+    assert s.zone == .Tab(0u64) && s.pointer == ui.PointerCursor.Pointer
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    w.input_with(mut s, .Move { x: SIDE_W + GUTTER + 40.0, y: TAB_H + 10.0 }, draw, test_on)
+    assert s.zone == .Code && s.pointer == ui.PointerCursor.Text
+}
+
+test "a click lands on the row under the pointer" {
+    assert click_line(TAB_H + 1.0) == 0u64
+    assert click_line(TAB_H + 25.0 * LINE_H + LINE_H / 2.0) == 25u64
+}

@@ -1,0 +1,272 @@
+namespace aima
+
+// The document model: text, line index, offsets, undo and lazy-lex checkpoints.
+
+const STRIDE: u64 = 64
+/// Bytes of one line that are lexed and painted (keeps minified files cheap).
+const LINE_CAP: u64 = 4096
+
+pub struct Change {
+    at: u64
+    old: str
+    new: str
+}
+
+pub struct Doc {
+    path: str
+    text: str
+    lang: Lang = .Plain
+    lines: Vec<u64> = []
+    ckpts: Vec<LexState> = []
+    top: f32 = 0.0
+    left: u64 = 0
+    caret: u64 = 0
+    anchor: u64 = 0
+    /// Cursors added with Ctrl+D.
+    extra: Vec<Sel> = []
+    dirty: bool = false
+    /// Stands in when no file is open. Typing turns it into an untitled file.
+    blank: bool = false
+    undo: Vec<Change> = []
+    redo: Vec<Change> = []
+}
+
+fn copy_str(a: str) -> str {
+    let out = ""
+    out.push(a)
+    out
+}
+
+fn new_doc(path: str, move text: str) -> Doc {
+    let d = Doc { path: copy_str(path), text: move text }
+    d.lang = Lang.from_name(path)
+    let n = d.text.len()
+    d.lines.reserve(n / 48u64 + 1u64)
+    d.lines.push(0u64)
+    let i: u64 = 0
+    while i < n {
+        // SIMD newline scan.
+        let at = std.bytes.find_byte(d.text, i, n, 10u8)
+        if at >= n { break }
+        i = at + 1u64
+        d.lines.push(i)
+    }
+    d
+}
+
+fn blank_doc() -> Doc {
+    let d = new_doc("", "")
+    d.blank = true
+    d
+}
+
+// ---- characters -------------------------------------------------------------
+
+fn lower(c: u8) -> u8 { if c >= 'A' && c <= 'Z' { c + 32u8 } else { c } }
+
+fn is_cont(c: u8) -> bool { c >= 128u8 && c < 192u8 }
+
+fn is_word(c: u8) -> bool {
+    (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c >= 128u8
+}
+
+fn next_char(t: str, at: u64) -> u64 {
+    let n = t.len()
+    if at >= n { return n }
+    if t.byte(at) == 13u8 && at + 1u64 < n && t.byte(at + 1u64) == 10u8 { return at + 2u64 }
+    let i = at + 1u64
+    while i < n && is_cont(t.byte(i)) { i += 1u64 }
+    i
+}
+
+fn prev_char(t: str, at: u64) -> u64 {
+    if at == 0u64 { return 0u64 }
+    let i = at - 1u64
+    while i > 0u64 && is_cont(t.byte(i)) { i -= 1u64 }
+    if t.byte(i) == 10u8 && i > 0u64 && t.byte(i - 1u64) == 13u8 { i -= 1u64 }
+    i
+}
+
+// ---- lines and columns ------------------------------------------------------
+
+fn line_of(d: Doc, at: u64) -> u64 {
+    let lo: u64 = 0
+    let hi = d.lines.len()
+    while lo + 1u64 < hi {
+        let mid = (lo + hi) / 2u64
+        if d.lines[mid] <= at { lo = mid } else { hi = mid }
+    }
+    lo
+}
+
+/// End of line `l`, excluding the newline.
+fn line_end(d: Doc, l: u64) -> u64 {
+    let e = if l + 1u64 < d.lines.len() { d.lines[l + 1u64] - 1u64 } else { d.text.len() }
+    if e > d.lines[l] && d.text.byte(e - 1u64) == 13u8 { e - 1u64 } else { e }
+}
+
+/// End of the part of line `l` that is lexed and painted.
+fn shown_end(d: Doc, l: u64) -> u64 {
+    let a = d.lines[l]
+    let e = line_end(d, l)
+    if e - a <= LINE_CAP { return e }
+    let c = a + LINE_CAP
+    while c > a && is_cont(d.text.byte(c)) { c -= 1u64 }
+    c
+}
+
+/// First byte of line `l` that is not a space or tab.
+fn indent_of(d: Doc, l: u64) -> u64 {
+    let i = d.lines[l]
+    let e = line_end(d, l)
+    while i < e && (d.text.byte(i) == 9u8 || d.text.byte(i) == 32u8) { i += 1u64 }
+    i
+}
+
+/// Visual column reached at byte `at`, given that byte `from` sits at column `col`.
+/// Tabs stop every 4. Lets a painter walk a line once instead of rescanning it.
+fn column_from(t: str, from: u64, at: u64, col: u64) -> u64 {
+    let b: [u8] = t
+    let i = from
+    let n = col
+    while i < at {
+        let c = b[i]
+        if c == 9u8 { n = (n / 4u64 + 1u64) * 4u64 }
+        else if !is_cont(c) { n += 1u64 }
+        i += 1u64
+    }
+    n
+}
+
+/// Visual column of byte `at` on the line starting at `from`.
+fn column(t: str, from: u64, at: u64) -> u64 { column_from(t, from, at, 0u64) }
+
+fn offset_at(d: Doc, l: u64, col: u64) -> u64 {
+    let i = d.lines[l]
+    let e = line_end(d, l)
+    let c: u64 = 0
+    while i < e && c < col {
+        if d.text.byte(i) == 9u8 { c = (c / 4u64 + 1u64) * 4u64 } else { c += 1u64 }
+        i = next_char(d.text, i)
+    }
+    i
+}
+
+/// Lex just far enough that the visible lines have a checkpoint behind them.
+fn ensure_ckpts(mut d: Doc, line_h: f32) {
+    if d.ckpts.is_empty() { d.ckpts.push(LexState.start(d.lang)) }
+    let need = (d.top / line_h).to_u64() / STRIDE
+    let out: Vec<TokSpan> = []
+    let raw: Vec<syntax.Span> = []
+    while d.ckpts.len() <= need {
+        let k = d.ckpts.len() - 1u64
+        let l = k * STRIDE
+        let stop = l + STRIDE
+        if stop >= d.lines.len() { break }
+        let st = d.ckpts[k]
+        while l < stop {
+            out.clear()
+            lex_line(mut st, d.lang, d.text[d.lines[l]..shown_end(d, l)], mut out, mut raw)
+            l += 1u64
+        }
+        d.ckpts.push(st)
+    }
+}
+
+// ---- editing ----------------------------------------------------------------
+
+/// Replace `[at, at+old_len)` with `ins`. The line index is patched, not rebuilt.
+fn apply(mut d: Doc, at: u64, old_len: u64, ins: str) {
+    let l0 = line_of(d, at)
+    let end = at + old_len
+    // Sized up front: one allocation and one copy of the text, however large it is.
+    let text = std.text.with_capacity(d.text.len() - old_len + ins.len())
+    text.push(d.text[0u64..at])
+    text.push(ins)
+    text.push(d.text[end..d.text.len()])
+    d.text = move text
+
+    let after = l0 + 1u64
+    while after < d.lines.len() && d.lines[after] <= end { after += 1u64 }
+    let added: u64 = 0
+    let j: u64 = 0
+    while j < ins.len() {
+        if ins.byte(j) == 10u8 { added += 1u64 }
+        j += 1u64
+    }
+    if added == after - l0 - 1u64 {
+        // Same number of lines (ordinary typing): patch the offsets in place.
+        let k = l0 + 1u64
+        j = 0u64
+        while j < ins.len() {
+            if ins.byte(j) == 10u8 { d.lines[k] = at + j + 1u64; k += 1u64 }
+            j += 1u64
+        }
+        let i = after
+        while i < d.lines.len() {
+            d.lines[i] = d.lines[i] - old_len + ins.len()
+            i += 1u64
+        }
+    } else {
+        let tail: Vec<u64> = []
+        let i = after
+        while i < d.lines.len() {
+            tail.push(d.lines[i] - old_len + ins.len())
+            i += 1u64
+        }
+        d.lines.truncate(l0 + 1u64)
+        j = 0u64
+        while j < ins.len() {
+            if ins.byte(j) == 10u8 { d.lines.push(at + j + 1u64) }
+            j += 1u64
+        }
+        for p in tail { d.lines.push(p) }
+    }
+
+    let keep = l0 / STRIDE + 1u64
+    if d.ckpts.len() > keep { d.ckpts.truncate(keep) }
+    d.caret = at + ins.len()
+    d.anchor = d.caret
+    d.dirty = true
+    d.blank = false
+}
+
+/// An undoable replacement of `[a, b)` by `ins`.
+fn edit(mut d: Doc, a: u64, b: u64, ins: str) {
+    let c = Change { at: a, old: copy_str(d.text[a..b]), new: copy_str(ins) }
+    apply(mut d, a, b - a, ins)
+    d.undo.push(move c)
+    d.redo.clear()
+}
+
+fn sel_from(d: Doc) -> u64 { std.num.min(d.caret, d.anchor) }
+fn sel_to(d: Doc) -> u64 { std.num.max(d.caret, d.anchor) }
+
+fn undo(mut d: Doc) {
+    d.extra.clear()
+    if d.undo.is_empty() { return }
+    try {
+        let c = d.undo.pop()?
+        apply(mut d, c.at, c.new.len(), c.old)
+        d.redo.push(move c)
+    } catch {
+        std.NotFound { .. } => return
+    }
+}
+
+fn redo(mut d: Doc) {
+    d.extra.clear()
+    if d.redo.is_empty() { return }
+    try {
+        let c = d.redo.pop()?
+        apply(mut d, c.at, c.old.len(), c.new)
+        d.undo.push(move c)
+    } catch {
+        std.NotFound { .. } => return
+    }
+}
+
+fn eol(d: Doc) -> str {
+    let crlf = d.lines.len() > 1u64 && d.lines[1u64] > 1u64 && d.text.byte(d.lines[1u64] - 2u64) == 13u8
+    copy_str(if crlf { "\r\n" } else { "\n" })
+}

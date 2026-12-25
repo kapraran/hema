@@ -1,0 +1,29 @@
+namespace aima
+
+// The tab bar.
+
+fn paint_tabs(mut v: ui.View<Msg>, s: State, width: f32) {
+    let th = theme(s.theme)
+    fill(mut v, 0.0, 0.0, s.w, 2.0, ink(BLOOD_RED))
+    let k: u64 = 0
+    while k < s.docs.len() && !s.docs[k].blank {
+        let x = k.to_f32() * width
+        let on = k == s.cur
+        let hover = s.zone is .Tab(t) && t == k
+        // Taller than the bar, so only the top corners show as rounded.
+        if on {
+            round_fill(mut v, x + 1.0, 12.0, width - 2.0, TAB_H, 5.0, ink(th.bg))
+            fill(mut v, x + 6.0, TAB_H - 2.0, width - 12.0, 2.0, ink(th.accent))
+        } else if hover {
+            round_fill(mut v, x + 1.0, 13.0, width - 2.0, TAB_H, 5.0, ink(th.line))
+        }
+        let name = base_name(s.docs[k].path)
+        put(mut v, name, x + 14.0, 16.0, width - 44.0, ink(if on { th.fg } else { th.dim }), sans())
+        if s.docs[k].dirty && !hover {
+            round_fill(mut v, x + width - 21.0, 20.0, 8.0, 8.0, 4.0, ink(th.accent))
+        } else {
+            put(mut v, "×", x + width - 22.0, 15.0, 18.0, ink(if hover { th.accent } else { th.dim }), sans())
+        }
+        k += 1u64
+    }
+}

@@ -1,0 +1,10 @@
+.blood/
+.aima-session
+*.exe
+*.dll
+*.pdb
+*.lib
+*.exp
+*.o
+*.obj
+/aima

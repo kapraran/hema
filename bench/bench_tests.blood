@@ -1,0 +1,122 @@
+namespace aima
+
+// Frame, open and edit costs on large inputs. Run: blood bench
+
+fn big_js(lines: u64) -> str {
+    let text = ""
+    for i in 0..lines {
+        text.push("export function handler(req, res) { const id = ${i}; return res.send(\"ok\", id) } // row\n")
+    }
+    text
+}
+
+/// One `line_len`-ish line per row, like a minified bundle.
+fn minified(rows: u64) -> str {
+    let line = ""
+    for _ in 0..400u64 { line.push("a=b(c,1);") }
+    line.push("\n")
+    let text = ""
+    for _ in 0..rows { text.push(line) }
+    text
+}
+
+fn loaded(path: str, move text: str) -> State {
+    let s = new_state()
+    update(mut s, .Window(1200.0, 760.0))
+    show_doc(mut s, path, move text)
+    update(mut s, .Release)
+    s
+}
+
+pub fn bench_open_5mb(mut b: std.perf.Bencher) -> u64 {
+    let text = big_js(60000u64)
+    let acc: u64 = 0
+    while b.step() {
+        let d = new_doc("big.js", copy_str(text))
+        acc += d.lines.len()
+    }
+    acc
+}
+
+pub fn bench_frame_top(mut b: std.perf.Bencher) -> u64 {
+    let s = loaded("big.js", big_js(60000u64))
+    let w = ui.Scene.open<Msg>(8192, 1200.0, 760.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let acc: u64 = 0
+    while b.step() {
+        w.invalidate()
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+        acc += 1u64
+    }
+    acc
+}
+
+pub fn bench_frame_scroll(mut b: std.perf.Bencher) -> u64 {
+    let s = loaded("big.js", big_js(60000u64))
+    update(mut s, .Wheel(600000.0))
+    let w = ui.Scene.open<Msg>(8192, 1200.0, 760.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let dir: f32 = 60.0
+    let acc: u64 = 0
+    while b.step() {
+        update(mut s, .Wheel(dir))
+        dir = 0.0 - dir
+        w.invalidate()
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+        acc += 1u64
+    }
+    acc
+}
+
+pub fn bench_frame_minified(mut b: std.perf.Bencher) -> u64 {
+    let s = loaded("min.js", minified(200u64))
+    let w = ui.Scene.open<Msg>(8192, 1200.0, 760.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let acc: u64 = 0
+    while b.step() {
+        w.invalidate()
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+        acc += 1u64
+    }
+    acc
+}
+
+/// The lexer alone, on one 3600-byte line.
+pub fn bench_lex_long_line(mut b: std.perf.Bencher) -> u64 {
+    let line = minified(1u64)
+    let out: Vec<TokSpan> = []
+    let raw: Vec<syntax.Span> = []
+    let acc: u64 = 0
+    while b.step() {
+        let st = LexState.start(Lang.from_name("min.js"))
+        out.clear()
+        lex_line(mut st, Lang.from_name("min.js"), line[0u64..line.len() - 1u64], mut out, mut raw)
+        acc += out.len()
+    }
+    acc
+}
+
+pub fn bench_type_middle_5mb(mut b: std.perf.Bencher) -> u64 {
+    let s = loaded("big.js", big_js(60000u64))
+    update(mut s, .Wheel(600000.0))
+    update(mut s, .Click(30010u64, 4u64, false, 1u32))
+    let acc: u64 = 0
+    while b.step() {
+        update(mut s, .Typed("x"))
+        update(mut s, .Key(ui.KeyIn.Backspace, ui.Mods {}))
+        acc += 1u64
+    }
+    acc
+}
+
+pub fn bench_find_miss_5mb(mut b: std.perf.Bencher) -> u64 {
+    let s = loaded("big.js", big_js(60000u64))
+    let acc: u64 = 0
+    while b.step() {
+        if !search(mut s.docs[0u64], "zzzznothing", 0u64, false) { acc += 1u64 }
+    }
+    acc
+}

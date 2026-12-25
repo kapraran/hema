@@ -1,0 +1,92 @@
+namespace aima
+
+// Scrolling, keeping the caret on screen, and zoom.
+
+fn max_top(s: State) -> f32 {
+    let i = s.cur
+    std.f32.max(s.docs[i].lines.len().to_f32() * line_h(s) - line_h(s), 0.0)
+}
+
+fn scroll_to(mut s: State, y: f32) {
+    let t = std.f32.min(std.f32.max(y, 0.0), max_top(s))
+    let i = s.cur
+    s.docs[i].top = t
+}
+
+/// Scroll just enough that the caret is on screen.
+fn reveal(mut s: State) {
+    let view_h = code_h(s)
+    if s.wrap { reveal_wrapped(mut s); return }
+    let cols = text_cols(s) - 1u64
+    let lh = line_h(s)
+    let i = s.cur
+    let l = line_of(s.docs[i], s.docs[i].caret)
+    let y = l.to_f32() * lh
+    if y < s.docs[i].top { s.docs[i].top = y }
+    let bottom = y + lh - view_h
+    if bottom > s.docs[i].top { s.docs[i].top = bottom }
+    let col = column(s.docs[i].text, s.docs[i].lines[l], s.docs[i].caret)
+    if col < s.docs[i].left { s.docs[i].left = col }
+    if col >= s.docs[i].left + cols { s.docs[i].left = col - cols + 1u64 }
+}
+
+/// Scroll a wrapped view so the caret's row is on screen.
+fn reveal_wrapped(mut s: State) {
+    let n = s.cur
+    s.docs[n].left = 0u64
+    let lh = line_h(s)
+    let l = line_of(s.docs[n], s.docs[n].caret)
+    let y = l.to_f32() * lh
+    if y <= s.docs[n].top { s.docs[n].top = y; return }
+    let room = std.num.max(page(s), 2u64)
+    let first = (s.docs[n].top / lh).to_u64()
+    if l > first + room { first = l - room + 1u64 }
+    let used = line_rows(s, l, s.docs[n].caret)
+    let k = first
+    while k < l {
+        used += line_rows(s, k, s.docs[n].text.len())
+        k += 1u64
+    }
+    while used >= room && first < l {
+        used -= line_rows(s, first, s.docs[n].text.len())
+        first += 1u64
+    }
+    let top = first.to_f32() * lh
+    if top > s.docs[n].top { s.docs[n].top = top }
+}
+
+/// Put the caret at the start of line `l`, in the middle of the screen.
+fn jump(mut s: State, l: u64) {
+    let i = s.cur
+    let p = s.docs[i].lines[std.num.min(l, s.docs[i].lines.len() - 1u64)]
+    s.docs[i].caret = p
+    s.docs[i].anchor = p
+    s.docs[i].extra.clear()
+    let y = l.to_f32() * line_h(s) - code_h(s) / 2.0
+    scroll_to(mut s, y)
+}
+
+fn scroll_sideways(mut s: State, by: f32) {
+    if s.wrap || by == 0.0 { return }
+    let n = s.cur
+    let step: u64 = std.num.max((std.f32.abs(by) / 8.0).to_u64(), 1u64)
+    let most = widest(s) + 4u64
+    let cols = text_cols(s)
+    let end = if most > cols { most - cols } else { 0u64 }
+    let left = s.docs[n].left
+    s.docs[n].left = if by > 0.0 { std.num.min(left + step, std.num.max(end, left)) }
+        else if left > step { left - step } else { 0u64 }
+}
+
+/// Change the font size, keeping the same line at the top of every tab.
+fn set_size(mut s: State, to: f32) {
+    let before = line_h(s)
+    s.size = std.f32.min(std.f32.max(to, 8.0), 40.0)
+    let ratio = line_h(s) / before
+    let k: u64 = 0
+    while k < s.docs.len() {
+        let top = s.docs[k].top * ratio
+        s.docs[k].top = top
+        k += 1u64
+    }
+}

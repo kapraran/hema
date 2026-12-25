@@ -1,0 +1,313 @@
+namespace aima
+
+// The prompt box: goto anything, commands, symbols, find, replace, save as.
+
+/// Subsequence match, ignoring case.
+fn fuzzy(name: str, q: str) -> bool {
+    let j: u64 = 0
+    let i: u64 = 0
+    while i < name.len() && j < q.len() {
+        if lower(name.byte(i)) == lower(q.byte(j)) { j += 1u64 }
+        i += 1u64
+    }
+    j == q.len()
+}
+
+/// Whether `q` appears unbroken in `name`, ignoring case.
+fn contains(name: str, q: str) -> bool {
+    if q.len() > name.len() { return false }
+    let i: u64 = 0
+    while i + q.len() <= name.len() {
+        let j: u64 = 0
+        while j < q.len() && lower(name.byte(i + j)) == lower(q.byte(j)) { j += 1u64 }
+        if j == q.len() { return true }
+        i += 1u64
+    }
+    false
+}
+
+/// Lists are filled in two passes: names holding the query as typed, then looser matches.
+fn ranked(name: str, q: str, pass: u64) -> bool {
+    if pass == 0u64 { contains(name, q) } else { fuzzy(name, q) && !contains(name, q) }
+}
+
+fn typed_query(mut s: State) {
+    if lists(s.mode) { refilter(mut s) }
+    else if s.mode == .Find { live_find(mut s) }
+    else if s.mode == .Search { s.hits.clear(); s.found.clear() }
+}
+
+/// Show the highlighted scheme without committing to it.
+fn preview(mut s: State) {
+    if s.mode != .Command { return }
+    s.theme = s.kept
+    if s.hit < s.hits.len() && s.hits[s.hit] >= ACTION_COUNT {
+        let t = s.hits[s.hit] - ACTION_COUNT
+        s.theme = t
+    }
+}
+
+fn refilter(mut s: State) {
+    s.hits.clear()
+    s.hit = 0u64
+    if s.mode == .Command {
+        for pass in 0..2u64 {
+            let k: u64 = 0
+            while k < ACTION_COUNT + THEME_COUNT {
+                if ranked(command_name(k), s.query, pass) { s.hits.push(k) }
+                k += 1u64
+            }
+        }
+        preview(mut s)
+        return
+    }
+    if s.mode == .Symbol {
+        for pass in 0..2u64 {
+            let k: u64 = 0
+            while k < s.symbols.len() && s.hits.len() < 200u64 {
+                if ranked(s.symbols[k].label, s.query, pass) { s.hits.push(k) }
+                k += 1u64
+            }
+        }
+        return
+    }
+    for pass in 0..2u64 {
+        let i: u64 = 0
+        while i < s.index.len() && s.hits.len() < PAL_MAX {
+            if ranked(s.index[i], s.query, pass) { s.hits.push(i) }
+            i += 1u64
+        }
+    }
+}
+
+fn open_palette(mut s: State, mode: Mode) {
+    s.mode = mode
+    s.query = copy_str("")
+    s.theme = s.kept
+    s.hits.clear()
+    s.found.clear()
+    s.hit = 0u64
+    let i = s.cur
+    s.origin = sel_from(s.docs[i])
+    s.fresh = false
+    if mode == .Symbol {
+        s.symbols.clear()
+        scan_symbols(s.docs[i], mut s.symbols)
+    }
+    if lists(mode) { refilter(mut s) }
+}
+
+fn close_palette(mut s: State) {
+    s.mode = .Edit
+    s.theme = s.kept
+}
+
+fn open_save_as(mut s: State) {
+    open_palette(mut s, .SaveAs)
+    let i = s.cur
+    s.query = copy_str(s.docs[i].path)
+}
+
+// ---- commands ---------------------------------------------------------------
+
+const ACTION_COUNT: u64 = 29
+
+/// Entry `i` of the command palette: editor actions, then one per color scheme.
+fn command_name(i: u64) -> str {
+    if i >= ACTION_COUNT { return "Color Scheme: ${theme_name(i - ACTION_COUNT)}" }
+    let n: str = match i {
+        0u64 => "View: Toggle Side Bar"
+        1u64 => "File: New File"
+        2u64 => "File: Save"
+        3u64 => "File: Close File"
+        4u64 => "Goto Anything"
+        5u64 => "Goto Line"
+        6u64 => "Find"
+        7u64 => "File: Quit"
+        8u64 => "Edit: Undo"
+        9u64 => "Edit: Redo"
+        10u64 => "Edit: Cut"
+        11u64 => "Edit: Copy"
+        12u64 => "Edit: Paste"
+        13u64 => "Selection: Select All"
+        14u64 => "Selection: Select Word"
+        15u64 => "Selection: Select Line"
+        16u64 => "View: Zoom In"
+        17u64 => "View: Zoom Out"
+        18u64 => "View: Reset Zoom"
+        19u64 => "View: Toggle Word Wrap"
+        20u64 => "Find: Replace All   (Ctrl+H)"
+        21u64 => "File: Save As   (Ctrl+Shift+S)"
+        22u64 => "Find: In Files   (Ctrl+Shift+F)"
+        23u64 => "Edit: Toggle Comment   (Ctrl+/)"
+        24u64 => "Edit: Duplicate Line   (Ctrl+Shift+D)"
+        25u64 => "Edit: Move Line Up   (Ctrl+Shift+Up)"
+        26u64 => "Edit: Move Line Down   (Ctrl+Shift+Down)"
+        27u64 => "Selection: Add Next Occurrence   (Ctrl+D)"
+        _ => "Goto: Symbol   (Ctrl+R)"
+    }
+    copy_str(n)
+}
+
+fn run_command(mut s: State, k: u64) {
+    s.mode = .Edit
+    if k >= ACTION_COUNT {
+        s.theme = k - ACTION_COUNT
+        s.kept = s.theme
+        s.request = .SaveTheme
+        return
+    }
+    let i = s.cur
+    match k {
+        0u64 => s.side = !s.side
+        1u64 => new_tab(mut s)
+        2u64 => s.request = .Save
+        3u64 => close_tab(mut s, i)
+        4u64 => open_palette(mut s, .Goto)
+        5u64 => { open_palette(mut s, .Goto); s.query = copy_str(":") }
+        6u64 => open_palette(mut s, .Find)
+        // The rest are the keyboard shortcuts by another door.
+        7u64 => shortcut(mut s, 113u32)
+        8u64 => shortcut(mut s, 122u32)
+        9u64 => shortcut(mut s, 121u32)
+        10u64 => shortcut(mut s, 120u32)
+        11u64 => shortcut(mut s, 99u32)
+        12u64 => shortcut(mut s, 118u32)
+        13u64 => shortcut(mut s, 97u32)
+        14u64 => shortcut(mut s, 100u32)
+        15u64 => shortcut(mut s, 108u32)
+        16u64 => shortcut(mut s, 61u32)
+        17u64 => shortcut(mut s, 45u32)
+        18u64 => shortcut(mut s, 48u32)
+        19u64 => { s.wrap = !s.wrap; s.docs[i].left = 0u64; reveal(mut s) }
+        20u64 => open_palette(mut s, .Replace)
+        21u64 => open_save_as(mut s)
+        22u64 => open_palette(mut s, .Search)
+        23u64 => shortcut(mut s, 47u32)
+        24u64 => command(mut s, ui.KeyIn.Char { ch: 100u32 }, true)
+        25u64 => command(mut s, .Up, true)
+        26u64 => command(mut s, .Down, true)
+        27u64 => shortcut(mut s, 100u32)
+        _ => open_palette(mut s, .Symbol)
+    }
+}
+
+// ---- submit and typing ------------------------------------------------------
+
+fn parse_line(q: str) -> u64 {
+    let n: u64 = 0
+    let i: u64 = 1
+    while i < q.len() {
+        let c = q.byte(i)
+        if c >= '0' && c <= '9' && n < 100000000u64 { n = n * 10u64 + (c - 48u8).to_u64() }
+        i += 1u64
+    }
+    n
+}
+
+fn submit(mut s: State) {
+    let i = s.cur
+    if s.mode == .Find { find_step(mut s, false); return }
+    if s.mode == .Symbol {
+        s.mode = .Edit
+        if s.hit < s.hits.len() { let k = s.hits[s.hit]; let l = s.symbols[k].line; jump(mut s, l) }
+        return
+    }
+    if s.mode == .Command {
+        if s.hit < s.hits.len() { let k = s.hits[s.hit]; run_command(mut s, k) }
+        return
+    }
+    if s.mode == .Replace {
+        if s.query.len() == 0u64 { return }
+        s.needle = copy_str(s.query)
+        s.query = copy_str("")
+        s.mode = .ReplaceWith
+        return
+    }
+    if s.mode == .ReplaceWith {
+        s.mode = .Edit
+        let q = copy_str(s.needle)
+        let with = copy_str(s.query)
+        let count = replace_all(mut s.docs[i], q, with)
+        s.note = "replaced ${count}"
+        reveal(mut s)
+        return
+    }
+    if s.mode == .SaveAs {
+        if s.query.len() == 0u64 { return }
+        s.mode = .Edit
+        s.docs[i].path = copy_str(s.query)
+        s.docs[i].lang = Lang.from_name(s.query)
+        s.docs[i].ckpts.clear()
+        s.docs[i].blank = false
+        s.request = .Save
+        return
+    }
+    if s.mode == .Search {
+        if s.hits.is_empty() { s.request = .Search; return }
+        let f = s.hits[s.hit]
+        s.mode = .Edit
+        s.open_next = copy_str(s.found[f].path)
+        s.goto_line = s.found[f].line + 1u64
+        s.request = .OpenPick
+        return
+    }
+    s.mode = .Edit
+    if s.query.len() > 0u64 && s.query.byte(0u64) == ':' {
+        let want = parse_line(s.query)
+        let last = s.docs[i].lines.len() - 1u64
+        let l = std.num.min(if want == 0u64 { 0u64 } else { want - 1u64 }, last)
+        jump(mut s, l)
+        return
+    }
+    let path = if s.hit < s.hits.len() { copy_str(s.index[s.hits[s.hit]]) } else { copy_str(s.query) }
+    if path.len() > 0u64 {
+        s.open_next = move path
+        s.request = .OpenPick
+    }
+}
+
+fn prompt_key(mut s: State, key: ui.KeyIn) {
+    match key {
+        .Escape => close_palette(mut s)
+        .Enter => submit(mut s)
+        .Backspace => {
+            let e = prev_char(s.query, s.query.len())
+            let cut = copy_str(s.query[0u64..e])
+            s.query = move cut
+            typed_query(mut s)
+        }
+        .Space => { s.query.push(" "); typed_query(mut s) }
+        .Down => { if s.hit + 1u64 < s.hits.len() { s.hit += 1u64; preview(mut s) } }
+        .Up => { if s.hit > 0u64 { s.hit -= 1u64; preview(mut s) } }
+        _ => return
+    }
+}
+
+// ---- the find box -----------------------------------------------------------
+
+/// Re-run the search as the query is typed, starting where the find box opened.
+fn live_find(mut s: State) {
+    let i = s.cur
+    s.fresh = true
+    s.note = copy_str("")
+    let origin = std.num.min(s.origin, s.docs[i].text.len())
+    if s.query.len() == 0u64 {
+        s.docs[i].anchor = origin
+        s.docs[i].caret = origin
+    } else if search(mut s.docs[i], s.query, origin, false) {
+        reveal(mut s)
+    } else {
+        s.note = copy_str("not found")
+    }
+}
+
+/// Enter in the find box: keep the previewed match first, then step on.
+fn find_step(mut s: State, back: bool) {
+    let i = s.cur
+    let from = if back { sel_from(s.docs[i]) } else { sel_to(s.docs[i]) }
+    if s.fresh && !back { s.fresh = false; return }
+    s.fresh = false
+    if search(mut s.docs[i], s.query, from, back) { reveal(mut s) }
+    else { s.note = copy_str("not found") }
+}

@@ -1,0 +1,40 @@
+namespace aima
+
+// The status bar, which turns red while unsaved work waits for a second press.
+
+fn paint_status(mut v: ui.View<Msg>, s: State, width: f32) {
+    let th = theme(s.theme)
+    let n = s.cur
+    if s.armed != 0u64 {
+        fill(mut v, 0.0, 0.0, width, STATUS_H, ink(BLOOD_RED))
+        let what = if s.armed == ARMED_QUIT {
+            "${unsaved_count(s)} unsaved — Ctrl+S saves, close again to discard"
+        } else {
+            "${base_name(s.docs[s.armed - 1u64].path)} is not saved — close it again to discard, Ctrl+S saves"
+        }
+        put(mut v, what, 12.0, 4.0, width - 24.0, ink(0xffffff), sans())
+        return
+    }
+    fill(mut v, 0.0, 0.0, width, 1.0, ink(BLOOD_RED))
+    if s.docs[n].blank {
+        put(mut v, "No file open     ${s.note}", 12.0, 4.0, width - 24.0, ink(th.dim), sans())
+        return
+    }
+    let caret = s.docs[n].caret
+    let l = line_of(s.docs[n], caret)
+    let picked = sel_to(s.docs[n]) - sel_from(s.docs[n])
+    let cursors = s.docs[n].extra.len()
+    let sel = if cursors > 0u64 { "${cursors + 1u64} cursors, " }
+        else if picked > 0u64 { "${picked} selected, " }
+        else { copy_str("") }
+    put(mut v, "${sel}Line ${l + 1u64}, Column ${column(s.docs[n].text, s.docs[n].lines[l], caret) + 1u64}     ${s.note}", 12.0, 4.0, width - 380.0, ink(th.dim), sans())
+    let ending = if s.docs[n].lines.len() > 1u64 && s.docs[n].lines[1u64] > 1u64 && s.docs[n].text.byte(s.docs[n].lines[1u64] - 2u64) == 13u8 { "CRLF" } else { "LF" }
+    put(mut v, "Tab Size: 4", width - 340.0, 4.0, 90.0, ink(th.dim), sans())
+    put(mut v, ending, width - 232.0, 4.0, 44.0, ink(th.dim), sans())
+    put(mut v, "UTF-8", width - 176.0, 4.0, 50.0, ink(th.dim), sans())
+    // The language, on a red chip.
+    let name = s.docs[n].lang.label()
+    let wide = v.measure_text(name, strong()) + 18.0
+    round_fill(mut v, width - wide - 8.0, 4.0, wide, STATUS_H - 7.0, 4.0, ink(BLOOD_RED))
+    put(mut v, name, width - wide + 1.0, 4.0, wide, ink(0xffffff), strong())
+}

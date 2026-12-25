@@ -1,0 +1,161 @@
+namespace aima
+
+// Find, find-in-files matching and bracket partners. Scans go through the SIMD byte finders.
+
+const MAX_FOUND: u64 = 200
+const SEARCH_BYTES: u64 = 67108864
+/// How far a bracket partner is looked for.
+const BRACKET_REACH: u64 = 20000
+
+pub struct Found {
+    pub path: str
+    pub line: u64
+    pub label: str
+}
+
+fn matches_at(t: str, at: u64, q: str) -> bool {
+    if at + q.len() > t.len() { return false }
+    let j: u64 = 0
+    while j < q.len() {
+        if t.byte(at + j) != q.byte(j) { return false }
+        j += 1u64
+    }
+    true
+}
+
+/// Select the next occurrence of `q` after the selection, wrapping once.
+fn find_next(mut d: Doc, q: str) -> bool {
+    let n = d.text.len()
+    if q.len() == 0u64 || q.len() > n { return false }
+    let start = sel_to(d)
+    let at = std.bytes.find(d.text, start, n, q)
+    if at >= n {
+        let upto = std.num.min(n, start + q.len())
+        at = std.bytes.find(d.text, 0u64, upto, q)
+        if at >= upto { return false }
+    }
+    d.anchor = at
+    d.caret = at + q.len()
+    true
+}
+
+/// Smart case: a query with a capital matches exactly, otherwise case is ignored.
+fn exact_case(q: str) -> bool {
+    let i: u64 = 0
+    while i < q.len() {
+        if q.byte(i) >= 'A' && q.byte(i) <= 'Z' { return true }
+        i += 1u64
+    }
+    false
+}
+
+fn found_at(t: str, at: u64, q: str, exact: bool) -> bool {
+    if at + q.len() > t.len() { return false }
+    let j: u64 = 0
+    while j < q.len() {
+        let a = t.byte(at + j)
+        let b = q.byte(j)
+        if a != b && (exact || lower(a) != lower(b)) { return false }
+        j += 1u64
+    }
+    true
+}
+
+/// First match of `q` starting in `[from, to)`, or `t.len()` when there is none.
+fn scan_from(t: str, from: u64, to: u64, q: str, exact: bool) -> u64 {
+    let a = q.byte(0u64)
+    let b = if !exact && a >= 'a' && a <= 'z' { a - 32u8 } else { a }
+    let i = from
+    while i < to {
+        // Jump straight to the next possible first byte.
+        i = std.bytes.find_byte2(t, i, to, a, b)
+        if i >= to { break }
+        if found_at(t, i, q, exact) { return i }
+        i += 1u64
+    }
+    t.len()
+}
+
+/// Select the match at or after `from` (before it when `back`), wrapping once.
+fn search(mut d: Doc, q: str, from: u64, back: bool) -> bool {
+    let n = d.text.len()
+    if q.len() == 0u64 || q.len() > n { return false }
+    let exact = exact_case(q)
+    let at = n
+    if back {
+        let k: u64 = 0
+        while k < n {
+            let p = (from + n - 1u64 - k) % n
+            if found_at(d.text, p, q, exact) { at = p; break }
+            k += 1u64
+        }
+    } else {
+        let start = std.num.min(from, n)
+        at = scan_from(d.text, start, n, q, exact)
+        if at >= n { at = scan_from(d.text, 0u64, start, q, exact) }
+    }
+    if at >= n { return false }
+    d.anchor = at
+    d.caret = at + q.len()
+    d.extra.clear()
+    true
+}
+
+/// Add the lines of `text` containing `q` (exact case) to `out`.
+fn search_text(path: str, text: str, q: str, mut out: Vec<Found>) {
+    let n = text.len()
+    if q.len() == 0u64 || q.len() > n { return }
+    let line: u64 = 0
+    let start: u64 = 0
+    let i: u64 = 0
+    while i < n && out.len() < MAX_FOUND {
+        let hit = std.bytes.find(text, i, n, q)
+        if hit >= n { break }
+        // Count the lines skipped on the way to the hit.
+        while start < hit {
+            let nl = std.bytes.find_byte(text, start, hit, 10u8)
+            if nl >= hit { break }
+            line += 1u64
+            start = nl + 1u64
+        }
+        let end = std.bytes.find_byte(text, hit, n, 10u8)
+        let a = start
+        while a < end && (text.byte(a) == 9u8 || text.byte(a) == 32u8) { a += 1u64 }
+        let b = std.num.min(end, a + 80u64)
+        while b > a && b < n && is_cont(text.byte(b)) { b -= 1u64 }
+        out.push(Found { path: copy_str(path), line, label: "${path}:${line + 1u64}   ${text[a..b]}" })
+        if end >= n { break }
+        line += 1u64
+        start = end + 1u64
+        i = start
+    }
+}
+
+/// The bracket next to the caret and its partner, as two byte offsets.
+fn bracket_pair(t: str, caret: u64) -> Option<Sel> {
+    let n = t.len()
+    for back in 0..2u64 {
+        if back > caret || caret - back >= n { continue }
+        let at = caret - back
+        let c = t.byte(at)
+        let forward = c == '(' || c == '[' || c == '{'
+        if !forward && c != ')' && c != ']' && c != '}' { continue }
+        let other: u8 = if c == '(' { ')' } else if c == '[' { ']' } else if c == '{' { '}' }
+            else if c == ')' { '(' } else if c == ']' { '[' } else { '{' }
+        let depth: u64 = 0
+        let i = at
+        let steps: u64 = 0
+        while steps < BRACKET_REACH {
+            if forward { i += 1u64; if i >= n { break } }
+            else { if i == 0u64 { break }; i -= 1u64 }
+            let d = t.byte(i)
+            if d == c { depth += 1u64 }
+            else if d == other {
+                if depth == 0u64 { return .Some(Sel { anchor: at, caret: i }) }
+                depth -= 1u64
+            }
+            steps += 1u64
+        }
+    }
+    .None
+}

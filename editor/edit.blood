@@ -1,0 +1,202 @@
+namespace aima
+
+// Typing helpers (auto-pairs, auto-indent) and line commands.
+
+// ---- brackets and quotes ----------------------------------------------------
+
+fn closer_of(c: u8) -> u8 {
+    if c == '(' { ')' } else if c == '[' { ']' } else if c == '{' { '}' }
+    else if c == '"' || c == '\'' || c == '`' { c } else { 0u8 }
+}
+
+fn is_closer(c: u8) -> bool { c == ')' || c == ']' || c == '}' || c == '"' || c == '\'' || c == '`' }
+
+fn pair_tail(c: u8) -> str {
+    if c == ')' { ")" } else if c == ']' { "]" } else if c == '}' { "}" }
+    else if c == '"' { "\"" } else if c == '\'' { "'" } else { "`" }
+}
+
+/// Typed text, pairing brackets and quotes the way Sublime does.
+fn typed(mut d: Doc, t: str) {
+    if t.len() != 1u64 || !d.extra.is_empty() { insert(mut d, t); return }
+    let c = t.byte(0u64)
+    let close = closer_of(c)
+    let a = sel_from(d)
+    let b = sel_to(d)
+    let next = if b < d.text.len() { d.text.byte(b) } else { 0u8 }
+    if a == b && is_closer(c) && next == c {
+        d.caret = a + 1u64
+        d.anchor = d.caret
+        return
+    }
+    if close == 0u8 { insert(mut d, t); return }
+    let out = copy_str(t)
+    if a < b {
+        out.push(d.text[a..b])
+        out.push(pair_tail(close))
+        edit(mut d, a, b, out)
+        d.anchor = a + 1u64
+        d.caret = b + 1u64
+        return
+    }
+    let room = next == 0u8 || next == 10u8 || next == 13u8 || next == 32u8 || next == 9u8 || next == ';' || next == ',' || is_closer(next)
+    let quote = close == c
+    if !room || (quote && a > 0u64 && is_word(d.text.byte(a - 1u64))) { insert(mut d, t); return }
+    out.push(pair_tail(close))
+    edit(mut d, a, a, out)
+    d.caret = a + 1u64
+    d.anchor = d.caret
+}
+
+/// The caret sits inside an empty pair, so Backspace takes both halves.
+fn in_empty_pair(d: Doc) -> bool {
+    let at = d.caret
+    at > 0u64 && at < d.text.len() && at == d.anchor && closer_of(d.text.byte(at - 1u64)) == d.text.byte(at) && d.text.byte(at) != 0u8
+}
+
+// ---- newline and deletion ---------------------------------------------------
+
+/// Enter keeps the current line's indentation.
+fn newline(mut d: Doc) {
+    let a = d.lines[line_of(d, sel_from(d))]
+    let i = a
+    while i < sel_from(d) && (d.text.byte(i) == 9u8 || d.text.byte(i) == 32u8) { i += 1u64 }
+    let ins = eol(d)
+    ins.push(d.text[a..i])
+    insert(mut d, ins)
+}
+
+/// Ctrl+Backspace (`back`) or Ctrl+Delete: take the selection, else a word.
+fn delete_word(mut d: Doc, back: bool) {
+    d.extra.clear()
+    if d.anchor != d.caret { insert(mut d, ""); return }
+    let at = d.caret
+    let to = if back { word_left(d.text, at) } else { word_right(d.text, at) }
+    if to != at { edit(mut d, std.num.min(at, to), std.num.max(at, to), "") }
+}
+
+// ---- line commands ----------------------------------------------------------
+
+/// First and last line the selection touches.
+fn block(d: Doc) -> Sel {
+    let a = line_of(d, sel_from(d))
+    let b = line_of(d, sel_to(d))
+    if b > a && d.lines[b] == sel_to(d) { b -= 1u64 }
+    Sel { anchor: a, caret: b }
+}
+
+/// Swap bytes `[a, b)` for `text` and leave them selected.
+fn put_block(mut d: Doc, a: u64, b: u64, text: str) {
+    edit(mut d, a, b, text)
+    d.extra.clear()
+    d.anchor = a
+    d.caret = a + text.len()
+}
+
+fn comment_prefix(l: Lang) -> str {
+    match l {
+        .Js | .Ts | .Jsx | .Tsx | .Go | .Rust | .C | .Java | .CSharp | .Php | .Dart | .Swift | .Kotlin | .Blood | .Json => "//"
+        .Python | .Shell | .Config | .Ruby | .PowerShell | .Docker => "#"
+        .Sql | .Lua => "--"
+        _ => ""
+    }
+}
+
+/// Comment the selected lines, or uncomment them if they all already are.
+fn toggle_comment(mut d: Doc) -> bool {
+    let p = comment_prefix(d.lang)
+    if p.len() == 0u64 { return false }
+    let blk = block(d)
+    let all = true
+    let l = blk.anchor
+    while l <= blk.caret {
+        let i = indent_of(d, l)
+        if i < line_end(d, l) && !matches_at(d.text, i, p) { all = false }
+        l += 1u64
+    }
+    let a = d.lines[blk.anchor]
+    let b = line_end(d, blk.caret)
+    let out = ""
+    let done = a
+    l = blk.anchor
+    while l <= blk.caret {
+        let i = indent_of(d, l)
+        if i < line_end(d, l) {
+            out.push(d.text[done..i])
+            done = i
+            if all {
+                done = i + p.len()
+                if done < line_end(d, l) && d.text.byte(done) == 32u8 { done += 1u64 }
+            } else {
+                out.push(p)
+                out.push(" ")
+            }
+        }
+        l += 1u64
+    }
+    out.push(d.text[done..b])
+    put_block(mut d, a, b, out)
+    true
+}
+
+fn indent(mut d: Doc, out_dent: bool) {
+    let blk = block(d)
+    let a = d.lines[blk.anchor]
+    let b = line_end(d, blk.caret)
+    let out = ""
+    let done = a
+    let l = blk.anchor
+    while l <= blk.caret {
+        let i = d.lines[l]
+        out.push(d.text[done..i])
+        done = i
+        if out_dent {
+            if i < b && d.text.byte(i) == 9u8 { done = i + 1u64 }
+            else {
+                while done < i + 4u64 && done < b && d.text.byte(done) == 32u8 { done += 1u64 }
+            }
+        } else if i < line_end(d, l) {
+            out.push("\t")
+        }
+        l += 1u64
+    }
+    out.push(d.text[done..b])
+    put_block(mut d, a, b, out)
+}
+
+fn duplicate(mut d: Doc) {
+    let blk = block(d)
+    let a = d.lines[blk.anchor]
+    let b = line_end(d, blk.caret)
+    let ins = eol(d)
+    ins.push(d.text[a..b])
+    let at = d.caret + ins.len()
+    edit(mut d, b, b, ins)
+    d.extra.clear()
+    d.caret = at
+    d.anchor = at
+}
+
+/// Swap the selected lines with the line above or below.
+fn move_lines(mut d: Doc, down: bool) {
+    let blk = block(d)
+    if down && blk.caret + 1u64 >= d.lines.len() { return }
+    if !down && blk.anchor == 0u64 { return }
+    let first = if down { blk.anchor } else { blk.anchor - 1u64 }
+    let last = if down { blk.caret + 1u64 } else { blk.caret }
+    // The first line of the lower part.
+    let cut = if down { blk.caret + 1u64 } else { blk.anchor }
+    let a = d.lines[first]
+    let b = line_end(d, last)
+    let upper = line_end(d, cut - 1u64)
+    let out = copy_str(d.text[d.lines[cut]..b])
+    out.push(eol(d))
+    out.push(d.text[a..upper])
+    let shift_down = b - d.lines[cut] + eol(d).len()
+    let anchor = if down { d.anchor + shift_down } else { d.anchor - (d.lines[blk.anchor] - a) }
+    let caret = if down { d.caret + shift_down } else { d.caret - (d.lines[blk.anchor] - a) }
+    edit(mut d, a, b, out)
+    d.extra.clear()
+    d.anchor = std.num.min(anchor, d.text.len())
+    d.caret = std.num.min(caret, d.text.len())
+}

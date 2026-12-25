@@ -1,0 +1,687 @@
+namespace aima
+
+/// Languages Aima recognises. JS/TS/Python/C/Rust and friends delegate to the first-party
+/// zero-allocation `syntax` lexer; Go and Markdown use the small scanners below.
+@derive(Copy, Eq) pub enum Lang {
+    Plain
+    Blood
+    Rust
+    Swift
+    Kotlin
+    Js
+    Ts
+    Jsx
+    Tsx
+    Python
+    Shell
+    Json
+    C
+    Sql
+    Config
+    Diff
+    Go
+    Markdown
+    Markup
+    Css
+    Java
+    CSharp
+    Php
+    PowerShell
+    Ruby
+    Lua
+    Docker
+    Dart
+}
+
+/// Visual token class. Mirrors `syntax.Tone` and adds Markdown-only classes.
+@derive(Copy, Eq) pub enum Tok {
+    Plain
+    Keyword
+    StringLit
+    Comment
+    Number
+    Type
+    Function
+    Property
+    Variable
+    Constant
+    Operator
+    Punctuation
+    Added
+    Deleted
+    Info
+    Heading
+    Bold
+    Italic
+    Code
+    Link
+    Quote
+    ListMarker
+    Muted
+}
+
+@derive(Copy) pub struct TokSpan {
+    pub start: u64
+    pub end: u64
+    pub tone: Tok
+}
+
+/// Cross-line lexer state. `syntax.Lexer` is 64 bytes; the Go and Markdown flags cover their
+/// tiny state machines. Copied per checkpoint, so one checkpoint every 64 lines is cheap.
+@derive(Copy) pub struct LexState {
+    pub syn: syntax.Lexer
+    pub go_block: bool = false
+    pub go_raw: bool = false
+    pub md_fence: bool = false
+    pub md_fence_char: u8 = 0u8
+    pub md_fence_len: u8 = 0u8
+    pub block: bool = false
+    pub in_tag: bool = false
+    pub depth: u8 = 0u8
+}
+
+pub fn Lang.from_name(name: str) -> Lang {
+    let dot: Option<u64> = last_dot(name)
+    let ext: str = match dot {
+        .Some(i) => name[i + 1u64..name.len()]
+        .None => match last_sep(name) {
+            .Some(p) => name[p + 1u64..name.len()]
+            .None => name
+        }
+    }
+    match ext {
+        "html" | "htm" | "xml" | "svg" | "vue" => .Markup
+        "css" | "scss" | "less" => .Css
+        "java" => .Java
+        "cs" => .CSharp
+        "php" => .Php
+        "ps1" | "psm1" | "psd1" => .PowerShell
+        "rb" | "Gemfile" | "Rakefile" => .Ruby
+        "lua" => .Lua
+        "Dockerfile" | "dockerfile" => .Docker
+        "dart" => .Dart
+        "js" | "mjs" | "cjs" => .Js
+        "ts" | "mts" | "cts" => .Ts
+        "jsx" => .Jsx
+        "tsx" => .Tsx
+        "go" => .Go
+        "md" | "markdown" | "mdown" | "mkd" => .Markdown
+        "rs" => .Rust
+        "py" | "py3" => .Python
+        "c" | "h" | "cc" | "cpp" | "cxx" | "hpp" | "hh" | "m" | "mm" => .C
+        "json" | "jsonc" => .Json
+        "sh" | "bash" | "zsh" | "ksh" => .Shell
+        "swift" => .Swift
+        "kt" | "kts" => .Kotlin
+        "sql" => .Sql
+        "yaml" | "yml" | "toml" | "ini" | "conf" | "cfg" => .Config
+        "diff" | "patch" => .Diff
+        "blood" => .Blood
+        "txt" | "text" | "log" | "" => .Plain
+        _ => .Plain
+    }
+}
+
+fn last_dot(name: str) -> Option<u64> {
+    let i = name.len()
+    let floor: u64 = match last_sep(name) {
+        .Some(p) => p + 1u64,
+        .None => 0u64
+    }
+    while i > floor {
+        i -= 1u64
+        if name.byte(i) == 46u8 { return .Some(i) }
+    }
+    .None
+}
+
+fn last_sep(name: str) -> Option<u64> {
+    let i = name.len()
+    while i > 0u64 {
+        i -= 1u64
+        let c = name.byte(i)
+        if c == 47u8 || c == 92u8 { return .Some(i) }
+    }
+    .None
+}
+
+pub fn Lang.label(l: Lang) -> str {
+    match l {
+        .Plain => "Plain Text"
+        .Blood => "Blood"
+        .Rust => "Rust"
+        .Swift => "Swift"
+        .Kotlin => "Kotlin"
+        .Js => "JavaScript"
+        .Ts => "TypeScript"
+        .Jsx => "JSX"
+        .Tsx => "TSX"
+        .Python => "Python"
+        .Shell => "Shell"
+        .Json => "JSON"
+        .C => "C / C++"
+        .Sql => "SQL"
+        .Config => "Config"
+        .Diff => "Diff"
+        .Go => "Go"
+        .Markdown => "Markdown"
+        .Markup => "HTML / XML"
+        .Css => "CSS"
+        .Java => "Java"
+        .CSharp => "C#"
+        .Php => "PHP"
+        .PowerShell => "PowerShell"
+        .Ruby => "Ruby"
+        .Lua => "Lua"
+        .Docker => "Dockerfile"
+        .Dart => "Dart"
+    }
+}
+
+/// Short badge text shown in the title bar.
+pub fn Lang.badge(l: Lang) -> str {
+    match l {
+        .Plain => "TXT"
+        .Blood => "BLOOD"
+        .Rust => "RS"
+        .Swift => "SWIFT"
+        .Kotlin => "KT"
+        .Js => "JS"
+        .Ts => "TS"
+        .Jsx => "JSX"
+        .Tsx => "TSX"
+        .Python => "PY"
+        .Shell => "SH"
+        .Json => "JSON"
+        .C => "C"
+        .Sql => "SQL"
+        .Config => "CFG"
+        .Diff => "DIFF"
+        .Go => "GO"
+        .Markdown => "MD"
+        .Markup => "HTML"
+        .Css => "CSS"
+        .Java => "JAVA"
+        .CSharp => "C#"
+        .Php => "PHP"
+        .PowerShell => "PS"
+        .Ruby => "RB"
+        .Lua => "LUA"
+        .Docker => "DOCK"
+        .Dart => "DART"
+    }
+}
+
+pub fn LexState.start(l: Lang) -> LexState {
+    let name: str = match l {
+        .Js => "js"
+        .Ts => "ts"
+        .Jsx => "jsx"
+        .Tsx => "tsx"
+        .Python => "python"
+        .Shell => "shell"
+        .Json => "json"
+        .C => "c"
+        .Sql => "sql"
+        .Config => "yaml"
+        .Diff => "diff"
+        .Blood => "blood"
+        .Rust => "rust"
+        .Swift => "swift"
+        .Kotlin => "kotlin"
+        _ => "plain"
+    }
+    LexState { syn: syntax.start(name) }
+}
+
+pub fn LexState.reset(mut st: LexState, l: Lang) {
+    st = LexState.start(l)
+}
+
+fn go_ident_start(c: u8) -> bool {
+    (c >= 65u8 && c <= 90u8) || (c >= 97u8 && c <= 122u8) || c == 95u8
+}
+
+fn go_ident(c: u8) -> bool {
+    go_ident_start(c) || (c >= 48u8 && c <= 57u8)
+}
+
+fn go_keyword(w: str) -> bool {
+    match w {
+        "break" | "case" | "chan" | "const" | "continue" | "default" | "defer" | "else" | "fallthrough" | "for" | "func" | "go" | "goto" | "if" | "import" | "interface" | "map" | "package" | "range" | "return" | "select" | "struct" | "switch" | "type" | "var" => true
+        _ => false
+    }
+}
+
+fn go_builtin(w: str) -> bool {
+    match w {
+        "any" | "bool" | "byte" | "comparable" | "complex64" | "complex128" | "error" | "float32" | "float64" | "int" | "int8" | "int16" | "int32" | "int64" | "rune" | "string" | "uint" | "uint8" | "uint16" | "uint32" | "uint64" | "uintptr" | "true" | "false" | "iota" | "nil" | "append" | "cap" | "clear" | "close" | "complex" | "copy" | "delete" | "imag" | "len" | "make" | "max" | "min" | "new" | "panic" | "print" | "println" | "real" | "recover" => true
+        _ => false
+    }
+}
+
+fn is_op(c: u8) -> bool {
+    c == 43u8 || c == 45u8 || c == 42u8 || c == 47u8 || c == 37u8 || c == 38u8 || c == 124u8 || c == 94u8 || c == 60u8 || c == 62u8 || c == 61u8 || c == 33u8 || c == 126u8
+}
+
+fn is_punct(c: u8) -> bool {
+    c == 40u8 || c == 41u8 || c == 123u8 || c == 125u8 || c == 91u8 || c == 93u8 || c == 44u8 || c == 59u8 || c == 58u8 || c == 46u8
+}
+
+/// Minimal Go lexer: keywords, builtins, functions (`name(`), strings/raw strings, comments,
+/// numbers, punctuation and operators. Zero allocation; appends to `out`.
+fn lex_go(mut st: LexState, line: str, mut out: Vec<TokSpan>) {
+    let n = line.len()
+    let i: u64 = 0
+    if st.go_raw {
+        let j: u64 = 0
+        let closed = false
+        while j < n {
+            if line.byte(j) == 96u8 {
+                out.push(TokSpan { start: 0, end: j + 1u64, tone: .StringLit })
+                st.go_raw = false
+                i = j + 1u64
+                closed = true
+                break
+            }
+            j += 1u64
+        }
+        if !closed {
+            out.push(TokSpan { start: 0, end: n, tone: .StringLit })
+            return
+        }
+    } else if st.go_block {
+        let j: u64 = 0
+        let closed = false
+        while j + 1u64 < n {
+            if line.byte(j) == 42u8 && line.byte(j + 1u64) == 47u8 {
+                out.push(TokSpan { start: 0, end: j + 2u64, tone: .Comment })
+                st.go_block = false
+                i = j + 2u64
+                closed = true
+                break
+            }
+            j += 1u64
+        }
+        if !closed {
+            out.push(TokSpan { start: 0, end: n, tone: .Comment })
+            return
+        }
+    }
+    while i < n {
+        let c = line.byte(i)
+        if c == 32u8 || c == 9u8 || c == 13u8 {
+            i += 1u64
+            continue
+        }
+        if c == 47u8 && i + 1u64 < n && line.byte(i + 1u64) == 47u8 {
+            out.push(TokSpan { start: i, end: n, tone: .Comment })
+            return
+        }
+        if c == 47u8 && i + 1u64 < n && line.byte(i + 1u64) == 42u8 {
+            let j = i + 2u64
+            let closed = false
+            while j + 1u64 < n {
+                if line.byte(j) == 42u8 && line.byte(j + 1u64) == 47u8 {
+                    j += 2u64
+                    closed = true
+                    break
+                }
+                j += 1u64
+            }
+            if !closed {
+                out.push(TokSpan { start: i, end: n, tone: .Comment })
+                st.go_block = true
+                return
+            }
+            out.push(TokSpan { start: i, end: j, tone: .Comment })
+            i = j
+            continue
+        }
+        if c == 34u8 || c == 39u8 {
+            let q = c
+            let j = i + 1u64
+            let closed = false
+            while j < n {
+                let d = line.byte(j)
+                if d == 92u8 {
+                    j += 2u64
+                    continue
+                }
+                j += 1u64
+                if d == q {
+                    closed = true
+                    break
+                }
+            }
+            if j > n { j = n }
+            out.push(TokSpan { start: i, end: j, tone: .StringLit })
+            i = j
+            if !closed && q == 34u8 { return }
+            continue
+        }
+        if c == 96u8 {
+            let j = i + 1u64
+            let closed = false
+            while j < n {
+                if line.byte(j) == 96u8 {
+                    j += 1u64
+                    closed = true
+                    break
+                }
+                j += 1u64
+            }
+            out.push(TokSpan { start: i, end: j, tone: .StringLit })
+            if !closed { st.go_raw = true }
+            i = j
+            continue
+        }
+        if c >= 48u8 && c <= 57u8 {
+            let j = i + 1u64
+            while j < n {
+                let d = line.byte(j)
+                if (d >= 48u8 && d <= 57u8) || (d >= 65u8 && d <= 90u8) || (d >= 97u8 && d <= 122u8) || d == 95u8 || d == 46u8 {
+                    j += 1u64
+                } else if (d == 43u8 || d == 45u8) && j > i {
+                    let p = line.byte(j - 1u64)
+                    if p == 101u8 || p == 69u8 || p == 112u8 || p == 80u8 { j += 1u64 } else { break }
+                } else {
+                    break
+                }
+            }
+            out.push(TokSpan { start: i, end: j, tone: .Number })
+            i = j
+            continue
+        }
+        if go_ident_start(c) {
+            let j = i + 1u64
+            while j < n && go_ident(line.byte(j)) { j += 1u64 }
+            let word = line[i..j]
+            let tone: Tok = if go_keyword(word) {
+                .Keyword
+            } else if go_builtin(word) {
+                .Type
+            } else {
+                let k = j
+                while k < n && (line.byte(k) == 32u8 || line.byte(k) == 9u8) { k += 1u64 }
+                if k < n && line.byte(k) == 40u8 { .Function } else { .Plain }
+            }
+            if !(tone is .Plain) {
+                out.push(TokSpan { start: i, end: j, tone })
+            }
+            i = j
+            continue
+        }
+        if is_op(c) {
+            let j = i + 1u64
+            while j < n && is_op(line.byte(j)) { j += 1u64 }
+            out.push(TokSpan { start: i, end: j, tone: .Operator })
+            i = j
+            continue
+        }
+        if is_punct(c) {
+            out.push(TokSpan { start: i, end: i + 1u64, tone: .Punctuation })
+            i += 1u64
+            continue
+        }
+        // Unknown byte (e.g. UTF-8 text): leave it to the default ink.
+        let j = i + 1u64
+        while j < n && (line.byte(j) & 0xC0u8) == 0x80u8 { j += 1u64 }
+        i = j
+    }
+}
+
+fn md_lead_spaces(line: str, cap: u64) -> u64 {
+    let i: u64 = 0
+    while i < line.len() && i < cap && line.byte(i) == 32u8 { i += 1u64 }
+    i
+}
+
+fn md_only_space(line: str, from: u64) -> bool {
+    let i = from
+    while i < line.len() {
+        let c = line.byte(i)
+        if c != 32u8 && c != 9u8 && c != 13u8 { return false }
+        i += 1u64
+    }
+    true
+}
+
+fn md_thematic(line: str, from: u64, n: u64) -> bool {
+    if from >= n { return false }
+    let first = line.byte(from)
+    if first != 45u8 && first != 42u8 && first != 95u8 { return false }
+    let count: u64 = 0
+    let i = from
+    while i < n {
+        let c = line.byte(i)
+        if c == first {
+            count += 1u64
+        } else if c != 32u8 && c != 9u8 {
+            return false
+        }
+        i += 1u64
+    }
+    count >= 3u64
+}
+
+fn md_find(line: str, from: u64, n: u64, byte: u8) -> Option<u64> {
+    let i = from
+    while i < n {
+        if line.byte(i) == byte { return .Some(i) }
+        i += 1u64
+    }
+    .None
+}
+
+fn md_find_double(line: str, from: u64, n: u64, byte: u8) -> Option<u64> {
+    let i = from
+    while i + 1u64 < n {
+        if line.byte(i) == byte && line.byte(i + 1u64) == byte { return .Some(i) }
+        i += 1u64
+    }
+    .None
+}
+
+fn md_push(mut out: Vec<TokSpan>, start: u64, end: u64, tone: Tok) {
+    if end > start { out.push(TokSpan { start, end, tone }) }
+}
+
+/// Inline Markdown from `from..n`: code spans, bold, italic, links, plain runs.
+fn md_inline(line: str, from: u64, n: u64, mut out: Vec<TokSpan>) {
+    let i = from
+    let run = from
+    while i < n {
+        let c = line.byte(i)
+        if c == 96u8 {
+            match md_find(line, i + 1u64, n, 96u8) {
+                .Some(j) => {
+                    md_push(mut out, run, i, .Plain)
+                    md_push(mut out, i, j + 1u64, .Code)
+                    i = j + 1u64
+                    run = i
+                    continue
+                }
+                .None => {}
+            }
+        } else if (c == 42u8 || c == 95u8) && i + 1u64 < n && line.byte(i + 1u64) == c {
+            match md_find_double(line, i + 2u64, n, c) {
+                .Some(j) => {
+                    md_push(mut out, run, i, .Plain)
+                    md_push(mut out, i, j + 2u64, .Bold)
+                    i = j + 2u64
+                    run = i
+                    continue
+                }
+                .None => {}
+            }
+        } else if c == 42u8 || c == 95u8 {
+            match md_find(line, i + 1u64, n, c) {
+                .Some(j) => {
+                    if j > i + 1u64 {
+                        md_push(mut out, run, i, .Plain)
+                        md_push(mut out, i, j + 1u64, .Italic)
+                        i = j + 1u64
+                        run = i
+                        continue
+                    }
+                }
+                .None => {}
+            }
+        } else if c == 91u8 || (c == 33u8 && i + 1u64 < n && line.byte(i + 1u64) == 91u8) {
+            let open = if c == 33u8 { i + 1u64 } else { i }
+            match md_find(line, open + 1u64, n, 93u8) {
+                .Some(close) => {
+                    if close + 1u64 < n && line.byte(close + 1u64) == 40u8 {
+                        match md_find(line, close + 2u64, n, 41u8) {
+                            .Some(paren) => {
+                                md_push(mut out, run, i, .Plain)
+                                md_push(mut out, i, close + 1u64, .Link)
+                                md_push(mut out, close + 1u64, paren + 1u64, .Muted)
+                                i = paren + 1u64
+                                run = i
+                                continue
+                            }
+                            .None => {}
+                        }
+                    }
+                }
+                .None => {}
+            }
+        } else if c == 60u8 {
+            match md_find(line, i + 1u64, n, 62u8) {
+                .Some(j) => {
+                    if j > i + 1u64 && (line.byte(i + 1u64) == 104u8 || line.byte(i + 1u64) == 109u8) {
+                        md_push(mut out, run, i, .Plain)
+                        md_push(mut out, i, j + 1u64, .Link)
+                        i = j + 1u64
+                        run = i
+                        continue
+                    }
+                }
+                .None => {}
+            }
+        }
+        i += 1u64
+    }
+    md_push(mut out, run, n, .Plain)
+}
+
+/// Minimal Markdown lexer: fenced code, ATX headings, blockquotes, list markers, rules, and
+/// inline code/bold/italic/links.
+fn lex_markdown(mut st: LexState, line: str, mut out: Vec<TokSpan>) {
+    let n = line.len()
+    if n == 0u64 { return }
+    if st.md_fence {
+        let lead = md_lead_spaces(line, 3u64)
+        let i = lead
+        let count: u64 = 0
+        while i < n && line.byte(i) == st.md_fence_char {
+            count += 1u64
+            i += 1u64
+        }
+        if count >= st.md_fence_len.to_u64() && md_only_space(line, i) {
+            md_push(mut out, 0u64, n, .Muted)
+            st.md_fence = false
+        } else {
+            md_push(mut out, 0u64, n, .Code)
+        }
+        return
+    }
+    let lead = md_lead_spaces(line, 3u64)
+    if lead < n {
+        let c = line.byte(lead)
+        if c == 96u8 || c == 126u8 {
+            let j = lead
+            while j < n && line.byte(j) == c { j += 1u64 }
+            let count = j - lead
+            if count >= 3u64 {
+                md_push(mut out, 0u64, n, .Muted)
+                st.md_fence = true
+                st.md_fence_char = c
+                st.md_fence_len = count.to_u8()
+                return
+            }
+        }
+        if c == 35u8 {
+            let j = lead
+            while j < n && line.byte(j) == 35u8 { j += 1u64 }
+            let count = j - lead
+            if count >= 1u64 && count <= 6u64 && (j == n || line.byte(j) == 32u8 || line.byte(j) == 9u8) {
+                md_push(mut out, 0u64, n, .Heading)
+                return
+            }
+        }
+        if c == 62u8 {
+            md_push(mut out, 0u64, lead, .Plain)
+            md_push(mut out, lead, lead + 1u64, .Quote)
+            md_inline(line, lead + 1u64, n, mut out)
+            return
+        }
+        if md_thematic(line, lead, n) {
+            md_push(mut out, 0u64, n, .Muted)
+            return
+        }
+        if (c == 45u8 || c == 42u8 || c == 43u8) && lead + 1u64 < n && (line.byte(lead + 1u64) == 32u8 || line.byte(lead + 1u64) == 9u8) {
+            md_push(mut out, 0u64, lead, .Plain)
+            md_push(mut out, lead, lead + 1u64, .ListMarker)
+            md_inline(line, lead + 1u64, n, mut out)
+            return
+        }
+        if c >= 48u8 && c <= 57u8 {
+            let j = lead
+            while j < n && line.byte(j) >= 48u8 && line.byte(j) <= 57u8 { j += 1u64 }
+            if j < n && (line.byte(j) == 46u8 || line.byte(j) == 41u8) && j + 1u64 < n && (line.byte(j + 1u64) == 32u8 || line.byte(j + 1u64) == 9u8) {
+                md_push(mut out, 0u64, lead, .Plain)
+                md_push(mut out, lead, j + 1u64, .ListMarker)
+                md_inline(line, j + 1u64, n, mut out)
+                return
+            }
+        }
+    }
+    md_inline(line, 0u64, n, mut out)
+}
+
+fn tone_of(t: syntax.Tone) -> Tok {
+    match t {
+        .Plain => .Plain
+        .Space => .Plain
+        .Keyword => .Keyword
+        .StringLit => .StringLit
+        .Comment => .Comment
+        .Number => .Number
+        .Type => .Type
+        .Function => .Function
+        .Property => .Property
+        .Parameter => .Variable
+        .Variable => .Variable
+        .Constant => .Constant
+        .Operator => .Operator
+        .Punctuation => .Punctuation
+        .Addition => .Added
+        .Deletion => .Deleted
+        .Info => .Info
+    }
+}
+
+/// Lex one line, advancing `st`, and append visual spans (whitespace and plain runs omitted)
+/// to `out`. `raw` is scratch for the shared `syntax` lexer.
+pub fn lex_line(mut st: LexState, l: Lang, line: str, mut out: Vec<TokSpan>, mut raw: Vec<syntax.Span>) {
+    out.clear()
+    match l {
+        .Go => lex_go(mut st, line, mut out)
+        .Markdown => lex_markdown(mut st, line, mut out)
+        .Plain => {}
+        .Markup => lex_markup(mut st, line, mut out)
+        .Css => lex_css(mut st, line, mut out)
+        .Java | .CSharp | .Php | .PowerShell | .Ruby | .Lua | .Docker | .Dart => lex_code(mut st, l, line, mut out)
+        _ => {
+            syntax.lex_line(mut st.syn, line, mut raw)
+            for sp in raw {
+                if sp.tone is .Space { continue }
+                if sp.tone is .Plain { continue }
+                out.push(TokSpan { start: sp.start, end: sp.end, tone: tone_of(sp.tone) })
+            }
+        }
+    }
+}

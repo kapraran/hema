@@ -1,0 +1,208 @@
+namespace aima
+
+// Disk, clipboard and window requests.
+
+const MAX_FILE: u64 = 67108864
+const MAX_INDEX: u64 = 4000
+
+fn open_path(mut s: State, path: str) needs { std.sys.Fs, std.sys.Clock } {
+    let timer = std.time.Timer.start()
+    try {
+        // Refuse a huge file before reading it.
+        if std.sys.Fs.lstat(path)?.len > MAX_FILE { s.note = copy_str("file is over 64 MB"); return }
+        let text = std.sys.Fs.read_text(path)?
+        if text.len() > MAX_FILE { s.note = copy_str("file is over 64 MB") }
+        else {
+            show_doc(mut s, path, move text)
+            let c = s.cur
+            let lh = line_h(s)
+            ensure_ckpts(mut s.docs[c], lh)
+            let us = timer.elapsed_ns() / 1000u64
+            s.note = "opened in ${us} us"
+        }
+    } catch {
+        std.sys.IoError { .. } => { s.note = "cannot open ${path}" }
+        std.Malformed { .. } => { s.note = "not a UTF-8 text file: ${path}" }
+    }
+}
+
+fn skipped(name: str) -> bool {
+    name == ".blood" || name == ".git" || name == ".aima-session" || name == "node_modules" || name == "target"
+}
+
+/// The entries of `dir` as sidebar rows: folders first.
+fn list_dir(dir: str, depth: u64, mut out: Vec<Node>) needs { std.sys.Fs } {
+    try {
+        let entries = std.sys.Fs.list(dir)?
+        for pass in 0..2u64 {
+            for e in entries {
+                let is_dir = e.kind is std.sys.FileKind.Dir
+                if is_dir != (pass == 0u64) || skipped(e.name) || out.len() >= 500u64 { continue }
+                let path = if dir == "." { copy_str(e.name) } else { "${dir}/${e.name}" }
+                out.push(Node { path: move path, name: copy_str(e.name), depth, dir: is_dir })
+            }
+        }
+    } catch {
+        std.sys.IoError { .. } => return
+    }
+}
+
+fn toggle_folder(mut s: State, row: u64) needs { std.sys.Fs } {
+    if row >= s.tree.len() { return }
+    let depth = s.tree[row].depth
+    let opening = !s.tree[row].open
+    s.tree[row].open = opening
+    let next: Vec<Node> = []
+    let k: u64 = 0
+    while k < s.tree.len() {
+        let n = Node {
+            path: copy_str(s.tree[k].path), name: copy_str(s.tree[k].name)
+            depth: s.tree[k].depth, dir: s.tree[k].dir, open: s.tree[k].open
+        }
+        next.push(move n)
+        if k == row {
+            if opening {
+                let p = copy_str(s.tree[row].path)
+                list_dir(p, depth + 1u64, mut next)
+            } else {
+                while k + 1u64 < s.tree.len() && s.tree[k + 1u64].depth > depth { k += 1u64 }
+            }
+        }
+        k += 1u64
+    }
+    s.tree = move next
+}
+
+/// Breadth-first file list for Ctrl+P.
+fn index_files(mut s: State) needs { std.sys.Fs } {
+    let dirs: Vec<str> = []
+    dirs.push(copy_str("."))
+    let k: u64 = 0
+    while k < dirs.len() && k < 400u64 && s.index.len() < MAX_INDEX {
+        let dir = copy_str(dirs[k])
+        let found: Vec<Node> = []
+        list_dir(dir, 0u64, mut found)
+        for n in found {
+            if n.dir { dirs.push(copy_str(n.path)) }
+            else if s.index.len() < MAX_INDEX { s.index.push(copy_str(n.path)) }
+        }
+        k += 1u64
+    }
+}
+
+fn save(mut s: State) needs { std.sys.Fs } {
+    let i = s.cur
+    if s.docs[i].path.len() == 0u64 { open_save_as(mut s); return }
+    try {
+        std.sys.write_text(s.docs[i].path, s.docs[i].text)?
+        s.docs[i].dirty = false
+        s.armed = 0u64
+        s.note = copy_str("saved")
+    } catch {
+        std.sys.IoError { .. } => { s.note = copy_str("save failed") }
+    }
+}
+
+/// Search the indexed files; unsaved tabs are searched as they are on screen.
+fn search_files(mut s: State) needs { std.sys.Fs, std.sys.Clock } {
+    let timer = std.time.Timer.start()
+    if s.index.is_empty() { index_files(mut s) }
+    s.found.clear()
+    s.hits.clear()
+    s.hit = 0u64
+    let bytes: u64 = 0
+    let k: u64 = 0
+    while k < s.index.len() && s.found.len() < MAX_FOUND && bytes < SEARCH_BYTES {
+        let path = copy_str(s.index[k])
+        let open = false
+        for d in s.docs {
+            if d.path == path { open = true; search_text(path, d.text, s.query, mut s.found) }
+        }
+        if !open && !is_binary(path) && !is_image(path) {
+            try {
+                let text = std.sys.Fs.read_text(path)?
+                bytes += text.len()
+                search_text(path, text, s.query, mut s.found)
+            } catch {
+                // A file that can't be read or isn't text has no matches to report.
+                std.sys.IoError { .. } => {}
+                std.Malformed { .. } => {}
+            }
+        }
+        k += 1u64
+    }
+    let j: u64 = 0
+    while j < s.found.len() { s.hits.push(j); j += 1u64 }
+    let ms = timer.elapsed_ns() / 1000000u64
+    let more = if bytes >= SEARCH_BYTES || s.found.len() >= MAX_FOUND { ", stopped at the limit" } else { "" }
+    s.note = "${s.found.len()} matches in ${ms} ms${more}"
+}
+
+/// Everything the first frame shows: color scheme, sidebar, last tabs and the file named on the
+/// command line. `main` runs it before the window opens, so no empty editor flashes up first.
+fn load_start(mut s: State) needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    load_theme(mut s)
+    list_dir(".", 0u64, mut s.tree)
+    let p = copy_str(s.open_next)
+    restore_session(mut s)
+    if p.len() > 0u64 { open_path(mut s, p) }
+    let c = s.cur
+    let lh = line_h(s)
+    ensure_ckpts(mut s.docs[c], lh)
+}
+
+/// Carry out whatever `update` asked of the outside world.
+fn perform(mut s: State, mut cmds: ui.Cmds<Msg>, host: u64) needs { std.sys.Fs, std.sys.Env, std.sys.Clock, ui.WindowHost } {
+    let want = s.request
+    s.request = .Nothing
+    let i = s.cur
+    if s.pointer != s.pointer_set && host != 0u64 {
+        let _ = ui.WindowHost.set_cursor(host, s.pointer.raw())
+        s.pointer_set = s.pointer
+    }
+    // The folder is scanned on first use so it never delays opening a file.
+    if s.mode == .Goto && s.index.is_empty() {
+        index_files(mut s)
+        refilter(mut s)
+    }
+    match want {
+        .Nothing => {}
+        .SaveTheme => save_theme(mut s)
+        // Focus needs the window; the files are already loaded (`load_start`).
+        .Start => cmds.focus(ui.key("frame").child("root").child("body").child("code"))
+        .OpenPick => {
+            let p = copy_str(s.open_next)
+            open_path(mut s, p)
+            let c = s.cur
+            if s.goto_line > 0u64 && s.docs[c].path == s.open_next { let l = s.goto_line - 1u64; jump(mut s, l) }
+            s.goto_line = 0u64
+        }
+        .Search => search_files(mut s)
+        .OpenFolder => { let row = s.folder_next; toggle_folder(mut s, row) }
+        .Save => save(mut s)
+        .Copy | .Cut => {
+            let a = sel_from(s.docs[i])
+            let b = sel_to(s.docs[i])
+            // With nothing selected, take the whole line.
+            if a == b {
+                let l = line_of(s.docs[i], a)
+                a = s.docs[i].lines[l]
+                b = if l + 1u64 < s.docs[i].lines.len() { s.docs[i].lines[l + 1u64] } else { s.docs[i].text.len() }
+            }
+            if a < b && ui.engine.host_clipboard_write(host, s.docs[i].text[a..b]) && want == .Cut {
+                edit(mut s.docs[i], a, b, "")
+                reveal(mut s)
+            }
+        }
+        .Paste => {
+            if ui.engine.host_clipboard_read(host) is .Some(t) {
+                if s.mode == .Edit { insert(mut s.docs[i], t); reveal(mut s) }
+                else { s.query.push(t); typed_query(mut s) }
+            }
+        }
+        .Quit => cmds.quit()
+    }
+    let c = s.cur
+    let lh = line_h(s)
+    ensure_ckpts(mut s.docs[c], lh)
+}

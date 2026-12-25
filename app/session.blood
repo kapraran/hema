@@ -1,0 +1,119 @@
+namespace aima
+
+// What is remembered between runs: the color scheme and the open tabs.
+
+/// Where the chosen color scheme is remembered.
+fn theme_file() -> str needs { std.sys.Env } {
+    if std.sys.Env.var("USERPROFILE") is .Some(home) { "${home}/.aima-theme" } else { copy_str(".aima-theme") }
+}
+
+fn load_theme(mut s: State) needs { std.sys.Fs, std.sys.Env } {
+    try {
+        let name = std.sys.Fs.read_text(theme_file())?
+        let k: u64 = 0
+        while k < THEME_COUNT {
+            if theme_name(k) == name { s.theme = k; s.kept = k }
+            k += 1u64
+        }
+    } catch {
+        // No saved choice yet, or an unreadable one: keep the default.
+        std.sys.IoError { .. } => return
+        std.Malformed { .. } => return
+    }
+}
+
+fn save_theme(mut s: State) needs { std.sys.Fs, std.sys.Env } {
+    try {
+        std.sys.write_text(theme_file(), theme_name(s.kept))?
+    } catch {
+        std.sys.IoError { .. } => { s.note = copy_str("could not remember the color scheme") }
+    }
+}
+
+/// Kept in the folder Aima is run in, so its relative paths stay true.
+const SESSION: str = ".aima-session"
+
+/// One line per saved tab: `*` for the current one, the caret, a tab, the path.
+fn session_text(s: State) -> str {
+    let out = ""
+    let k: u64 = 0
+    while k < s.docs.len() {
+        if s.docs[k].path.len() > 0u64 {
+            let mark = if k == s.cur { "*" } else { "" }
+            out.push("${mark}${s.docs[k].caret}\t${s.docs[k].path}\n")
+        }
+        k += 1u64
+    }
+    out
+}
+
+fn session_entries(text: str, mut out: Vec<Found>, mut current: u64) {
+    let a: u64 = 0
+    let i: u64 = 0
+    while i < text.len() && out.len() < 20u64 {
+        if text.byte(i) != 10u8 { i += 1u64; continue }
+        let p = a
+        let star = p < i && text.byte(p) == '*'
+        if star { p += 1u64 }
+        let caret: u64 = 0
+        while p < i && text.byte(p) >= '0' && text.byte(p) <= '9' && caret < 1000000000u64 {
+            caret = caret * 10u64 + (text.byte(p) - 48u8).to_u64()
+            p += 1u64
+        }
+        if p + 1u64 < i && text.byte(p) == 9u8 {
+            p += 1u64
+            if star { current = out.len() }
+            out.push(Found { path: copy_str(text[p..i]), line: caret, label: copy_str("") })
+        }
+        i += 1u64
+        a = i
+    }
+}
+
+fn save_session(mut s: State) needs { std.sys.Fs } {
+    let text = session_text(s)
+    // Nothing named is open: leave no file behind in a folder that had none.
+    if text.len() == 0u64 {
+        try { let _ = std.sys.Fs.read_text(SESSION)? } catch {
+            std.sys.IoError { .. } => return
+            std.Malformed { .. } => {}
+        }
+    }
+    try {
+        std.sys.write_text(SESSION, text)?
+    } catch {
+        // The window is already gone: all that is lost is which tabs to reopen.
+        std.sys.IoError { .. } => return
+    }
+}
+
+/// Reopen last time's tabs, carets where they were. Missing files are skipped.
+fn restore_session(mut s: State) needs { std.sys.Fs, std.sys.Clock } {
+    let entries: Vec<Found> = []
+    let current: u64 = 0
+    try {
+        let text = std.sys.Fs.read_text(SESSION)?
+        session_entries(text, mut entries, mut current)
+    } catch {
+        std.sys.IoError { .. } => return
+        std.Malformed { .. } => return
+    }
+    let shown: u64 = 0
+    let k: u64 = 0
+    while k < entries.len() {
+        let path = copy_str(entries[k].path)
+        open_path(mut s, path)
+        let i = s.cur
+        if s.docs[i].path == path {
+            let at = std.num.min(entries[k].line, s.docs[i].text.len())
+            while at > 0u64 && at < s.docs[i].text.len() && is_cont(s.docs[i].text.byte(at)) { at -= 1u64 }
+            s.docs[i].caret = at
+            s.docs[i].anchor = at
+            reveal(mut s)
+            if k == current { shown = i }
+        }
+        k += 1u64
+    }
+    if shown < s.docs.len() { s.cur = shown }
+    s.note = copy_str("")
+}

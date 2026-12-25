@@ -1,0 +1,140 @@
+namespace aima
+
+// The app's state, its messages and the fixed sizes of the window.
+
+const TAB_H: f32 = 36.0
+const STATUS_H: f32 = 24.0
+const SIDE_W: f32 = 230.0
+const MAP_W: f32 = 100.0
+const TAB_W: f32 = 180.0
+const LINE_H: f32 = 20.0
+const SIDE_ROW: f32 = 24.0
+const SIDE_HEAD: f32 = 30.0
+const GUTTER: f32 = 62.0
+const PAL_W: f32 = 560.0
+const PAL_ROW: f32 = 26.0
+/// Where the palette's rows start, below its input box.
+const PAL_HEAD: f32 = 44.0
+const PAL_SHOWN: u64 = 14
+const PAL_MAX: u64 = 12
+const MAP_ROW: f32 = 3.0
+
+/// `State.armed` when the thing waiting for a second press is quitting.
+const ARMED_QUIT: u64 = 18446744073709551615
+
+@derive(Copy, Eq) pub enum Mode { Edit, Goto, Find, Command, Replace, ReplaceWith, SaveAs, Search, Symbol }
+
+@derive(Copy, Eq) pub enum Request {
+    Nothing, Start, OpenPick, OpenFolder, Save, Copy, Cut, Paste, SaveTheme, Quit, Search
+}
+
+/// What the pointer is over: drives hover highlights and the cursor shape.
+@derive(Copy, Eq) pub enum Zone {
+    Nowhere
+    Code
+    Map
+    /// The palette panel, off its rows, and on one of them.
+    Panel
+    Row
+    Tab(u64)
+    Side(u64)
+}
+
+/// One row of the folder sidebar.
+pub struct Node {
+    path: str
+    name: str
+    depth: u64
+    dir: bool
+    open: bool = false
+}
+
+pub enum Msg {
+    Init
+    Window(f32, f32)
+    Typed(str)
+    Key(ui.KeyIn, ui.Mods)
+    Wheel(f32)
+    /// Ctrl+wheel: positive grows the text.
+    Zoom(f32)
+    HScroll(f32)
+    /// line, column, shift held, click count
+    Click(u64, u64, bool, u32)
+    Drag(u64, u64)
+    Release
+    Tab(u64)
+    CloseTab(u64)
+    Side(u64)
+    SideWheel(f32)
+    /// pointer y in the minimap, first line the minimap shows
+    MapDown(f32, u64)
+    MapDrag(f32)
+    Pick(u64)
+    Hover(u64)
+    /// The wheel over the palette: true moves the highlight down.
+    PalWheel(bool)
+    Over(Zone)
+    /// The window's close button.
+    CloseWindow
+}
+
+pub struct State {
+    docs: Vec<Doc> = []
+    cur: u64 = 0
+    tree: Vec<Node> = []
+    side_top: f32 = 0.0
+    side: bool = true
+    /// Every file below the folder, for Ctrl+P.
+    index: Vec<str> = []
+    mode: Mode = .Edit
+    query: str
+    hits: Vec<u64> = []
+    hit: u64 = 0
+    note: str
+    open_next: str
+    folder_next: u64 = 0
+    w: f32 = 1200.0
+    h: f32 = 760.0
+    /// The window opens hidden; `main` sets this once the first frame is painted.
+    revealed: bool = false
+    dragging: bool = false
+    map_grab: bool = false
+    grab_y: f32 = 0.0
+    grab_top: f32 = 0.0
+    /// Unsaved work waiting for a second press: 0 nothing, tab index + 1, or `ARMED_QUIT`.
+    armed: u64 = 0
+    /// Column Up and Down aim for, valid while the caret is still at `goal_at`.
+    goal_col: u64 = 0
+    goal_at: u64 = 18446744073709551615
+    zone: Zone = .Nowhere
+    /// Cursor shape wanted, and the one last handed to the window.
+    pointer: ui.PointerCursor = ui.PointerCursor.Default
+    pointer_set: ui.PointerCursor = ui.PointerCursor.Default
+    /// Scheme on screen, and the chosen one a preview falls back to.
+    theme: u64 = 0
+    kept: u64 = 0
+    /// Editor font size in points.
+    size: f32 = 13.0
+    wrap: bool = false
+    /// Line to jump to once the picked file is open (0 = none).
+    goto_line: u64 = 0
+    /// The text being replaced, while the replacement is typed.
+    needle: str = ""
+    found: Vec<Found> = []
+    symbols: Vec<Found> = []
+    /// Where the find box was opened, and whether its match is still only a preview.
+    origin: u64 = 0
+    fresh: bool = false
+    /// Tab completion: the candidates, which one is in the text, and where.
+    comp: Vec<str> = []
+    comp_at: u64 = 0
+    comp_from: u64 = 0
+    comp_end: u64 = 0
+    request: Request = .Nothing
+}
+
+pub fn new_state() -> State {
+    let s = State { query: "", note: "", open_next: "" }
+    s.docs.push(blank_doc())
+    s
+}

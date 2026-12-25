@@ -1,0 +1,37 @@
+namespace aima
+
+test "zoom is clamped and keeps the top line" {
+    let s = new_state()
+    let text = ""
+    for _ in 0..500u64 { text.push("x\n") }
+    show_doc(mut s, "a.js", move text)
+    update(mut s, .Wheel(200.0))
+    let line = s.docs[0u64].top / line_h(s)
+    update(mut s, .Zoom(3.0))
+    assert s.size == 16.0
+    assert std.f32.abs(s.docs[0u64].top / line_h(s) - line) < 0.01
+    update(mut s, .Zoom(-100.0))
+    assert s.size == 8.0
+}
+
+test "command palette previews a scheme, Escape restores, Enter keeps" {
+    let s = new_state()
+    update(mut s, .Key(ui.KeyIn.Char { ch: 80u32 }, ui.Mods { cmd: true, shift: true }))
+    assert s.mode == .Command
+    update(mut s, .Typed("dracula"))
+    assert theme_name(s.theme) == "Dracula"
+    update(mut s, .Key(ui.KeyIn.Escape, ui.Mods {}))
+    assert theme_name(s.theme) == "Blood"
+    update(mut s, .Key(ui.KeyIn.Char { ch: 80u32 }, ui.Mods { cmd: true, shift: true }))
+    update(mut s, .Typed("monokai"))
+    update(mut s, .Key(ui.KeyIn.Enter, ui.Mods {}))
+    assert theme_name(s.theme) == "Monokai"
+    assert s.kept == s.theme
+    assert s.mode == .Edit
+}
+
+test "every scheme has a name of its own" {
+    for i in 0..THEME_COUNT {
+        for j in 0..i { assert theme_name(i) != theme_name(j) }
+    }
+}

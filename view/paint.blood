@@ -1,0 +1,64 @@
+namespace aima
+
+// Painting primitives and the small helpers the painters share.
+
+/// The crimson of the accent lines, on every color scheme.
+const BLOOD_RED: u32 = 0xa8001d
+const BLOOD_WET: u32 = 0xe5133a
+
+fn ink(rgb: u32) -> ui.Color { ui.Color.from_rgb(rgb, 1.0) }
+fn tint(rgb: u32, alpha: f32) -> ui.Color { ui.Color.from_rgb(rgb, alpha) }
+
+fn sans() -> ui.Font { ui.Font.sized(12.5, ui.FACE_REGULAR) }
+fn mono() -> ui.Font { ui.Font.sized(13.0, ui.FACE_MONO) }
+fn strong() -> ui.Font { ui.Font.sized(11.0, ui.FACE_BOLD) }
+
+fn put(mut v: ui.View<Msg>, text: str, x: f32, y: f32, w: f32, color: ui.Color, font: ui.Font) {
+    let _ = v.paint_text(text, ui.PaintText { at: ui.Rect.new(x, y, w, LINE_H), color, font })
+}
+
+/// Editor text, at the zoomed size.
+fn code_put(mut v: ui.View<Msg>, s: State, text: str, x: f32, y: f32, w: f32, color: ui.Color) {
+    let font = ui.Font.sized(s.size, ui.FACE_MONO)
+    let _ = v.paint_text(text, ui.PaintText { at: ui.Rect.new(x, y, w, line_h(s)), color, font })
+}
+
+fn fill(mut v: ui.View<Msg>, x: f32, y: f32, w: f32, h: f32, color: ui.Color) {
+    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, y, w, h), fill: color })
+}
+
+fn round_fill(mut v: ui.View<Msg>, x: f32, y: f32, w: f32, h: f32, radius: f32, color: ui.Color) {
+    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, y, w, h), fill: color, radius })
+}
+
+fn base_name(path: str) -> str {
+    if path.len() == 0u64 { return copy_str("untitled") }
+    let i = path.len()
+    while i > 0u64 && path.byte(i - 1u64) != '/' && path.byte(i - 1u64) != 92u8 { i -= 1u64 }
+    copy_str(path[i..path.len()])
+}
+
+fn has_ext(name: str, ext: str) -> bool {
+    if name.len() < ext.len() { return false }
+    let from = name.len() - ext.len()
+    let i: u64 = 0
+    while i < ext.len() {
+        if lower(name.byte(from + i)) != ext.byte(i) { return false }
+        i += 1u64
+    }
+    true
+}
+
+fn is_binary(name: str) -> bool {
+    for e in [".exe", ".dll", ".lib", ".obj", ".o", ".a", ".so", ".bin", ".pdb", ".wasm", ".msi", ".zip", ".gz", ".7z", ".pack"] {
+        if has_ext(name, e) { return true }
+    }
+    false
+}
+
+fn is_image(name: str) -> bool {
+    for e in [".png", ".jpg", ".jpeg", ".gif", ".bmp", ".ico", ".webp"] {
+        if has_ext(name, e) { return true }
+    }
+    false
+}

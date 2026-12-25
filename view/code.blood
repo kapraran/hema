@@ -1,0 +1,211 @@
+namespace aima
+
+// The editor itself: one node that paints only the rows on screen.
+
+fn tone_ink(th: Theme, t: Tok) -> ui.Color {
+    match t {
+        .Keyword => ink(th.keyword)
+        .Heading | .Deleted => ink(th.op)
+        .StringLit | .Code | .Added => ink(th.string)
+        .Comment | .Quote | .Muted => ink(th.comment)
+        .Number | .Constant => ink(th.number)
+        .Type => ink(th.kind)
+        .Function | .Link => ink(th.func)
+        .Property | .Info => ink(th.prop)
+        .Operator | .ListMarker => ink(th.op)
+        .Punctuation => ink(th.punct)
+        .Italic => ink(th.keyword)
+        _ => ink(th.fg)
+    }
+}
+
+/// Paint `[a, b)` in one colour from column `col`, splitting at tabs and skipping what is scrolled
+/// away; nothing past column `limit` is walked. Returns the column reached, so a line is walked
+/// once however many spans it has.
+fn paint_run(mut v: ui.View<Msg>, s: State, cw: f32, left: u64, limit: u64, a: u64, b: u64, col: u64, y: f32, color: ui.Color) -> u64 {
+    let n = s.cur
+    let i = a
+    let at_col = col
+    while i < b && at_col < limit {
+        if s.docs[n].text.byte(i) == 9u8 {
+            at_col = (at_col / 4u64 + 1u64) * 4u64
+            i += 1u64
+            continue
+        }
+        let j = i
+        let chars: u64 = 0
+        while j < b && s.docs[n].text.byte(j) != 9u8 {
+            if !is_cont(s.docs[n].text.byte(j)) {
+                if at_col + chars >= limit { break }
+                chars += 1u64
+            }
+            j += 1u64
+        }
+        let from = i
+        let c = at_col
+        while c < left && from < j {
+            from = next_char(s.docs[n].text, from)
+            c += 1u64
+        }
+        if from < j {
+            let x = gutter(s) + (c - left).to_f32() * cw
+            // Slack keeps the last glyph from being elided on rounding.
+            code_put(mut v, s, s.docs[n].text[from..j], x, y, (at_col + chars - c).to_f32() * cw + 32.0, color)
+        }
+        at_col += chars
+        i = j
+    }
+    at_col
+}
+
+fn paint_selection(mut v: ui.View<Msg>, s: State, cw: f32, a: u64, row: Row, left: u64, y: f32, anchor: u64, caret: u64) {
+    let sa = std.num.min(anchor, caret)
+    let sb = std.num.max(anchor, caret)
+    if sa == sb || sa > row.end || sb <= row.start { return }
+    let n = s.cur
+    let c0 = column(s.docs[n].text, a, std.num.max(sa, row.start))
+    let past = sb > row.end && row.end == shown_end(s.docs[n], row.line)
+    let c1 = column(s.docs[n].text, a, std.num.min(sb, row.end)) + if past { 1u64 } else { 0u64 }
+    let v0 = std.num.max(c0, left)
+    if c1 > v0 { round_fill(mut v, gutter(s) + (v0 - left).to_f32() * cw, y, (c1 - v0).to_f32() * cw, line_h(s), 2.0, ink(theme(s.theme).sel)) }
+}
+
+/// Underline columns `[c0, c1)` of a row.
+fn paint_under(mut v: ui.View<Msg>, s: State, cw: f32, left: u64, c0: u64, c1: u64, y: f32) {
+    let v0 = std.num.max(c0, left)
+    if c1 > v0 { fill(mut v, gutter(s) + (v0 - left).to_f32() * cw, y + line_h(s) - 2.0, (c1 - v0).to_f32() * cw, 2.0, ink(theme(s.theme).accent)) }
+}
+
+fn paint_caret(mut v: ui.View<Msg>, s: State, cw: f32, a: u64, row: Row, left: u64, y: f32, at: u64) {
+    if at < row.start || at > row.end { return }
+    let n = s.cur
+    // The end of a wrapped row is the start of the next one.
+    if at == row.end && row.end != shown_end(s.docs[n], row.line) { return }
+    let col = column(s.docs[n].text, a, at)
+    if col < left { return }
+    let th = theme(s.theme)
+    let x = gutter(s) + (col - left).to_f32() * cw
+    round_fill(mut v, x - 2.0, y, 6.0, line_h(s), 3.0, tint(th.accent, 0.22))
+    fill(mut v, x, y + 1.0, 2.0, line_h(s) - 2.0, ink(th.accent))
+}
+
+fn paint_code(mut v: ui.View<Msg>, s: State, cw: f32) {
+    let th = theme(s.theme)
+    let n = s.cur
+    if s.docs[n].blank { paint_welcome(mut v, s); return }
+    let lh = line_h(s)
+    let gut = gutter(s)
+    if s.docs[n].ckpts.is_empty() { fill(mut v, gut, 2.0, 2.0, lh - 4.0, ink(th.accent)); return }
+    let top = s.docs[n].top
+    let first = (top / lh).to_u64()
+    let rows = visible_rows(s, first, page(s) + 2u64)
+    let k = std.num.min(first / STRIDE, s.docs[n].ckpts.len() - 1u64)
+    let st = s.docs[n].ckpts[k]
+    let out: Vec<TokSpan> = []
+    let raw: Vec<syntax.Span> = []
+    let l = k * STRIDE
+    while l < first && l < s.docs[n].lines.len() {
+        out.clear()
+        lex_line(mut st, s.docs[n].lang, s.docs[n].text[s.docs[n].lines[l]..shown_end(s.docs[n], l)], mut out, mut raw)
+        l += 1u64
+    }
+    let caret = s.docs[n].caret
+    let caret_line = line_of(s.docs[n], caret)
+    let plain = sel_from(s.docs[n]) == sel_to(s.docs[n])
+    let marks = bracket_pair(s.docs[n].text, caret)
+    let finding = s.mode == .Find && s.query.len() > 0u64
+    let exact = finding && exact_case(s.query)
+    let across = (code_w(s) / cw).to_u64() + 1u64
+    let number_right = gut - 14.0
+    let y = first.to_f32() * lh - top
+    for row in rows {
+        let a = s.docs[n].lines[row.line]
+        let b = shown_end(s.docs[n], row.line)
+        if row.start == a {
+            out.clear()
+            lex_line(mut st, s.docs[n].lang, s.docs[n].text[a..b], mut out, mut raw)
+        }
+        let start_col = column(s.docs[n].text, a, row.start)
+        let left = if s.wrap { start_col } else { s.docs[n].left }
+        let limit = left + across
+        if row.line == caret_line && plain {
+            fill(mut v, 0.0, y, code_w(s), lh, ink(th.line))
+            fill(mut v, 0.0, y, 3.0, lh, ink(BLOOD_WET))
+        }
+        paint_selection(mut v, s, cw, a, row, left, y, s.docs[n].anchor, caret)
+        for e in s.docs[n].extra { paint_selection(mut v, s, cw, a, row, left, y, e.anchor, e.caret) }
+        if row.start == a {
+            let wide = digits(row.line + 1u64).to_f32() * cw
+            code_put(mut v, s, "${row.line + 1u64}", number_right - wide, y + 1.0, wide + 10.0, ink(if row.line == caret_line { th.accent } else { th.dim }))
+        }
+        let done = row.start
+        let col = start_col
+        for span in out {
+            if col >= limit { break }
+            let from = std.num.max(a + span.start, row.start)
+            let to = std.num.min(a + span.end, row.end)
+            if from < done || to <= from { continue }
+            if from > done { col = paint_run(mut v, s, cw, left, limit, done, from, col, y + 1.0, ink(th.fg)) }
+            col = paint_run(mut v, s, cw, left, limit, from, to, col, y + 1.0, tone_ink(th, span.tone))
+            done = to
+        }
+        if done < row.end { let _ = paint_run(mut v, s, cw, left, limit, done, row.end, col, y + 1.0, ink(th.fg)) }
+        // Every other match on screen is underlined while the find box is open.
+        if finding {
+            let j = row.start
+            let at_col = start_col
+            while j < row.end && at_col < limit {
+                if found_at(s.docs[n].text, j, s.query, exact) {
+                    let end_col = column_from(s.docs[n].text, j, std.num.min(j + s.query.len(), row.end), at_col)
+                    paint_under(mut v, s, cw, left, at_col, end_col, y)
+                    at_col = end_col
+                    j += s.query.len()
+                } else {
+                    at_col = column_from(s.docs[n].text, j, j + 1u64, at_col)
+                    j += 1u64
+                }
+            }
+        }
+        if marks is .Some(m) {
+            for at in [m.anchor, m.caret] {
+                if at >= row.start && at < row.end {
+                    let c0 = column(s.docs[n].text, a, at)
+                    paint_under(mut v, s, cw, left, c0, c0 + 1u64, y)
+                }
+            }
+        }
+        paint_caret(mut v, s, cw, a, row, left, y, caret)
+        for e in s.docs[n].extra { paint_caret(mut v, s, cw, a, row, left, y, e.caret) }
+        y += lh
+    }
+    // A thin bar along the bottom, only while something on screen runs past the edge.
+    if !s.wrap {
+        let fit = text_cols(s)
+        let most = std.num.max(widest(s), s.docs[n].left + fit)
+        if most > fit {
+            let room = code_w(s) - gut - 8.0
+            let w = std.f32.max(room * fit.to_f32() / most.to_f32(), 30.0)
+            let x = gut + (room - w) * s.docs[n].left.to_f32() / (most - fit).to_f32()
+            round_fill(mut v, x, code_h(s) - 7.0, w, 5.0, 2.5, ink(th.sel))
+        }
+    }
+}
+
+/// Shown instead of an editor when nothing is open.
+fn paint_welcome(mut v: ui.View<Msg>, s: State) {
+    let th = theme(s.theme)
+    let x = std.f32.max(code_w(s) / 2.0 - 150.0, 16.0)
+    let y = std.f32.max(code_h(s) / 2.0 - 120.0, 16.0)
+    let _ = v.paint_text("AIMA", ui.PaintText { at: ui.Rect.new(x, y, 300.0, 60.0), color: ink(BLOOD_WET), font: ui.Font.sized(46.0, ui.FACE_BOLD) })
+    fill(mut v, x, y + 60.0, 123.0, 2.0, ink(BLOOD_RED))
+    put(mut v, "αίμα — a blood-fast editor", x, y + 76.0, 300.0, ink(th.dim), sans())
+    let keys = ["Ctrl+P", "Ctrl+N", "Ctrl+Shift+P", "Ctrl+Shift+F"]
+    let does = ["Open a file", "New file", "Commands and themes", "Find in files"]
+    for k in 0..4u64 {
+        let row = y + 112.0 + k.to_f32() * 28.0
+        round_fill(mut v, x, row - 2.0, 116.0, 22.0, 4.0, ink(th.line))
+        put(mut v, keys[k], x + 10.0, row, 110.0, ink(th.accent), mono())
+        put(mut v, does[k], x + 132.0, row, 200.0, ink(th.fg), sans())
+    }
+    put(mut v, "or click a file in the sidebar", x, y + 232.0, 300.0, ink(th.dim), sans())
+}

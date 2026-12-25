@@ -1,0 +1,115 @@
+namespace aima
+
+fn press(mut s: State, ch: u32) {
+    update(mut s, .Key(ui.KeyIn.Char { ch }, ui.Mods { cmd: true }))
+}
+
+test "typing over a selection, undo and redo keep the line index" {
+    let s = new_state()
+    show_doc(mut s, "a.js", "one\ntwo\nthree\n")
+    update(mut s, .Click(1u64, 0u64, false, 2u32))
+    update(mut s, .Typed("2\n2"))
+    assert s.docs[0u64].text == "one\n2\n2\nthree\n"
+    assert s.docs[0u64].lines.len() == 5u64
+    assert s.docs[0u64].lines[3u64] == 8u64
+    press(mut s, 122u32)
+    assert s.docs[0u64].text == "one\ntwo\nthree\n"
+    assert s.docs[0u64].lines.len() == 4u64
+    press(mut s, 121u32)
+    assert s.docs[0u64].lines[3u64] == 8u64
+}
+
+test "goto line and find move the selection" {
+    let s = new_state()
+    show_doc(mut s, "a.js", "aa\nbb\ncc bb\n")
+    press(mut s, 103u32)
+    update(mut s, .Typed("3"))
+    update(mut s, .Key(ui.KeyIn.Enter, ui.Mods {}))
+    assert s.docs[0u64].caret == 6u64
+    press(mut s, 102u32)
+    update(mut s, .Typed("bb"))
+    update(mut s, .Key(ui.KeyIn.Enter, ui.Mods {}))
+    assert s.docs[0u64].anchor == 9u64
+    assert s.docs[0u64].caret == 11u64
+}
+
+test "closing the last file leaves the empty screen, typing or Ctrl+N leaves it" {
+    let s = new_state()
+    assert s.docs[0u64].blank
+    press(mut s, 110u32)
+    assert !s.docs[0u64].blank && s.docs.len() == 1u64
+    update(mut s, .CloseTab(0u64))
+    assert s.docs[0u64].blank
+    update(mut s, .Typed("x"))
+    assert !s.docs[0u64].blank
+}
+
+test "discarding unsaved work takes two presses on the same tab" {
+    let s = new_state()
+    show_doc(mut s, "a.go", "a")
+    update(mut s, .Typed("1"))
+    show_doc(mut s, "b.md", "b")
+    update(mut s, .Typed("2"))
+    update(mut s, .CloseTab(0u64))
+    assert s.docs.len() == 2u64 && s.armed == 1u64
+    // A warning for one tab is no permission to drop another.
+    update(mut s, .CloseTab(1u64))
+    assert s.docs.len() == 2u64 && s.armed == 2u64
+    update(mut s, .CloseTab(1u64))
+    assert s.docs.len() == 1u64 && s.docs[0u64].path == "a.go"
+}
+
+test "closing the window with unsaved work asks once, and typing withdraws it" {
+    let s = new_state()
+    show_doc(mut s, "a.go", "a")
+    update(mut s, .Typed("1"))
+    update(mut s, .CloseWindow)
+    assert s.armed == ARMED_QUIT && !(s.request is .Quit)
+    update(mut s, .Typed("2"))
+    assert s.armed == 0u64
+    update(mut s, .CloseWindow)
+    assert !(s.request is .Quit)
+    update(mut s, .CloseWindow)
+    assert s.request is .Quit
+}
+
+test "Ctrl+Backspace takes a word" {
+    let s = new_state()
+    show_doc(mut s, "a.js", "one two")
+    update(mut s, .Click(0u64, 7u64, false, 1u32))
+    update(mut s, .Key(ui.KeyIn.Backspace, ui.Mods { cmd: true }))
+    assert s.docs[0u64].text == "one "
+}
+
+test "the column survives a short line, and Home has two stops" {
+    let s = new_state()
+    show_doc(mut s, "a.js", "abcdef\nab\n    cdef\n")
+    update(mut s, .Click(0u64, 5u64, false, 1u32))
+    update(mut s, .Key(ui.KeyIn.Down, ui.Mods {}))
+    assert s.docs[0u64].caret == 9u64
+    update(mut s, .Key(ui.KeyIn.Down, ui.Mods {}))
+    assert s.docs[0u64].caret == 15u64
+    update(mut s, .Key(ui.KeyIn.Home, ui.Mods {}))
+    assert s.docs[0u64].caret == 14u64
+    update(mut s, .Key(ui.KeyIn.Home, ui.Mods {}))
+    assert s.docs[0u64].caret == 10u64
+}
+
+test "a command holding the query as typed comes before looser matches" {
+    let s = new_state()
+    update(mut s, .Key(ui.KeyIn.Char { ch: 80u32 }, ui.Mods { cmd: true, shift: true }))
+    update(mut s, .Typed("color"))
+    assert command_name(s.hits[0u64]) == "Color Scheme: Blood"
+}
+
+test "tabs open, switch and close" {
+    let s = new_state()
+    show_doc(mut s, "a.go", "a")
+    show_doc(mut s, "b.md", "b")
+    assert s.docs.len() == 2u64
+    show_doc(mut s, "a.go", "a")
+    assert s.cur == 0u64
+    update(mut s, .CloseTab(0u64))
+    assert s.docs.len() == 1u64
+    assert s.docs[0u64].path == "b.md"
+}

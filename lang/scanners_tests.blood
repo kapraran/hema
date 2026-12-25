@@ -1,0 +1,24 @@
+namespace aima
+
+fn first_tone(l: Lang, line: str) -> Tok {
+    let st = LexState.start(l)
+    let out: Vec<TokSpan> = Vec.new()
+    let raw: Vec<syntax.Span> = Vec.new()
+    lex_line(mut st, l, line, mut out, mut raw)
+    if out.is_empty() { .Plain } else { out[0u64].tone }
+}
+
+test "added languages are detected and coloured" {
+    assert Lang.from_name("a/b/Dockerfile") == .Docker
+    assert Lang.from_name("index.html") == .Markup
+    assert first_tone(.Java, "class A {") == .Keyword
+    assert first_tone(.CSharp, "// x") == .Comment
+    assert first_tone(.Php, "$$a = 1;") == .Variable
+    assert first_tone(.PowerShell, "<# x #>") == .Comment
+    assert first_tone(.Ruby, "def f") == .Keyword
+    assert first_tone(.Lua, "-- x") == .Comment
+    assert first_tone(.Docker, "FROM alpine") == .Keyword
+    assert first_tone(.Dart, "'s'") == .StringLit
+    assert first_tone(.Css, "body {") == .Type
+    assert first_tone(.Markup, "<!-- c -->") == .Comment
+}

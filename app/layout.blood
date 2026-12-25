@@ -1,0 +1,145 @@
+namespace aima
+
+// Sizes derived from the state, word-wrapped rows and click mapping. Update and paint share
+// these, so both agree on where everything is.
+
+fn side_w(s: State) -> f32 { if s.side { SIDE_W } else { 0.0 } }
+fn line_h(s: State) -> f32 { std.f32.round(s.size * LINE_H / 13.0) }
+
+fn digits(n: u64) -> u64 {
+    let d: u64 = 1
+    let v = n
+    while v >= 10u64 { v /= 10u64; d += 1u64 }
+    d
+}
+
+/// Line-number column, widened once the file needs more digits.
+fn gutter(s: State) -> f32 {
+    let n = s.cur
+    let need = (digits(s.docs[n].lines.len()) + 3u64).to_f32() * s.size * 0.62
+    std.f32.round(std.f32.max(s.size * GUTTER / 13.0, need))
+}
+
+fn code_h(s: State) -> f32 { std.f32.max(s.h - TAB_H - STATUS_H, LINE_H) }
+fn code_w(s: State) -> f32 { std.f32.max(s.w - side_w(s) - MAP_W, 160.0) }
+fn page(s: State) -> u64 { (code_h(s) / line_h(s)).to_u64() }
+
+/// Columns that fit across the editor. An estimate, so update and paint agree.
+fn text_cols(s: State) -> u64 {
+    let w = std.f32.max(code_w(s) - gutter(s) - 16.0, 80.0)
+    (w / (s.size * 8.0 / 13.0)).to_u64()
+}
+
+// ---- palette ----------------------------------------------------------------
+
+/// Modes that list choices under the prompt and filter them while typing.
+fn lists(m: Mode) -> bool { m == .Goto || m == .Command || m == .Symbol }
+
+/// Rows the open palette lists.
+fn pal_rows(s: State) -> u64 {
+    if !lists(s.mode) && s.mode != .Search { return 0u64 }
+    if s.mode == .Goto && s.query.len() > 0u64 && s.query.byte(0u64) == ':' { return 0u64 }
+    std.num.min(s.hits.len(), PAL_SHOWN)
+}
+
+/// The first one in view.
+fn pal_first(s: State) -> u64 { if s.hit < PAL_SHOWN { 0u64 } else { s.hit + 1u64 - PAL_SHOWN } }
+
+fn pal_h(s: State) -> f32 { PAL_HEAD + 2.0 + pal_rows(s).to_f32() * PAL_ROW }
+
+/// Left edge of the palette inside the editor.
+fn pal_x(s: State) -> f32 { std.f32.max((code_w(s) - PAL_W) / 2.0, 0.0) }
+
+// ---- word wrap --------------------------------------------------------------
+
+/// One painted row: the bytes `[start, end)` of line `line`.
+@derive(Copy) pub struct Row {
+    pub line: u64
+    pub start: u64
+    pub end: u64
+}
+
+/// Where the row starting at `from` ends: after the last space that fits, else mid-word.
+/// `a` is the start of the line, which tab stops are measured from.
+fn wrap_end(t: str, a: u64, from: u64, b: u64, cols: u64) -> u64 {
+    let col = column(t, a, from)
+    let limit = col + std.num.max(cols, 8u64)
+    let i = from
+    let space = from
+    while i < b {
+        let c = t.byte(i)
+        if c == 9u8 { col = (col / 4u64 + 1u64) * 4u64 } else if !is_cont(c) { col += 1u64 }
+        if col > limit { return if space > from { space } else { i } }
+        i += 1u64
+        if c == 32u8 || c == 9u8 { space = i }
+    }
+    b
+}
+
+/// Up to `count` rows from line `first` of the current document.
+fn visible_rows(s: State, first: u64, count: u64) -> Vec<Row> {
+    let n = s.cur
+    let cols = text_cols(s)
+    let out: Vec<Row> = []
+    let l = first
+    while l < s.docs[n].lines.len() && out.len() < count {
+        let a = s.docs[n].lines[l]
+        let b = shown_end(s.docs[n], l)
+        let from = a
+        loop {
+            let to = if s.wrap { wrap_end(s.docs[n].text, a, from, b, cols) } else { b }
+            out.push(Row { line: l, start: from, end: to })
+            if to >= b || out.len() >= count { break }
+            from = to
+        }
+        l += 1u64
+    }
+    out
+}
+
+/// Wrapped rows line `l` takes up to byte `upto`.
+fn line_rows(s: State, l: u64, upto: u64) -> u64 {
+    let n = s.cur
+    let a = s.docs[n].lines[l]
+    let b = shown_end(s.docs[n], l)
+    let cols = text_cols(s)
+    let from = a
+    let rows: u64 = 1
+    loop {
+        let to = wrap_end(s.docs[n].text, a, from, b, cols)
+        if to >= b || upto < to { break }
+        from = to
+        rows += 1u64
+    }
+    rows
+}
+
+/// Turn a click in the wrapped view (line slot, column in the row) into (line, column).
+fn unwrap(s: State, slot: u64, col: u64) -> Sel {
+    let n = s.cur
+    let first = (s.docs[n].top / line_h(s)).to_u64()
+    let screen = if slot > first { slot - first } else { 0u64 }
+    let rows = visible_rows(s, first, screen + 1u64)
+    if rows.is_empty() { return Sel { anchor: slot, caret: col } }
+    let r = rows[rows.len() - 1u64]
+    let a = s.docs[n].lines[r.line]
+    let want = column(s.docs[n].text, a, r.start) + col
+    if r.end < shown_end(s.docs[n], r.line) {
+        let most = column(s.docs[n].text, a, r.end)
+        if want >= most && most > 0u64 { want = most - 1u64 }
+    }
+    Sel { anchor: r.line, caret: want }
+}
+
+/// Widest line on screen, in columns (only meaningful with wrap off).
+fn widest(s: State) -> u64 {
+    let n = s.cur
+    let first = (s.docs[n].top / line_h(s)).to_u64()
+    let most: u64 = 0
+    let l = first
+    while l < s.docs[n].lines.len() && l < first + page(s) + 1u64 {
+        most = std.num.max(most, column(s.docs[n].text, s.docs[n].lines[l], shown_end(s.docs[n], l)))
+        l += 1u64
+    }
+    most
+}

@@ -1,0 +1,108 @@
+# Aima — project context (agent handoff)
+
+This is a Blood package (`package.blood` + `.blood` files).
+Run `blood guide` for syntax/laws, `blood guide std` for typed stdlib signatures, and `blood guide list` for all topics.
+Run `blood check` and `blood test` after edits (both auto-sync disk).
+
+## What we are building (user goals, 2026-12-25)
+
+A simple, ultrafast Sublime Text alternative written in **Blood** (https://github.com/anomalyco/blood):
+
+- Open Markdown and programming-language files (at minimum **JS, Go, Markdown**; others via first-party `pkg/syntax`).
+- Minimal syntax highlighting, **no LSPs** for now.
+- **Millisecond-level loading** and no struggle on big files (virtualized rendering, lazy lexing, no per-line widgets).
+- A crimson **blood** look: dark red theme and accents. **No dripping or blood-drop decorations**: the user asked for
+  them to be removed.
+- Theme of the project: **PERF PERF PERF**. Every change should preserve O(visible) draw cost and fast open/scroll.
+- User is impatient: ship working, visible progress fast; avoid long detours.
+
+Project dir: `C:\Users\nikos\dev\blood\aima` (package name `aima`, entry `aima.main`).
+
+## Environment (Windows 10/11 x64, PowerShell 5.1, no pwsh)
+
+Every shell call needs this PATH prefix:
+
+```powershell
+$env:PATH = "$env:LOCALAPPDATA\Programs\Blood\bin;C:\Users\nikos\dev\blood\tools\llvm\LLVM\bin;$env:PATH"
+```
+
+- **Blood 0.0.22** installed at `%LOCALAPPDATA%\Programs\Blood\bin\blood.exe` (not in the user PATH).
+- **LLVM 23.1.7** extracted (no admin install) to `C:\Users\nikos\dev\blood\tools\llvm\LLVM\bin`.
+- Visual Studio Build Tools 18 + Windows SDK 10.0.26100; `blood build` finds them itself.
+- **Blood source checkout** (reference only): `C:\Users\nikos\dev\blood\blood`. Useful reads: `pkg/ui/view.blood`,
+  `pkg/ui/app/runner.blood`, `pkg/ui/app/sinks.blood`, `pkg/syntax/syntax.blood`, `skills/blood/SKILL.md`.
+
+Commands (from the project dir):
+
+```powershell
+blood check
+blood test
+blood lint
+blood bench                                   # frame, open, edit, find and lexer costs
+blood bench --save before.bench               # then later: blood bench --compare before.bench
+.\build.ps1                                   # release aima.exe, no console window
+.\aima.exe [file]
+```
+
+`build.ps1` fails with "native link failed ... errno 13" while `aima.exe` is running: close the window first, or
+pass `-Out other.exe`.
+
+## Layout
+
+Every file is `namespace aima`; folders are only for people. `*_tests.blood` sit next to what they test.
+
+| Where | What |
+|---|---|
+| `main.blood` | `main`, the window loop, the window title |
+| `app/` | `state` (State, Msg, sizes), `update` (the only place messages change state), `keys`, `tabs` (and discard confirmation), `palette`, `scroll`, `layout` (geometry, word wrap), `files` (`load_start`; `perform`: disk, clipboard, window), `session`, `snap` (the one FFI: no fade-in) |
+| `editor/` | `doc` (text, line index, lex checkpoints), `edit`, `cursors`, `find`, `symbols`, `complete` |
+| `lang/` | `highlight` (Lang, lex_line, Go and Markdown), `scanners` (other languages) |
+| `view/` | `draw` (layout and input), `paint` (primitives), `code` (editor and welcome), `tabs`, `sidebar`, `minimap`, `status`, `prompt`, `theme` |
+| `bench/` | `bench_tests` |
+
+## How it stays fast
+
+- **One node paints each region** (`v.paint_rect` / `v.paint_text`); no widgets per line. Only visible rows are walked.
+- `paint_run` carries the column along a row and stops at the right edge. Never call `column()` from the line start
+  once per token: that made a minified file take 146 ms a frame.
+- Lex state is checkpointed every `STRIDE` lines; a frame lexes from the nearest checkpoint.
+- Byte scans use `std.bytes.find`, `find_byte`, `find_byte2` (SIMD).
+- No animations and no timers: an idle window draws nothing. Hover sends a message only when the zone changes.
+- Longest known cost: `syntax.lex_line` is about 80 ns a byte, so a screen of 3600-byte lines takes about 6 ms.
+  Caching spans for visible lines would be the next step if that matters.
+
+## Launch: instant and without a flash (the user asked for this)
+
+- `main` runs `load_start` before the window exists, so the first frame already holds the file. Don't move loading back
+  into `.Init`: an empty welcome screen flashes up first.
+- The window opens hidden, paints, then `revealed` shows it. `r.wake_now()` is required: a hidden window gets no
+  events, and the first turn would otherwise sleep 2 s. `app/snap` turns off Windows' fade-in.
+- Measured 2026-12-25 (RTX 5060): first paint ~340 ms, was ~460 ms. ~280 ms of it is Blood's GPU setup, mostly the
+  driver creating the D3D12 device and queue (85-90% in a standalone harness); fonts, shaders and buffers are ~35 ms.
+  Going much lower needs a change in how Aima runs (e.g. staying resident), not faster app code.
+- Memory is ~54 MB, ~27 MB with software rendering (`BLOOD_UI_FORCE_WARP=1`), which is far too slow when maximized.
+  The GPU renderer stays.
+
+## Behaviour to keep
+
+- Unsaved work is never dropped on one press. `State.armed` names what was warned about (a tab, or quitting); typing,
+  any chord other than close/quit, and clicking elsewhere withdraw it. The window's X goes through `sh.on_close`.
+- The theme name is remembered in `%USERPROFILE%\.aima-theme`, the open tabs in `.aima-session` in the folder Aima
+  is run in. To try the app without touching the user's theme, start it with another `USERPROFILE`.
+- "Blood" is scheme 0 and the default.
+
+## Blood gotchas learned here
+
+- `let mut` is removed: write `let x = ...`; locals are mutable until borrowed. `str`/`Vec` grow with `s.push(x)`.
+- Parameters are read borrows: copy a `u64` into a local before changing it, or declare `mut x` and pass `mut x`.
+- Folders inside the package keep the parent namespace with no manifest.
+- `v.on_input` on containers: call after the container closes. A `Down` reply `.Send/.Take` captures the pointer and
+  focuses the node. The editor's focus path is `ui.key("frame").child("root").child("body").child("code")`.
+- `ui.app.Runner` (not `ui.app.run`) is used so `.Init` can be sent once the window is open.
+- `blood bench --compare` reports `CHECKSUM_MISMATCH` for benches returning their iteration count; that is only the
+  iteration count changing, not a failure.
+- Prefer file tools to write `.blood` files (PowerShell here-strings mangle `$` in Blood strings).
+
+## Finish gate
+
+`blood check` + `blood lint` + `blood test` + `blood bench` + `.\build.ps1`.

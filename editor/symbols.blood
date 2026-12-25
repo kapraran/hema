@@ -1,0 +1,43 @@
+namespace aima
+
+// Ctrl+R: declaration lines (headings in Markdown).
+
+fn starts(t: str, at: u64, end: u64, p: str) -> bool { at + p.len() <= end && matches_at(t, at, p) }
+
+fn declares(t: str, a: u64, end: u64) -> bool {
+    let i = a
+    loop {
+        let before = i
+        for m in ["pub ", "priv ", "export ", "default ", "async ", "static ", "public ", "private ", "protected ", "abstract ", "final ", "pure ", "local "] {
+            if starts(t, i, end, m) { i += m.len() }
+        }
+        if i == before { break }
+    }
+    for k in ["fn ", "func ", "function ", "def ", "class ", "struct ", "enum ", "interface ", "type ", "trait ", "impl ", "effect ", "module ", "namespace ", "test "] {
+        if starts(t, i, end, k) { return true }
+    }
+    // `const name = (args) => ...`
+    if starts(t, i, end, "const ") {
+        while i + 1u64 < end {
+            if t.byte(i) == '=' && t.byte(i + 1u64) == '>' { return true }
+            i += 1u64
+        }
+    }
+    false
+}
+
+fn scan_symbols(d: Doc, mut out: Vec<Found>) {
+    let l: u64 = 0
+    while l < d.lines.len() && out.len() < 5000u64 {
+        let a = d.lines[l]
+        let end = shown_end(d, l)
+        let i = indent_of(d, l)
+        let hit = if d.lang == .Markdown { i == a && i < end && d.text.byte(i) == '#' } else { declares(d.text, i, end) }
+        if hit {
+            let b = std.num.min(end, i + 80u64)
+            while b > i && b < end && is_cont(d.text.byte(b)) { b -= 1u64 }
+            out.push(Found { path: copy_str(""), line: l, label: copy_str(d.text[i..b]) })
+        }
+        l += 1u64
+    }
+}

@@ -1,0 +1,69 @@
+namespace aima
+
+fn opened(move text: str) -> State {
+    let s = new_state()
+    update(mut s, .Window(1200.0, 760.0))
+    show_doc(mut s, "a.js", move text)
+    s
+}
+
+fn ctrl(mut s: State, c: u32, shift: bool) { command(mut s, ui.KeyIn.Char { ch: c }, shift) }
+
+test "Ctrl+D adds cursors, typing changes them all, one undo restores" {
+    let s = opened("ab x ab x ab")
+    ctrl(mut s, 100u32, false)
+    ctrl(mut s, 100u32, false)
+    ctrl(mut s, 100u32, false)
+    update(mut s, .Typed("zz"))
+    update(mut s, .Typed("!"))
+    assert s.docs[0u64].text == "zz! x zz! x zz!"
+    undo(mut s.docs[0u64])
+    undo(mut s.docs[0u64])
+    assert s.docs[0u64].text == "ab x ab x ab"
+}
+
+test "replace all" {
+    let s = opened("a.a.a")
+    assert replace_all(mut s.docs[0u64], "a", "bb") == 3u64
+    assert s.docs[0u64].text == "bb.bb.bb"
+}
+
+test "comment, indent, duplicate and move lines" {
+    let s = opened("one\ntwo\nthree")
+    ctrl(mut s, 97u32, false)
+    ctrl(mut s, 47u32, false)
+    assert s.docs[0u64].text == "// one\n// two\n// three"
+    ctrl(mut s, 47u32, false)
+    assert s.docs[0u64].text == "one\ntwo\nthree"
+    indent(mut s.docs[0u64], false)
+    assert s.docs[0u64].text == "\tone\n\ttwo\n\tthree"
+    indent(mut s.docs[0u64], true)
+    s.docs[0u64].caret = 0u64
+    s.docs[0u64].anchor = 0u64
+    duplicate(mut s.docs[0u64])
+    assert s.docs[0u64].text == "one\none\ntwo\nthree"
+    move_lines(mut s.docs[0u64], true)
+    assert s.docs[0u64].text == "one\ntwo\none\nthree"
+    move_lines(mut s.docs[0u64], false)
+    assert s.docs[0u64].text == "one\none\ntwo\nthree"
+    assert s.docs[0u64].lines.len() == 4u64
+}
+
+test "word wrap breaks at spaces and clicks land in the wrapped row" {
+    let text = ""
+    for _ in 0..60u64 { text.push("word ") }
+    let s = opened(move text)
+    s.wrap = true
+    let rows = visible_rows(s, 0u64, 10u64)
+    assert rows.len() > 1u64
+    assert rows[1u64].start == rows[0u64].end && rows[1u64].start % 5u64 == 0u64
+    let at = unwrap(s, 1u64, 2u64)
+    assert at.anchor == 0u64 && at.caret == rows[1u64].start + 2u64
+}
+
+test "find in files lines" {
+    let found: Vec<Found> = []
+    search_text("f.js", "x\n  needle here needle\ny\nneedle", "needle", mut found)
+    assert found.len() == 2u64
+    assert found[0u64].line == 1u64 && found[1u64].line == 3u64
+}

@@ -1,0 +1,137 @@
+namespace aima
+
+// Selections: word and line picking, and multiple cursors.
+
+const MAX_CURSORS: u64 = 500
+
+/// A selection besides the primary one.
+@derive(Copy) pub struct Sel {
+    pub anchor: u64
+    pub caret: u64
+}
+
+fn word_left(t: str, at: u64) -> u64 {
+    let i = at
+    while i > 0u64 && !is_word(t.byte(i - 1u64)) { i -= 1u64 }
+    while i > 0u64 && is_word(t.byte(i - 1u64)) { i -= 1u64 }
+    i
+}
+
+fn word_right(t: str, at: u64) -> u64 {
+    let n = t.len()
+    let i = at
+    while i < n && !is_word(t.byte(i)) { i += 1u64 }
+    while i < n && is_word(t.byte(i)) { i += 1u64 }
+    i
+}
+
+fn select_word(mut d: Doc) {
+    let a = d.caret
+    let b = d.caret
+    while a > 0u64 && is_word(d.text.byte(a - 1u64)) { a -= 1u64 }
+    while b < d.text.len() && is_word(d.text.byte(b)) { b += 1u64 }
+    d.anchor = a
+    d.caret = b
+}
+
+fn select_line(mut d: Doc) {
+    let l = line_of(d, d.caret)
+    d.anchor = d.lines[line_of(d, sel_from(d))]
+    d.caret = if l + 1u64 < d.lines.len() { d.lines[l + 1u64] } else { d.text.len() }
+}
+
+/// Every selection as `[from, to)` pairs in text order, overlaps dropped.
+/// `back` widens an empty one by a character: -1 for Backspace, 1 for Delete.
+fn ranges(d: Doc, back: i32) -> Vec<Sel> {
+    let all: Vec<Sel> = []
+    let k: u64 = 0
+    while k <= d.extra.len() {
+        let c = if k == d.extra.len() { Sel { anchor: d.anchor, caret: d.caret } } else { d.extra[k] }
+        let a = std.num.min(c.anchor, c.caret)
+        let b = std.num.max(c.anchor, c.caret)
+        if a == b && back < 0i32 { a = prev_char(d.text, a) }
+        if a == b && back > 0i32 { b = next_char(d.text, b) }
+        all.push(Sel { anchor: a, caret: b })
+        let j = all.len() - 1u64
+        while j > 0u64 && all[j - 1u64].anchor > all[j].anchor {
+            all.swap(j - 1u64, j)
+            j -= 1u64
+        }
+        k += 1u64
+    }
+    let out: Vec<Sel> = []
+    let end: u64 = 0
+    for r in all {
+        if !out.is_empty() && r.anchor < end { continue }
+        end = r.caret
+        out.push(r)
+    }
+    out
+}
+
+/// Replace every range with `ins` as one edit (one undo step, one copy of the text).
+fn splice(mut d: Doc, rs: Vec<Sel>, ins: str) {
+    if rs.is_empty() { return }
+    let from = rs[0u64].anchor
+    let to = rs[rs.len() - 1u64].caret
+    let text = ""
+    let carets: Vec<u64> = []
+    let done = from
+    for r in rs {
+        text.push(d.text[done..r.anchor])
+        text.push(ins)
+        carets.push(from + text.len())
+        done = r.caret
+    }
+    edit(mut d, from, to, text)
+    d.extra.clear()
+    let last = carets.len() - 1u64
+    let k: u64 = 0
+    while k < last {
+        d.extra.push(Sel { anchor: carets[k], caret: carets[k] })
+        k += 1u64
+    }
+    d.caret = carets[last]
+    d.anchor = d.caret
+}
+
+/// Type over the selection.
+fn insert(mut d: Doc, ins: str) {
+    if !d.extra.is_empty() {
+        let rs = ranges(d, 0i32)
+        splice(mut d, rs, ins)
+        return
+    }
+    let a = sel_from(d)
+    let b = sel_to(d)
+    edit(mut d, a, b, ins)
+}
+
+/// Ctrl+D: select the word, then add the next occurrence as another cursor.
+fn add_next(mut d: Doc) {
+    if d.caret == d.anchor { select_word(mut d); return }
+    if d.extra.len() >= MAX_CURSORS { return }
+    let prior = Sel { anchor: d.anchor, caret: d.caret }
+    let q = copy_str(d.text[sel_from(d)..sel_to(d)])
+    if !find_next(mut d, q) { return }
+    let at = sel_from(d)
+    let taken = at == std.num.min(prior.anchor, prior.caret)
+    for e in d.extra { if std.num.min(e.anchor, e.caret) == at { taken = true } }
+    if taken { d.anchor = prior.anchor; d.caret = prior.caret; return }
+    d.extra.push(prior)
+}
+
+fn replace_all(mut d: Doc, q: str, with: str) -> u64 {
+    let n = d.text.len()
+    let found: Vec<Sel> = []
+    let i: u64 = 0
+    while q.len() > 0u64 && i + q.len() <= n {
+        let at = std.bytes.find(d.text, i, n, q)
+        if at >= n { break }
+        found.push(Sel { anchor: at, caret: at + q.len() })
+        i = at + q.len()
+    }
+    splice(mut d, found, with)
+    d.extra.clear()
+    found.len()
+}

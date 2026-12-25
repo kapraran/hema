@@ -1,0 +1,244 @@
+namespace aima
+
+// Line-at-a-time scanners for the languages the shared `syntax` lexer does not have.
+// Only spans that change colour are pushed; nothing allocates.
+
+fn has_at(line: str, i: u64, pat: str) -> bool {
+    if i + pat.len() > line.len() { return false }
+    let k: u64 = 0
+    while k < pat.len() {
+        if line.byte(i + k) != pat.byte(k) { return false }
+        k += 1u64
+    }
+    true
+}
+
+fn is_digit(c: u8) -> bool { c >= 48u8 && c <= 57u8 }
+
+/// Just past the quote that closes the string opened at `i`, or the line's end.
+fn string_end(line: str, i: u64) -> u64 {
+    let q = line.byte(i)
+    let j = i + 1u64
+    while j < line.len() {
+        let d = line.byte(j)
+        if d == 92u8 { j += 2u64; continue }
+        j += 1u64
+        if d == q { return j }
+    }
+    line.len()
+}
+
+/// Just past `close`, searching from `i`; `None` if the line ends first.
+fn close_at(line: str, i: u64, close: str) -> Option<u64> {
+    let j = i
+    while j + close.len() <= line.len() {
+        if has_at(line, j, close) { return .Some(j + close.len()) }
+        j += 1u64
+    }
+    .None
+}
+
+fn extra_keyword(l: Lang, w: str) -> bool {
+    match l {
+        .Java => match w {
+            "abstract" | "assert" | "break" | "case" | "catch" | "class" | "continue" | "default" | "do" | "else" | "enum" | "extends" | "final" | "finally" | "for" | "if" | "implements" | "import" | "instanceof" | "interface" | "new" | "package" | "private" | "protected" | "public" | "record" | "return" | "static" | "super" | "switch" | "synchronized" | "this" | "throw" | "throws" | "try" | "var" | "volatile" | "while" | "yield" | "true" | "false" | "null" => true
+            _ => false
+        }
+        .CSharp => match w {
+            "abstract" | "as" | "async" | "await" | "base" | "break" | "case" | "catch" | "class" | "const" | "continue" | "default" | "delegate" | "do" | "else" | "enum" | "event" | "explicit" | "finally" | "for" | "foreach" | "get" | "if" | "in" | "interface" | "internal" | "is" | "lock" | "namespace" | "new" | "out" | "override" | "private" | "protected" | "public" | "readonly" | "record" | "ref" | "return" | "sealed" | "set" | "static" | "struct" | "switch" | "this" | "throw" | "try" | "using" | "var" | "virtual" | "while" | "yield" | "true" | "false" | "null" => true
+            _ => false
+        }
+        .Php => match w {
+            "abstract" | "array" | "as" | "break" | "case" | "catch" | "class" | "const" | "continue" | "default" | "do" | "echo" | "else" | "elseif" | "extends" | "final" | "finally" | "fn" | "for" | "foreach" | "function" | "global" | "if" | "implements" | "include" | "interface" | "match" | "namespace" | "new" | "private" | "protected" | "public" | "require" | "return" | "static" | "switch" | "throw" | "trait" | "try" | "use" | "while" | "yield" | "true" | "false" | "null" => true
+            _ => false
+        }
+        .Dart => match w {
+            "abstract" | "as" | "async" | "await" | "break" | "case" | "catch" | "class" | "const" | "continue" | "default" | "do" | "else" | "enum" | "extends" | "final" | "finally" | "for" | "if" | "implements" | "import" | "in" | "is" | "late" | "mixin" | "new" | "required" | "return" | "static" | "super" | "switch" | "this" | "throw" | "try" | "var" | "void" | "while" | "with" | "yield" | "true" | "false" | "null" => true
+            _ => false
+        }
+        .PowerShell => match w {
+            "begin" | "break" | "catch" | "class" | "continue" | "do" | "else" | "elseif" | "end" | "exit" | "filter" | "finally" | "for" | "foreach" | "function" | "if" | "in" | "param" | "process" | "return" | "switch" | "throw" | "trap" | "try" | "until" | "while" => true
+            _ => false
+        }
+        .Ruby => match w {
+            "alias" | "and" | "begin" | "break" | "case" | "class" | "def" | "do" | "else" | "elsif" | "end" | "ensure" | "false" | "for" | "if" | "in" | "module" | "next" | "nil" | "not" | "or" | "redo" | "require" | "rescue" | "retry" | "return" | "self" | "super" | "then" | "true" | "undef" | "unless" | "until" | "when" | "while" | "yield" => true
+            _ => false
+        }
+        .Lua => match w {
+            "and" | "break" | "do" | "else" | "elseif" | "end" | "false" | "for" | "function" | "goto" | "if" | "in" | "local" | "nil" | "not" | "or" | "repeat" | "return" | "then" | "true" | "until" | "while" => true
+            _ => false
+        }
+        .Docker => match w {
+            "FROM" | "AS" | "RUN" | "CMD" | "LABEL" | "EXPOSE" | "ENV" | "ADD" | "COPY" | "ENTRYPOINT" | "VOLUME" | "USER" | "WORKDIR" | "ARG" | "ONBUILD" | "STOPSIGNAL" | "HEALTHCHECK" | "SHELL" => true
+            _ => false
+        }
+        _ => false
+    }
+}
+
+fn block_open(l: Lang) -> str {
+    match l {
+        .Java | .CSharp | .Php | .Dart => "/*"
+        .PowerShell => "<#"
+        .Lua => "--[["
+        _ => ""
+    }
+}
+
+fn block_close(l: Lang) -> str {
+    match l {
+        .PowerShell => "#>"
+        .Lua => "]]"
+        _ => "*/"
+    }
+}
+
+fn line_comment(l: Lang, line: str, i: u64) -> bool {
+    match l {
+        .Java | .CSharp | .Dart => has_at(line, i, "//")
+        .Php => has_at(line, i, "//") || has_at(line, i, "#")
+        .PowerShell | .Ruby | .Docker => has_at(line, i, "#")
+        .Lua => has_at(line, i, "--")
+        _ => false
+    }
+}
+
+/// Java, C#, PHP, Dart, PowerShell, Ruby, Lua and Dockerfile.
+fn lex_code(mut st: LexState, l: Lang, line: str, mut out: Vec<TokSpan>) {
+    let n = line.len()
+    let i: u64 = 0
+    if st.block {
+        match close_at(line, 0u64, block_close(l)) {
+            .Some(j) => { out.push(TokSpan { start: 0u64, end: j, tone: .Comment }); st.block = false; i = j }
+            .None => { out.push(TokSpan { start: 0u64, end: n, tone: .Comment }); return }
+        }
+    }
+    let open = block_open(l)
+    while i < n {
+        let c = line.byte(i)
+        if open.len() > 0u64 && has_at(line, i, open) {
+            match close_at(line, i + open.len(), block_close(l)) {
+                .Some(j) => { out.push(TokSpan { start: i, end: j, tone: .Comment }); i = j; continue }
+                .None => { out.push(TokSpan { start: i, end: n, tone: .Comment }); st.block = true; return }
+            }
+        }
+        if line_comment(l, line, i) { out.push(TokSpan { start: i, end: n, tone: .Comment }); return }
+        if c == 34u8 || c == 39u8 {
+            let j = string_end(line, i)
+            out.push(TokSpan { start: i, end: j, tone: .StringLit })
+            i = j
+        } else if is_digit(c) {
+            let j = i + 1u64
+            while j < n && (go_ident(line.byte(j)) || line.byte(j) == 46u8) { j += 1u64 }
+            out.push(TokSpan { start: i, end: j, tone: .Number })
+            i = j
+        } else if go_ident_start(c) || (c == 36u8 && (l == .Php || l == .PowerShell)) {
+            let j = i + 1u64
+            while j < n && go_ident(line.byte(j)) { j += 1u64 }
+            let tone: Tok = if c == 36u8 { .Variable }
+                else if extra_keyword(l, line[i..j]) { .Keyword }
+                else if j < n && line.byte(j) == 40u8 { .Function }
+                else if c >= 65u8 && c <= 90u8 { .Type }
+                else { .Plain }
+            if !(tone is .Plain) { out.push(TokSpan { start: i, end: j, tone }) }
+            i = j
+        } else {
+            if is_op(c) { out.push(TokSpan { start: i, end: i + 1u64, tone: .Operator }) }
+            else if is_punct(c) { out.push(TokSpan { start: i, end: i + 1u64, tone: .Punctuation }) }
+            i += 1u64
+        }
+    }
+}
+
+fn name_byte(c: u8) -> bool { go_ident(c) || c == 45u8 || c == 58u8 }
+
+/// HTML, XML and SVG. `st.in_tag` carries a tag that runs over several lines.
+fn lex_markup(mut st: LexState, line: str, mut out: Vec<TokSpan>) {
+    let n = line.len()
+    let i: u64 = 0
+    while i < n {
+        if st.block {
+            match close_at(line, i, "-->") {
+                .Some(j) => { out.push(TokSpan { start: i, end: j, tone: .Comment }); st.block = false; i = j }
+                .None => { out.push(TokSpan { start: i, end: n, tone: .Comment }); return }
+            }
+            continue
+        }
+        let c = line.byte(i)
+        if !st.in_tag {
+            if has_at(line, i, "<!--") {
+                st.block = true
+            } else if c == 60u8 {
+                let j = i + 1u64
+                if j < n && (line.byte(j) == 47u8 || line.byte(j) == 33u8) { j += 1u64 }
+                out.push(TokSpan { start: i, end: j, tone: .Punctuation })
+                let k = j
+                while k < n && name_byte(line.byte(k)) { k += 1u64 }
+                if k > j { out.push(TokSpan { start: j, end: k, tone: .Keyword }); st.in_tag = true }
+                i = k
+            } else {
+                i += 1u64
+            }
+        } else if c == 62u8 {
+            out.push(TokSpan { start: i, end: i + 1u64, tone: .Punctuation })
+            st.in_tag = false
+            i += 1u64
+        } else if c == 34u8 || c == 39u8 {
+            let j = string_end(line, i)
+            out.push(TokSpan { start: i, end: j, tone: .StringLit })
+            i = j
+        } else if name_byte(c) {
+            let j = i + 1u64
+            while j < n && name_byte(line.byte(j)) { j += 1u64 }
+            out.push(TokSpan { start: i, end: j, tone: .Property })
+            i = j
+        } else {
+            i += 1u64
+        }
+    }
+}
+
+/// CSS and SCSS. `st.depth` tells selectors (outside braces) from properties (inside).
+fn lex_css(mut st: LexState, line: str, mut out: Vec<TokSpan>) {
+    let n = line.len()
+    let i: u64 = 0
+    let value = false
+    while i < n {
+        if st.block {
+            match close_at(line, i, "*/") {
+                .Some(j) => { out.push(TokSpan { start: i, end: j, tone: .Comment }); st.block = false; i = j }
+                .None => { out.push(TokSpan { start: i, end: n, tone: .Comment }); return }
+            }
+            continue
+        }
+        let c = line.byte(i)
+        if has_at(line, i, "/*") {
+            st.block = true
+        } else if c == 34u8 || c == 39u8 {
+            let j = string_end(line, i)
+            out.push(TokSpan { start: i, end: j, tone: .StringLit })
+            i = j
+        } else if is_digit(c) || (c == 35u8 && value) {
+            let j = i + 1u64
+            while j < n && (go_ident(line.byte(j)) || line.byte(j) == 46u8 || line.byte(j) == 37u8) { j += 1u64 }
+            out.push(TokSpan { start: i, end: j, tone: .Number })
+            i = j
+        } else if go_ident_start(c) || c == 45u8 || c == 64u8 {
+            let j = i + 1u64
+            while j < n && (go_ident(line.byte(j)) || line.byte(j) == 45u8) { j += 1u64 }
+            let tone: Tok = if c == 64u8 { .Keyword }
+                else if value { .Constant }
+                else if st.depth > 0u8 { .Property }
+                else { .Type }
+            out.push(TokSpan { start: i, end: j, tone })
+            i = j
+        } else {
+            if c == 123u8 { if st.depth < 250u8 { st.depth += 1u8 }; value = false }
+            else if c == 125u8 { if st.depth > 0u8 { st.depth -= 1u8 }; value = false }
+            else if c == 59u8 { value = false }
+            else if c == 58u8 && st.depth > 0u8 { value = true }
+            if is_punct(c) { out.push(TokSpan { start: i, end: i + 1u64, tone: .Punctuation }) }
+            i += 1u64
+        }
+    }
+}
