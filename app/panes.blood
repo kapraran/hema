@@ -1,4 +1,4 @@
-namespace aima
+namespace hema
 
 // Split panes (2-3 side-by-side columns), each with its own tab strip and scroll state.
 // When `s.panes` is empty, the editor is in single-pane mode using `s.cur` and the top bar.

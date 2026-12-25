@@ -1,4 +1,4 @@
-namespace aima
+namespace hema
 
 // Sizes derived from the state, word-wrapped rows and click mapping. Update and paint share
 // these, so both agree on where everything is.

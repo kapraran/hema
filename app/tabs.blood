@@ -1,4 +1,4 @@
-namespace aima
+namespace hema
 
 // Opening and closing tabs, and never dropping unsaved work on a single press.
 

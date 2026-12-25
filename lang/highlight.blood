@@ -1,6 +1,6 @@
-namespace aima
+namespace hema
 
-/// Languages Aima recognises. JS/TS/Python/C/Rust and friends delegate to the first-party
+/// Languages Hema recognises. JS/TS/Python/C/Rust and friends delegate to the first-party
 /// zero-allocation `syntax` lexer; Go and Markdown use the small scanners below.
 @derive(Copy, Eq) pub enum Lang {
     Plain

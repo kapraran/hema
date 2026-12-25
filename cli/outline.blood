@@ -1,6 +1,6 @@
-namespace aima
+namespace hema
 
-// Structural outlines and token-budgeted repo maps (`aima outline`, `aima map`).
+// Structural outlines and token-budgeted repo maps (`hema outline`, `hema map`).
 // Reuses `declares` and computes inclusive symbol line ranges in one fast pass.
 
 pub struct SymSpan {
@@ -256,10 +256,10 @@ fn format_outline(path: str, d: Doc, mut out: std.bytes.Bytes) {
     }
 }
 
-/// `aima outline <file>...`
+/// `hema outline <file>...`
 fn cli_outline(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
     if args.len() < 2u64 {
-        std.sys.Stdio.eprintln("usage: aima outline <file>...")
+        std.sys.Stdio.eprintln("usage: hema outline <file>...")
         return 2u8
     }
     let out = std.bytes.Bytes.with_capacity(4096u64)
@@ -280,7 +280,7 @@ fn cli_outline(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
     if ok { 0u8 } else { 1u8 }
 }
 
-/// `aima map [dir] [--budget N]` (budget in approximate tokens; 1 token ~= 4 bytes).
+/// `hema map [dir] [--budget N]` (budget in approximate tokens; 1 token ~= 4 bytes).
 fn cli_map(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
     let root = copy_str(".")
     let budget_tokens: u64 = 2000

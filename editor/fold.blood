@@ -1,4 +1,4 @@
-namespace aima
+namespace hema
 
 // Code folding: sorted non-overlapping folded line ranges per document,
 // reusing `cli/outline` brace/indent/Markdown span detection.

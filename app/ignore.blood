@@ -1,4 +1,4 @@
-namespace aima
+namespace hema
 
 // `.gitignore` parsing and matching for the sidebar, Ctrl+P index, and Find in Files.
 

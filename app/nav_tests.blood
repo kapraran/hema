@@ -1,4 +1,4 @@
-namespace aima
+namespace hema
 
 test "find_defs_in_text locates functions and methods and skips non-matching files" {
     let text = "fn helper() {}\npub struct Foo {\n    x: u64\n}\nfn Foo.bar() -> u64 { 1 }\n"

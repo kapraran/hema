@@ -1,4 +1,4 @@
-namespace aima
+namespace hema
 
 fn doc_of(move text: str) -> State {
     let s = new_state()

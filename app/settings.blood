@@ -1,7 +1,7 @@
-namespace aima
+namespace hema
 
-// The user's settings: `.aima.json` in the home folder. It is JSON with comments and trailing
-// commas (JSONC). Aima only ever changes the theme in it, and leaves every other byte alone.
+// The user's settings: `.hema.json` in the home folder. It is JSON with comments and trailing
+// commas (JSONC). Hema only ever changes the theme in it, and leaves every other byte alone.
 // Names are flat and dotted: `ui.` is the window around the text, `editor.` the text itself.
 
 pub struct Settings {
@@ -18,7 +18,7 @@ fn home_file(name: str) -> str needs { std.sys.Env } {
     if std.sys.Env.var("USERPROFILE") is .Some(home) { "${slashes(home)}/${name}" } else { copy_str(name) }
 }
 
-fn settings_file() -> str needs { std.sys.Env } { home_file(".aima.json") }
+fn settings_file() -> str needs { std.sys.Env } { home_file(".hema.json") }
 
 // ---- comments ---------------------------------------------------------------
 
@@ -95,7 +95,7 @@ fn read_settings(text: str, mut out: Settings) -> str {
             let line: u64 = 1
             let i: u64 = 0
             while i < at && i < json.len() { if json.byte(i) == 10u8 { line += 1u64 }; i += 1u64 }
-            "settings not used: something is wrong on line ${line} of .aima.json"
+            "settings not used: something is wrong on line ${line} of .hema.json"
         }
     }
 }
@@ -133,7 +133,7 @@ fn set_wrap(mut s: State, on: bool) {
     reveal(mut s)
 }
 
-/// Read the settings file, or the theme an older Aima remembered when there is none.
+/// Read the settings file, or the theme an older Hema remembered when there is none.
 fn load_settings(mut s: State) needs { std.sys.Fs, std.sys.Env } {
     let set = Settings {}
     try {
@@ -142,12 +142,12 @@ fn load_settings(mut s: State) needs { std.sys.Fs, std.sys.Env } {
         if wrong.len() > 0u64 { s.note = move wrong; return }
     } catch {
         std.sys.IoError { .. } => {
-            try { set.theme = std.sys.Fs.read_text(home_file(".aima-theme"))? } catch {
+            try { set.theme = std.sys.Fs.read_text(home_file(".hema-theme"))? } catch {
                 std.sys.IoError { .. } => {}
                 std.Malformed { .. } => {}
             }
         }
-        std.Malformed { .. } => { s.note = copy_str("settings not used: .aima.json is not UTF-8 text"); return }
+        std.Malformed { .. } => { s.note = copy_str("settings not used: .hema.json is not UTF-8 text"); return }
     }
     use_settings(mut s, move set)
 }
@@ -159,7 +159,7 @@ fn settings_text(s: State) -> str {
     let quarter = (s.size * 4.0 + 0.5).to_u64()
     let part = match quarter % 4u64 { 0u64 => "", 1u64 => ".25", 2u64 => ".5", _ => ".75" }
     "{
-  // Aima's settings. Saving this file applies them.
+  // Hema's settings. Saving this file applies them.
   \"ui.theme\": \"${theme_name(s.kept)}\",
   \"editor.fontSize\": ${quarter / 4u64}${part},
 
@@ -204,12 +204,12 @@ fn save_theme(mut s: State) needs { std.sys.Fs, std.sys.Env } {
     try {
         let text = if stamp_of(path).len == 0u64 { settings_text(s) }
             else { with_theme(std.sys.Fs.read_text(path)?, name) }
-        if text.len() == 0u64 { s.note = copy_str("color scheme not remembered: .aima.json has a mistake in it"); return }
+        if text.len() == 0u64 { s.note = copy_str("color scheme not remembered: .hema.json has a mistake in it"); return }
         std.sys.write_text(path, text)?
         s.settings.theme = copy_str(name)
     } catch {
         std.sys.IoError { .. } => { s.note = copy_str("could not remember the color scheme") }
-        std.Malformed { .. } => { s.note = copy_str("color scheme not remembered: .aima.json is not UTF-8 text") }
+        std.Malformed { .. } => { s.note = copy_str("color scheme not remembered: .hema.json is not UTF-8 text") }
     }
 }
 
@@ -218,7 +218,7 @@ fn open_settings(mut s: State) needs { std.sys.Fs, std.sys.Env, std.sys.Clock } 
     let path = settings_file()
     if stamp_of(path) == (Stamp {}) {
         try { std.sys.write_text(path, settings_text(s))? } catch {
-            std.sys.IoError { .. } => { s.note = copy_str("could not create .aima.json"); return }
+            std.sys.IoError { .. } => { s.note = copy_str("could not create .hema.json"); return }
         }
     }
     open_path(mut s, path)
@@ -230,7 +230,7 @@ fn config_changed(mut s: State, k: u64) needs { std.sys.Fs, std.sys.Env } {
     if name == ".editorconfig" {
         let j: u64 = 0
         while j < s.docs.len() { read_rules(mut s, j); j += 1u64 }
-    } else if name == ".aima.json" && same_path(join_dir(s.root, s.docs[k].path), settings_file()) {
+    } else if name == ".hema.json" && same_path(join_dir(s.root, s.docs[k].path), settings_file()) {
         let set = Settings {}
         let wrong = read_settings(s.docs[k].text, mut set)
         if wrong.len() > 0u64 { s.note = move wrong } else { use_settings(mut s, move set) }

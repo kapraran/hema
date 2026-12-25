@@ -1,4 +1,4 @@
-namespace aima
+namespace hema
 
 // The editor itself: one node that paints only the rows on screen.
 
@@ -327,9 +327,9 @@ fn paint_welcome(mut v: ui.View<Msg>, s: State) {
     let x = std.f32.max((code_w(s) + map_w(s) - wide) / 2.0, 16.0)
     let y = std.f32.max(code_h(s) / 2.0 - 140.0, 16.0)
     let name = ui.Font.sized(44.0, ui.FACE_LIGHT)
-    label(mut v, "aima", x, y, wide, 60.0, ink(th.fg), name)
+    label(mut v, "hema", x, y, wide, 60.0, ink(th.fg), name)
     // The name ends in a caret.
-    fill(mut v, x + v.measure_text("aima", name) + 6.0, y + 13.0, 3.0, 40.0, ink(th.accent))
+    fill(mut v, x + v.measure_text("hema", name) + 6.0, y + 13.0, 3.0, 40.0, ink(th.accent))
     let does = ["Open folder", "Open file", "Go to file", "New file", "Commands and themes"]
     let keys = ["Ctrl+Shift+O", "Ctrl+O", "Ctrl+P", "Ctrl+N", "Ctrl+Shift+P"]
     for k in 0..5u64 {

@@ -1,4 +1,4 @@
-namespace aima
+namespace hema
 
 // Tab completion from the words already in the buffer.
 

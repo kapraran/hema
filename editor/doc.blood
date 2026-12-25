@@ -1,4 +1,4 @@
-namespace aima
+namespace hema
 
 // The document model: text, line index, offsets, undo and lazy-lex checkpoints.
 

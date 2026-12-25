@@ -1,4 +1,4 @@
-namespace aima
+namespace hema
 
 // Fast 2-character content hashes for lines (hashlines) and shared CLI byte-buffer helpers.
 // Uses FNV-1a folded to 10 bits -> 2 base32 chars (1024 buckets, zero division).

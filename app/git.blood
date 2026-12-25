@@ -1,4 +1,4 @@
-namespace aima
+namespace hema
 
 // Git integration: branch name from `.git/HEAD`, one-shot `git show HEAD:<path>` on file open,
 // fast pure-Blood line diff for gutter bars, hunk jumping (`Alt+F5`), and hunk revert.

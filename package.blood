@@ -1,7 +1,7 @@
 Package {
-    name: "aima"
+    name: "hema"
     version: "0.1.0"
-    entry: "aima.main"
+    entry: "hema.main"
     ffi: Ffi {
         symbols: [
             "ui_win_hwnd_for_host", "DwmSetWindowAttribute", "SetCurrentDirectoryW", "WaitForSingleObject"

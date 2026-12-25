@@ -1,4 +1,4 @@
-namespace aima
+namespace hema
 
 // The scan jumps on the query's rarest byte; every match must still be found, in order.
 

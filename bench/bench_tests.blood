@@ -1,4 +1,4 @@
-namespace aima
+namespace hema
 
 // Frame, open and edit costs on large inputs. Run: blood bench
 

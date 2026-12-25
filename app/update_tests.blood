@@ -1,4 +1,4 @@
-namespace aima
+namespace hema
 
 fn press(mut s: State, ch: u32) {
     update(mut s, .Key(ui.KeyIn.Char { ch }, ui.Mods { cmd: true }))

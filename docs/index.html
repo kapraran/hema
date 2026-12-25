@@ -3,12 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Aima: a stupidly fast text editor, written in Blood</title>
+<title>Hema: a stupidly fast text editor, written in Blood</title>
 <meta name="description" content="A small, native text editor for Windows, written in Blood. Opens big files in milliseconds.">
 <meta name="theme-color" content="#090909">
-<meta property="og:title" content="Aima: a stupidly fast text editor">
+<meta property="og:title" content="Hema: a stupidly fast text editor">
 <meta property="og:description" content="A small, native text editor for Windows, written in Blood.">
-<link rel="icon" href="aima.ico">
+<link rel="icon" href="hema.ico">
 <link rel="preload" href="fonts/openmono-kinky-400.woff2" as="font" type="font/woff2" crossorigin>
 <style>
 @font-face { font-family: "OpenMono"; src: url(fonts/openmono-kinky-400.woff2) format("woff2"); font-weight: 400; font-display: swap }
@@ -66,14 +66,14 @@ footer { padding-top: 88px; padding-bottom: 48px; color: var(--dim) }
 </svg>
 <main>
   <header>
-    <h1>Aima</h1>
+    <h1>Hema</h1>
     <p>a <span class="stamp">stupidly fast</span> text editor for Windows.<br>
     native, and written entirely in <a href="https://blood-lang.org">Blood</a>.</p>
     <p class="note">early version. keep backups of anything you care about.</p>
-    <p class="links"><a href="https://github.com/kapraran/aima">GitHub</a><a href="#cli">CLI</a><a href="#build">Build it</a></p>
+    <p class="links"><a href="https://github.com/kapraran/hema">GitHub</a><a href="#cli">CLI</a><a href="#build">Build it</a></p>
   </header>
 
-  <img class="shot" src="aima.png" width="1486" height="933" alt="Aima editing a Blood source file, with the folder tree on the left and a minimap on the right">
+  <img class="shot" src="hema.png" width="1486" height="933" alt="Hema editing Blood source files in split panes, with the folder tree on the left and a minimap on the right">
 
   <section id="speed">
     <h2>Really fast</h2>
@@ -92,9 +92,9 @@ footer { padding-top: 88px; padding-bottom: 48px; color: var(--dim) }
       </dl>
       <p class="subhead">Headless CLI — zero GPU init</p>
       <dl>
-        <dt>17 µs</dt><dd>emit 200 hash-anchored lines (<code>aima read</code>)</dd>
-        <dt>57 µs</dt><dd>SIMD scan across 5 MB with no match (<code>aima find</code>)</dd>
-        <dt>1.78 ms</dt><dd>outline 60,000 lines with symbol ranges (<code>aima outline</code>)</dd>
+        <dt>17 µs</dt><dd>emit 200 hash-anchored lines (<code>hema read</code>)</dd>
+        <dt>57 µs</dt><dd>SIMD scan across 5 MB with no match (<code>hema find</code>)</dd>
+        <dt>1.78 ms</dt><dd>outline 60,000 lines with symbol ranges (<code>hema outline</code>)</dd>
         <dt>0.61 ms</dt><dd>lexer-filtered <code>--code</code> hit on line 59,999 + enclosing symbol</dd>
       </dl>
       <p class="small">medians from <code>blood bench</code> (-O3) on one desktop PC. disk and GPU time not included.</p>
@@ -118,11 +118,11 @@ footer { padding-top: 88px; padding-bottom: 48px; color: var(--dim) }
     <h2>CLI for agents</h2>
     <div>
       <p style="color:var(--dim);margin-bottom:16px">the same engine runs headless with no GPU startup, built for fast, token-efficient reads, searches and atomic edits.</p>
-<pre><code>aima map --budget 800
-aima outline editor/doc.blood
-aima read editor/doc.blood@new_doc README.md#Speed
-aima find "scan_from" --code --limit 20
-aima edit file.blood --replace 42:k0..45:8r --text "    return 0"</code></pre>
+<pre><code>hema map --budget 800
+hema outline editor/doc.blood
+hema read editor/doc.blood@new_doc README.md#Speed
+hema find "scan_from" --code --limit 20
+hema edit file.blood --replace 42:k0..45:8r --text "    return 0"</code></pre>
       <ul>
         <li><code>outline</code> &amp; <code>map</code> — symbol signatures with line ranges, capped to a token budget</li>
         <li><code>read</code> — batch symbol/range slices with 2-char line hashes, optional <code>--no-comments</code> and minified-line clamping</li>
@@ -135,14 +135,14 @@ aima edit file.blood --replace 42:k0..45:8r --text "    return 0"</code></pre>
   <section id="build">
     <h2>Build it</h2>
     <div>
-<pre><code>git clone https://github.com/kapraran/aima
-cd aima
+<pre><code>git clone https://github.com/kapraran/hema
+cd hema
 .\build.ps1
-.\aima          # GUI editor (or: .\aima outline file.blood)</code></pre>
+.\hema          # GUI editor (or: .\hema outline file.blood)</code></pre>
       <p class="note" style="margin:0">needs <a href="https://github.com/anomalyco/blood">Blood</a>, LLVM and the Visual Studio Build Tools.</p>
     </div>
   </section>
 </main>
-<footer>aima (αίμα) is Greek for blood.</footer>
+<footer>hema comes from Greek αίμα (aíma) — blood.</footer>
 </body>
 </html>

@@ -1,6 +1,6 @@
-namespace aima
+namespace hema
 
-// Aima's own Open File, Open Folder and Save As: the prompt box listing one folder. Type to
+// Hema's own Open File, Open Folder and Save As: the prompt box listing one folder. Type to
 // filter, Enter to go in, Backspace on an empty box to go up, or type a path ending in a slash.
 
 @derive(Copy, Eq) pub enum Browse { File, Folder, Save }

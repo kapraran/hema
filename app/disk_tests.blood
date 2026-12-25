@@ -1,4 +1,4 @@
-namespace aima
+namespace hema
 
 test "a reload replaces only what changed, keeps the caret's text and can be undone" {
     let s = new_state()
@@ -30,7 +30,7 @@ test "tabs follow their files, unsaved edits are kept and overwriting takes two 
 }
 
 fn follow_disk() needs { std.sys.Env, std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, std.Malformed } {
-    let dir = std.r#test.TempDir.with_prefix("aima")?
+    let dir = std.r#test.TempDir.with_prefix("hema")?
     defer std.r#test.TempDir.close(move dir) catch {
         std.sys.IoError { .. } => {}
     }

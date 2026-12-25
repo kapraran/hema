@@ -1,4 +1,4 @@
-namespace aima
+namespace hema
 
 test "regex matches literals, wildcards, classes, anchors, groups, and alternation" {
     let t = "fn foo_123(x: u64) = 42\nfn bar(y: i32)"

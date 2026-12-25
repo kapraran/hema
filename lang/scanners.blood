@@ -1,4 +1,4 @@
-namespace aima
+namespace hema
 
 // Line-at-a-time scanners for the languages the shared `syntax` lexer does not have.
 // Only spans that change colour are pushed; nothing allocates.

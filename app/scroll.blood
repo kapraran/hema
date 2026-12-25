@@ -1,4 +1,4 @@
-namespace aima
+namespace hema
 
 // Scrolling, keeping the caret on screen, and zoom.
 

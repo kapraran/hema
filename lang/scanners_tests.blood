@@ -1,4 +1,4 @@
-namespace aima
+namespace hema
 
 fn first_tone(l: Lang, line: str) -> Tok {
     let st = LexState.start(l)

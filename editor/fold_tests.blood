@@ -1,4 +1,4 @@
-namespace aima
+namespace hema
 
 test "code folding collapses brace blocks and maps visual rows accurately" {
     let text = "fn a() {\n    let x = 1\n    let y = 2\n}\nfn b() {\n    let z = 3\n}\n"

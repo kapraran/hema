@@ -1,6 +1,6 @@
-namespace aima
+namespace hema
 
-// Atomic hash-anchored editing (`aima edit`).
+// Atomic hash-anchored editing (`hema edit`).
 // Validates every line hash and range across all target files in memory BEFORE writing anything.
 // Applies hunks bottom-to-top per file, preserves EOL style, and tidies per `.editorconfig`.
 
@@ -360,7 +360,7 @@ fn execute_patches(patches: Vec<FilePatch>, dry_run: bool) -> u8 needs { std.sys
                 return 1u8
             }
         }
-        // Apply `.editorconfig` rules on save, matching Aima's GUI editor behavior.
+        // Apply `.editorconfig` rules on save, matching Hema's GUI editor behavior.
         let abs = slashes(full_path(root, patch.path))
         let rules = rules_for(abs)
         let final_text = if rules.trim || rules.last_newline || rules.ending != .Keep {
@@ -399,8 +399,8 @@ fn execute_patches(patches: Vec<FilePatch>, dry_run: bool) -> u8 needs { std.sys
     0u8
 }
 
-/// `aima edit --batch [--dry-run]`
-/// `aima edit <file> (--replace L:H[..L:H] | --after L:H | --before L:H | --delete L:H[..L:H] | --sym NAME) [--text STR | --stdin] [--dry-run]`
+/// `hema edit --batch [--dry-run]`
+/// `hema edit <file> (--replace L:H[..L:H] | --after L:H | --before L:H | --delete L:H[..L:H] | --sym NAME) [--text STR | --stdin] [--dry-run]`
 fn cli_edit(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
     let batch = false
     let dry_run = false
@@ -443,8 +443,8 @@ fn cli_edit(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
     }
 
     if path.len() == 0u64 || op is .None {
-        std.sys.Stdio.eprintln("usage: aima edit --batch [--dry-run]")
-        std.sys.Stdio.eprintln("   or: aima edit <file> (--replace L:H[..L:H] | --after L:H | --before L:H | --delete L:H[..L:H] | --sym NAME) [--text STR | --stdin] [--dry-run]")
+        std.sys.Stdio.eprintln("usage: hema edit --batch [--dry-run]")
+        std.sys.Stdio.eprintln("   or: hema edit <file> (--replace L:H[..L:H] | --after L:H | --before L:H | --delete L:H[..L:H] | --sym NAME) [--text STR | --stdin] [--dry-run]")
         return 2u8
     }
 

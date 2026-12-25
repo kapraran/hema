@@ -1,4 +1,4 @@
-namespace aima
+namespace hema
 
 // Navigation history (Alt+Left / Alt+Right) and zero-LSP Jump to Definition (F12).
 

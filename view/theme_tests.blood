@@ -1,4 +1,4 @@
-namespace aima
+namespace hema
 
 test "zoom is clamped and keeps the top line" {
     let s = new_state()

@@ -1,6 +1,6 @@
-namespace aima
+namespace hema
 
-// Batch symbol/range hashline reader (`aima read`).
+// Batch symbol/range hashline reader (`hema read`).
 // Specs: `file`, `file:40-90`, `file:40`, `file@SymbolName`, `file#Heading`.
 
 @derive(Copy) pub struct ReadOpts {
@@ -136,7 +136,7 @@ fn format_read_slice(path: str, d: Doc, lo: u64, hi: u64, opts: ReadOpts, mut ou
     }
 }
 
-/// `aima read <spec>... [--raw] [--no-comments] [--max-line N]`
+/// `hema read <spec>... [--raw] [--no-comments] [--max-line N]`
 fn cli_read(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
     let opts = ReadOpts {}
     let specs: Vec<str> = []
@@ -154,7 +154,7 @@ fn cli_read(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
         k += 1u64
     }
     if specs.is_empty() {
-        std.sys.Stdio.eprintln("usage: aima read <file[:lo-hi|@sym|#heading]>... [--raw] [--no-comments] [--max-line N]")
+        std.sys.Stdio.eprintln("usage: hema read <file[:lo-hi|@sym|#heading]>... [--raw] [--no-comments] [--max-line N]")
         return 2u8
     }
     let out = std.bytes.Bytes.with_capacity(8192u64)

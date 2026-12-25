@@ -1,4 +1,4 @@
-namespace aima
+namespace hema
 
 // The top bar: the menu button, then the folder and the tabs, or the menu titles while a menu
 // is open.

@@ -1,12 +1,16 @@
 # Blood package cache
 .blood/
 
-# Aima's own state, written where it runs
+# Hema's own state, written where it runs
+.hema-session
+.hema-theme
+.hema.json
 .aima-session
 .aima-theme
 .aima.json
 
 # Build output
+/hema
 /aima
 *.exe
 *.com

@@ -1,4 +1,4 @@
-namespace aima
+namespace hema
 
 // Find, find-in-files matching and bracket partners. Scans go through the SIMD byte finders.
 

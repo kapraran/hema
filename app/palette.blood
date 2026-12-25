@@ -1,4 +1,4 @@
-namespace aima
+namespace hema
 
 // The prompt box: goto anything, commands, symbols, find, replace, save as.
 

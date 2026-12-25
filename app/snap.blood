@@ -1,4 +1,4 @@
-namespace aima
+namespace hema
 
 // The window frame. Windows fades a new window in; `appear_at_once` asks it not to for ours.
 // Together with opening hidden (see `main`), the editor appears at once and already painted.

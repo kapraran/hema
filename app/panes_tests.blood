@@ -1,4 +1,4 @@
-namespace aima
+namespace hema
 
 test "split panes have independent tab lists, switch focus, and close cleanly" {
     let s = State { docs: [blank_doc()], query: "", note: "", open_next: "" }

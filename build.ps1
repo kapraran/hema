@@ -1,18 +1,18 @@
-# Release build of aima.exe without a console window.
-param([string]$Out = 'aima.exe')
+# Release build of hema.exe without a console window.
+param([string]$Out = 'hema.exe')
 $ErrorActionPreference = 'Stop'
 $env:PATH = "$env:LOCALAPPDATA\Programs\Blood\bin;C:\Users\nikos\dev\blood\tools\llvm\LLVM\bin;$env:PATH"
 Set-Location $PSScriptRoot
-blood build aima.main -o $Out --release
+blood build hema.main -o $Out --release
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 # Blood 0.0.22 refuses /SUBSYSTEM:WINDOWS in package ld_flags, so set it in the PE header.
-# Keep a console-subsystem copy (`aima.com`) so typing `aima` in a terminal runs synchronously
-# with stdout (Windows PATHEXT prefers .com over .exe), while `aima.exe` stays GUI-only.
+# Keep a console-subsystem copy (`hema.com`) so typing `hema` in a terminal runs synchronously
+# with stdout (Windows PATHEXT prefers .com over .exe), while `hema.exe` stays GUI-only.
 $exe = Join-Path $PSScriptRoot $Out
-$cliExe = Join-Path $PSScriptRoot 'aima.com'
+$cliExe = Join-Path $PSScriptRoot 'hema.com'
 Copy-Item -Force $exe $cliExe
-"aima.com: console subsystem"
+"hema.com: console subsystem"
 
 $bytes = [System.IO.File]::ReadAllBytes($exe)
 $pe = [BitConverter]::ToInt32($bytes, 0x3C)
@@ -52,5 +52,5 @@ public static class ExeIcon {
     }
 }
 '@
-[ExeIcon]::Set($exe, (Join-Path $PSScriptRoot 'assets\aima.ico'))
+[ExeIcon]::Set($exe, (Join-Path $PSScriptRoot 'assets\hema.ico'))
 "${Out}: icon"

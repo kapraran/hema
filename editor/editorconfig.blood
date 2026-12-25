@@ -1,4 +1,4 @@
-namespace aima
+namespace hema
 
 // `.editorconfig` (https://editorconfig.org): what a project says about indentation, line endings
 // and trailing space. Also which indentation a file already uses, and tidying a text for saving.
@@ -22,7 +22,7 @@ const CONFIG_MAX: u64 = 65536
 
 // ---- glob -------------------------------------------------------------------
 
-/// Steps one name may take to match, so that a hostile pattern can't hang Aima.
+/// Steps one name may take to match, so that a hostile pattern can't hang Hema.
 const GLOB_FUEL: u64 = 20000
 
 /// Whether the section `pattern` covers `path`, which is relative to the config's folder.

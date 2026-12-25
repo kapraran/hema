@@ -1,4 +1,4 @@
-namespace aima
+namespace hema
 
 // The menus behind the menu button and the right-click menus: what they list and where they sit.
 // While one of the first is open, their titles take the place of the tabs. Update and paint share

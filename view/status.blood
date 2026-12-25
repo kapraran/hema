@@ -1,4 +1,4 @@
-namespace aima
+namespace hema
 
 // The status bar, which turns red while unsaved work waits for a second press.
 

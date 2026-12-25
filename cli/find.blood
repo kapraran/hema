@@ -1,6 +1,6 @@
-namespace aima
+namespace hema
 
-// Lexer-aware SIMD search (`aima find`).
+// Lexer-aware SIMD search (`hema find`).
 // Non-matching files cost zero lexing (pure SIMD `scan_from`); only files with hits are lexed
 // when `--code`, `--no-comments`, or `--no-strings` is active.
 
@@ -172,7 +172,7 @@ fn find_in_text(path: str, text: str, q: str, opts: FindOpts, remaining: u64, mu
     emitted
 }
 
-/// `aima find <query> [path...] [--code] [--defs] [--no-comments] [--no-strings] [--exact] [--limit N]`
+/// `hema find <query> [path...] [--code] [--defs] [--no-comments] [--no-strings] [--exact] [--limit N]`
 fn cli_find(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
     let opts = FindOpts {}
     let pos_args: Vec<str> = []
@@ -196,7 +196,7 @@ fn cli_find(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
         k += 1u64
     }
     if pos_args.is_empty() {
-        std.sys.Stdio.eprintln("usage: aima find <query> [path...] [--code] [--defs] [--no-comments] [--no-strings] [--exact] [--limit N]")
+        std.sys.Stdio.eprintln("usage: hema find <query> [path...] [--code] [--defs] [--no-comments] [--no-strings] [--exact] [--limit N]")
         return 2u8
     }
     let query = copy_str(pos_args[0u64])

@@ -1,6 +1,6 @@
-namespace aima
+namespace hema
 
-// Tests for Aima's agentic CLI: hashlines, outline/map, batch read, lexer-aware find, atomic edit.
+// Tests for Hema's agentic CLI: hashlines, outline/map, batch read, lexer-aware find, atomic edit.
 
 test "line hash is stable and detects content changes" {
     let d1 = new_doc("a.blood", "fn alpha() {\n    return 1\n}\n")
@@ -133,7 +133,7 @@ test "hash-anchored edit applies multi-hunk bottom-to-top and rejects stale hash
 test "batch edit is atomic across files on hash mismatch" {
     provide { std.sys.Host } {
         try {
-            let dir = std.r#test.TempDir.with_prefix("aima-cli-edit")?
+            let dir = std.r#test.TempDir.with_prefix("hema-cli-edit")?
             let f1 = "${dir.path()}/one.txt"
             let f2 = "${dir.path()}/two.txt"
             std.sys.write_text(f1, "alpha\nbeta\n")?

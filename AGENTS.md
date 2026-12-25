@@ -1,4 +1,4 @@
-# Aima — project context (agent handoff)
+# Hema — project context (agent handoff)
 
 This is a Blood package (`package.blood` + `.blood` files).
 Run `blood guide` for syntax/laws, `blood guide std` for typed stdlib signatures, and `blood guide list` for all topics.
@@ -16,7 +16,7 @@ A simple, ultrafast Sublime Text alternative written in **Blood** (https://githu
 - Theme of the project: **PERF PERF PERF**. Every change should preserve O(visible) draw cost and fast open/scroll.
 - User is impatient: ship working, visible progress fast; avoid long detours.
 
-Project dir: `C:\Users\nikos\dev\blood\aima` (package name `aima`, entry `aima.main`).
+Package name `hema`, entry `hema.main` (named after Greek *αίμα*, blood).
 
 ## Environment (Windows 10/11 x64, PowerShell 5.1, no pwsh)
 
@@ -40,28 +40,28 @@ blood test
 blood lint
 blood bench                                   # frame, open, edit, find and lexer costs
 blood bench --save before.bench               # then later: blood bench --compare before.bench
-.\build.ps1                                   # release aima.exe (GUI) + aima.com (console CLI; PATHEXT prefers .com in terminals)
-.\aima [file]
-.\aima <outline|map|read|find|edit> ...
+.\build.ps1                                   # release hema.exe (GUI) + hema.com (console CLI; PATHEXT prefers .com in terminals)
+.\hema [file]
+.\hema <outline|map|read|find|edit> ...
 ```
 
-`build.ps1` fails with "native link failed ... errno 13" while `aima.exe` is running: close the window first, or
+`build.ps1` fails with "native link failed ... errno 13" while `hema.exe` is running: close the window first, or
 pass `-Out other.exe`.
 
 ## Layout
 
-Every file is `namespace aima`; folders are only for people. `*_tests.blood` sit next to what they test.
+Every file is `namespace hema`; folders are only for people. `*_tests.blood` sit next to what they test.
 
 | Where | What |
 |---|---|
 | `main.blood` | `main`, the window loop, the window title |
-| `app/` | `state` (State, Msg, sizes), `update` (the only place messages change state), `keys`, `tabs` (and discard confirmation), `palette`, `scroll`, `layout` (geometry, word wrap), `settings` (`.aima.json`, applying `.editorconfig` to tabs), `files` (`load_start`; `perform`: disk, clipboard, window), `session`, `disk` (tabs follow their files), `folder` (open folder, tree), `browse` (Open/Save As picker), `menu`, `watch` (Win32: folder watch, right button, Explorer), `snap` (no fade-in, title bar colours, window icon) |
+| `app/` | `state` (State, Msg, sizes), `update` (the only place messages change state), `keys`, `tabs` (and discard confirmation), `palette`, `scroll`, `layout` (geometry, word wrap), `settings` (`.hema.json`, applying `.editorconfig` to tabs), `files` (`load_start`; `perform`: disk, clipboard, window), `session`, `disk` (tabs follow their files), `folder` (open folder, tree), `browse` (Open/Save As picker), `menu`, `watch` (Win32: folder watch, right button, Explorer), `snap` (no fade-in, title bar colours, window icon) |
 | `editor/` | `doc` (text, line index, lex checkpoints), `edit`, `cursors`, `editorconfig` (rules, globs, found indentation, tidying on save), `find`, `symbols`, `complete` |
 | `cli/` | `cli` (headless dispatcher), `hash` (2-char base32 FNV-1a hashlines, workspace walker), `outline` (`outline`, token-budgeted `map`), `read` (batch symbol/range hashline reader), `find` (lexer-aware SIMD search), `edit` (hash-anchored atomic single/batch patches) |
 | `lang/` | `highlight` (Lang, lex_line, Go and Markdown), `scanners` (other languages) |
 | `view/` | `draw` (layout and input), `paint` (primitives), `code` (editor and welcome), `tabs` (the top bar), `menu`, `sidebar`, `minimap`, `status`, `prompt`, `theme` (schemes and derived tones) |
 | `docs/` | `index.html` — public project website (keep updated when user-facing features, CLI commands, or benchmarks change) |
-| `assets/` | `aima.ico`, and `make-icon.ps1` which draws it; `build.ps1` puts it in the exe |
+| `assets/` | `hema.ico`, and `make-icon.ps1` which draws it; `build.ps1` puts it in the exe |
 | `bench/` | `bench_tests` |
 
 ## Look
@@ -99,7 +99,7 @@ Every file is `namespace aima`; folders are only for people. `*_tests.blood` sit
   events, and the first turn would otherwise sleep 2 s. `app/snap` turns off Windows' fade-in.
 - Measured 2026-12-25 (RTX 5060): first paint ~340 ms, was ~460 ms. ~280 ms of it is Blood's GPU setup, mostly the
   driver creating the D3D12 device and queue (85-90% in a standalone harness); fonts, shaders and buffers are ~35 ms.
-  Going much lower needs a change in how Aima runs (e.g. staying resident), not faster app code.
+  Going much lower needs a change in how Hema runs (e.g. staying resident), not faster app code.
 - Memory is ~54 MB, ~27 MB with software rendering (`BLOOD_UI_FORCE_WARP=1`), which is far too slow when maximized.
   The GPU renderer stays.
 
@@ -107,22 +107,22 @@ Every file is `namespace aima`; folders are only for people. `*_tests.blood` sit
 
 - Unsaved work is never dropped on one press. `State.armed` names what was warned about (a tab, or quitting); typing,
   any chord other than close/quit, and clicking elsewhere withdraw it. The window's X goes through `sh.on_close`.
-- The user's settings are `%USERPROFILE%\.aima.json`: JSON with comments and trailing commas (`plain_json` blanks them,
+- The user's settings are `%USERPROFILE%\.hema.json`: JSON with comments and trailing commas (`plain_json` blanks them,
   keeping offsets). Keys are flat and dotted: `ui.` is the window around the text, `editor.` the text itself. No VS Code
   names like `workbench` (the user's rule). Choosing a theme rewrites only that value; the rest of the file is the
-  user's. The old `.aima-theme` is still read when there is no settings file. Saving settings applies only what changed, so a zoom survives.
+  user's. The old `.hema-theme` is still read when there is no settings file. Saving settings applies only what changed, so a zoom survives.
 - Indentation: `.editorconfig`, then what the file does, then the settings (`fit_indent`). Both config files are read
   only when a file is opened, saved or changed on disk, never while drawing.
 - Undo takes a word at a time (`Doc.run`). Each text has an id, and a tab is unsaved when its id is not the saved one:
   use `mark_saved`, don't set `dirty`.
 - Inner drawing loops read the tab width and the text's bytes into locals first: looking them up per character cost 3%.
-- The open tabs are remembered in `.aima-session` in the folder Aima
+- The open tabs are remembered in `.hema-session` in the folder Hema
   is run in. To try the app without touching the user's theme, start it with another `USERPROFILE`.
 - "Blood" is scheme 0 and the default.
 - A clean tab always shows the file as it is on disk. Unsaved edits are never replaced: the tab is flagged, and
   saving over someone else's change takes a second Ctrl+S.
-- Aima is Blood only (the user's rule): no C or other language. Windows is reached through `extern service`.
-- Blood's `ui.desktop` dialogs don't link with this SDK, so the pickers are Aima's own prompt box.
+- Hema is Blood only (the user's rule): no C or other language. Windows is reached through `extern service`.
+- Blood's `ui.desktop` dialogs don't link with this SDK, so the pickers are Hema's own prompt box.
 - Blood's Windows shell passes only the left mouse button to apps; `watch.right_press` reads the right one.
 
 ## Blood gotchas learned here

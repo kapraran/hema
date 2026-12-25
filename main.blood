@@ -1,13 +1,13 @@
-namespace aima
+namespace hema
 
-// Aima: the window loop. State and messages are in `app/`, the document model in `editor/`,
+// Hema: the window loop. State and messages are in `app/`, the document model in `editor/`,
 // highlighting in `lang/`, painting in `view/`.
 
 fn window_title(s: State) -> str {
     let i = s.cur
-    if s.docs[i].blank { return copy_str("Aima") }
+    if s.docs[i].blank { return copy_str("Hema") }
     let mark = if s.docs[i].dirty { "• " } else { "" }
-    "${mark}${base_name(s.docs[i].path)} — ${base_name(s.root)} — Aima"
+    "${mark}${base_name(s.docs[i].path)} — ${base_name(s.root)} — Hema"
 }
 
 /// How often open files and the folder are compared with disk.

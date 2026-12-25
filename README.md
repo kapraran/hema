@@ -1,10 +1,11 @@
-# Aima
+# Hema
 
 A stupidly fast, native text editor for Windows, written in [Blood](https://github.com/anomalyco/blood).
+Named after Greek *αίμα* (*aíma*, blood).
 
-**[Website](https://kapraran.github.io/aima/)**
+**[Website](https://kapraran.github.io/hema/)**
 
-![Aima editing a Blood source file](docs/aima.png)
+![Hema editing Blood source files in split panes](docs/hema.png)
 
 > Early version, on a pre-alpha language. Keep backups of anything you care about.
 
@@ -41,7 +42,7 @@ Medians from `blood bench` (`-O3`) on one desktop PC, tested on a **5 MB (60,000
 | Type + backspace in the middle of 5 MB file | **1.20 ms** | |
 | Open & line-index 5 MB (60,000 lines) | **2.33 ms** | |
 
-### Headless Agent CLI (`aima`)
+### Headless Agent CLI (`hema`)
 
 | Benchmark | Median | Notes |
 |---|---|---|
@@ -52,14 +53,14 @@ Medians from `blood bench` (`-O3`) on one desktop PC, tested on a **5 MB (60,000
 
 ## Agent CLI
 
-`build.ps1` emits `aima.exe` (GUI, no console flash) alongside `aima.com` (the same native binary in console subsystem — Windows `PATHEXT` prefers `.com` in terminals, so you just type `aima` for everything):
+`build.ps1` emits `hema.exe` (GUI, no console flash) alongside `hema.com` (the same native binary in console subsystem — Windows `PATHEXT` prefers `.com` in terminals, so you just type `hema` for everything):
 
 ```powershell
-aima map --budget 800
-aima outline editor/doc.blood
-aima read editor/doc.blood@new_doc README.md#Speed
-aima find "scan_from" --code --limit 20
-aima edit file.blood --replace 42:k0..45:8r --text "    return 0"
+hema map --budget 800
+hema outline editor/doc.blood
+hema read editor/doc.blood@new_doc README.md#Speed
+hema find "scan_from" --code --limit 20
+hema edit file.blood --replace 42:k0..45:8r --text "    return 0"
 ```
 
 - `outline` & `map` — symbol signatures with `[Lstart-Lend]` ranges; `map --budget N` caps output to an approximate token budget
@@ -73,11 +74,11 @@ You need Windows, [Blood](https://github.com/anomalyco/blood) 0.0.22, LLVM, and 
 Windows SDK. `blood` and LLVM's `bin` folder must be on your `PATH`.
 
 ```powershell
-git clone https://github.com/kapraran/aima
-cd aima
+git clone https://github.com/kapraran/hema
+cd hema
 .\build.ps1
-.\aima [file]   # GUI editor
-.\aima help     # headless CLI
+.\hema [file]   # GUI editor
+.\hema help     # headless CLI
 ```
 
 ## Shortcuts
@@ -108,7 +109,7 @@ cd aima
 
 ## Settings
 
-Run "Preferences: Settings" from the command palette. It opens `%USERPROFILE%\.aima.json`, and saving it applies it.
+Run "Preferences: Settings" from the command palette. It opens `%USERPROFILE%\.hema.json`, and saving it applies it.
 Comments and trailing commas are fine.
 
 ```jsonc
@@ -124,7 +125,7 @@ Comments and trailing commas are fine.
 ```
 
 Indentation comes from `.editorconfig` first, then from what the file already does, then from these settings. From
-`.editorconfig`, Aima uses `indent_style`, `indent_size`, `tab_width`, `end_of_line`, `trim_trailing_whitespace` and
+`.editorconfig`, Hema uses `indent_style`, `indent_size`, `tab_width`, `end_of_line`, `trim_trailing_whitespace` and
 `insert_final_newline`.
 
 ## Development

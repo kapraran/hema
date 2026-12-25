@@ -1,4 +1,4 @@
-namespace aima
+namespace hema
 
 test "gitignore parses comments, wildcards, dir_only, and negation" {
     let rules = parse_gitignore("# comment\n*.log\nbuild/\n!important.log\ndocs/*.tmp\n")

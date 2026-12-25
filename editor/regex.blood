@@ -1,4 +1,4 @@
-namespace aima
+namespace hema
 
 // Lightweight, fuel-bounded pure-Blood regex matcher for Find & Replace (`Alt+R`).
 // Supports: `.`, `*`, `+`, `?`, `^`, `$`, `[a-z]`, `[^...]`, `\d`, `\D`, `\w`, `\W`, `\s`, `\S`, `\b`,

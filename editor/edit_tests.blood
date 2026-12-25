@@ -1,4 +1,4 @@
-namespace aima
+namespace hema
 
 fn opened(move text: str) -> State {
     let s = new_state()

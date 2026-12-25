@@ -1,4 +1,4 @@
-namespace aima
+namespace hema
 
 // Disk, clipboard and window requests.
 
@@ -46,7 +46,7 @@ fn open_path_mode(mut s: State, named: str, preview: bool) needs { std.sys.Fs, s
 }
 
 fn skipped(name: str) -> bool {
-    name == ".blood" || name == ".git" || name == ".aima-session" || name == "node_modules" || name == "target"
+    name == ".blood" || name == ".git" || name == ".hema-session" || name == "node_modules" || name == "target"
 }
 
 /// The entries of `dir` as sidebar rows: folders first.

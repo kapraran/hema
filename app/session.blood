@@ -1,9 +1,9 @@
-namespace aima
+namespace hema
 
 // The open tabs, remembered between runs.
 
-/// Kept in the folder Aima is run in, so its relative paths stay true.
-const SESSION: str = ".aima-session"
+/// Kept in the folder Hema is run in, so its relative paths stay true.
+const SESSION: str = ".hema-session"
 
 /// One line per saved tab: `*` for the current one, the caret, a tab, the path.
 fn session_text(s: State) -> str {

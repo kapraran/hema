@@ -1,4 +1,4 @@
-# Draws aima.ico: a light "a" and a crimson caret on near-black. Only needed to change the icon.
+# Draws hema.ico: a light "h" and a crimson caret on near-black. Only needed to change the icon.
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Drawing
 $sizes = 16, 20, 24, 32, 48, 64, 256
@@ -14,11 +14,11 @@ $pngs = foreach ($n in $sizes) {
     $g.FillPath((New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(0x1c, 0x15, 0x17))), $p)
     # The letter is an outline scaled to fit, so it is as sharp at 16 as at 256.
     $a = New-Object System.Drawing.Drawing2D.GraphicsPath
-    $a.AddString('a', (New-Object System.Drawing.FontFamily 'Segoe UI Semibold'), 0, 100, (New-Object System.Drawing.PointF 0, 0), [System.Drawing.StringFormat]::GenericTypographic)
+    $a.AddString('h', (New-Object System.Drawing.FontFamily 'Segoe UI Semibold'), 0, 100, (New-Object System.Drawing.PointF 0, 0), [System.Drawing.StringFormat]::GenericTypographic)
     $r = $a.GetBounds()
-    $k = $n * 0.5 / $r.Height
+    $k = $n * 0.56 / $r.Height
     $m = New-Object System.Drawing.Drawing2D.Matrix
-    $m.Translate([single]($n * 0.17), [single]($n * 0.27)); $m.Scale([single]$k, [single]$k); $m.Translate(-$r.X, -$r.Y)
+    $m.Translate([single]($n * 0.17), [single]($n * 0.22)); $m.Scale([single]$k, [single]$k); $m.Translate(-$r.X, -$r.Y)
     $a.Transform($m)
     $g.FillPath((New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(0xf2, 0xeb, 0xec))), $a)
     $w = [Math]::Max(2, [Math]::Round($n * 0.09))
@@ -40,4 +40,4 @@ for ($i = 0; $i -lt $sizes.Count; $i++) {
     $at += $pngs[$i].Length
 }
 foreach ($p in $pngs) { $w.Write($p) }
-[System.IO.File]::WriteAllBytes((Join-Path $PSScriptRoot 'aima.ico'), $out.ToArray())
+[System.IO.File]::WriteAllBytes((Join-Path $PSScriptRoot 'hema.ico'), $out.ToArray())

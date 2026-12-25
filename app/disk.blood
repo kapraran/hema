@@ -1,4 +1,4 @@
-namespace aima
+namespace hema
 
 // Keeping open tabs equal to what is on disk. A clean tab follows the file; unsaved edits are
 // never replaced, they are flagged instead. Checking costs one `lstat` per open tab.

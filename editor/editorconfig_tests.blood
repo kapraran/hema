@@ -1,4 +1,4 @@
-namespace aima
+namespace hema
 
 test "section patterns cover the names they should" {
     assert covers("*", "src/a.js")
@@ -69,7 +69,7 @@ test "config files are read from disk, nearest last, and applied on save" {
 }
 
 fn on_disk() needs { std.sys.Env, std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, std.Malformed } {
-    let dir = std.r#test.TempDir.with_prefix("aima")?
+    let dir = std.r#test.TempDir.with_prefix("hema")?
     defer std.r#test.TempDir.close(move dir) catch {
         std.sys.IoError { .. } => {}
     }
@@ -88,7 +88,7 @@ fn on_disk() needs { std.sys.Env, std.sys.Fs, std.sys.Clock } fails { std.sys.Io
     assert std.sys.Fs.read_text("${root}/sub/a.js")? == "one\n"
     assert !s.docs[0u64].dirty && s.docs[0u64].text == "one\n"
 
-    // Saving a config from Aima reaches the open tabs.
+    // Saving a config from Hema reaches the open tabs.
     open_path(mut s, "${root}/sub/.editorconfig")
     adopt(mut s, 1u64, "[*.js]\nindent_size = 3\n")
     save(mut s)

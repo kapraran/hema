@@ -1,4 +1,4 @@
-namespace aima
+namespace hema
 
 // The few Win32 calls Blood has no wrapper for: the working folder, and being told that files
 // in it were added, removed or renamed. The handle is polled, never waited on.

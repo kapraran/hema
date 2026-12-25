@@ -1,4 +1,4 @@
-namespace aima
+namespace hema
 
 const SAMPLE: str = "{
   // é: a comment, with \"quotes\" and a } brace

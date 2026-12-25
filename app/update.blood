@@ -1,4 +1,4 @@
-namespace aima
+namespace hema
 
 // The one place messages change the state. Anything that touches the outside world is left
 // in `State.request` for `perform`.
