@@ -42,4 +42,4 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $tag = "${{ github.ref_name }}"
           $version = $tag.TrimStart('v')
-          gh release create $tag "dist\hema-$version-setup.exe" hema.exe hema.com --title "Hema $version" --generate-notes
+          gh release create $tag "dist\hema-$version-setup.exe" --title "Hema $version" --generate-notes
