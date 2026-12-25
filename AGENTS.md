@@ -56,7 +56,7 @@ Every file is `namespace hema`; folders are only for people. `*_tests.blood` sit
 | Where | What |
 |---|---|
 | `main.blood` | `main`, the window loop, the window title |
-| `app/` | `state` (State, Msg, sizes), `update` (the only place messages change state), `keys`, `tabs` (and discard confirmation), `panes`, `drag` (dragging tabs), `palette`, `scroll`, `layout` (geometry, word wrap), `settings` (`.hema.json`, applying `.editorconfig` to tabs), `files` (`load_start`; `perform`: disk, clipboard, window), `session`, `disk` (tabs follow their files), `folder` (open folder, tree), `browse` (Open/Save As picker), `menu`, `watch` (Win32: folder watch, right button, Explorer), `snap` (no fade-in, title bar colours, window icon) |
+| `app/` | `state` (State, Msg, sizes), `update` (the only place messages change state), `keys`, `tabs` (and discard confirmation), `panes`, `drag` (dragging tabs), `palette`, `scroll`, `layout` (geometry, word wrap), `settings` (`.hema.json`, applying `.editorconfig` to tabs), `files` (`load_start`; `perform`: disk, clipboard, window), `session`, `disk` (tabs follow their files), `folder` (open folder, tree), `browse` (Open/Save As picker), `choose` (status bar pickers), `menu`, `watch` (Win32: folder watch, right button, Explorer), `snap` (no fade-in, title bar colours, window icon) |
 | `editor/` | `doc` (text, line index, lex checkpoints), `edit`, `cursors`, `editorconfig` (rules, globs, found indentation, tidying on save), `find`, `symbols`, `complete` |
 | `cli/` | `cli` (headless dispatcher), `hash` (2-char base32 FNV-1a hashlines, workspace walker), `outline` (`outline`, token-budgeted `map`), `read` (batch symbol/range hashline reader), `find` (lexer-aware SIMD search), `edit` (hash-anchored atomic single/batch patches) |
 | `lang/` | `highlight` (Lang, lex_line, Go and Markdown), `scanners` (other languages) |
@@ -147,7 +147,10 @@ Every file is `namespace hema`; folders are only for people. `*_tests.blood` sit
   `.tabs` file per folder. A launch without a folder argument reopens the last one; the folder Hema is started in is
   never used. With none to reopen, `State.no_folder` is set: `root` is the user's profile, but it is not listed, indexed
   or watched. It is saved when the tabs change (`session_signature`) and on exit. The old per-folder `.hema-session` is
-  read only when a folder has no `.tabs` file yet.
+  read only when a folder has no `.tabs` file yet. Split panes are its last lines; `restore_panes` builds them once the
+  untitled tabs are back. `session_signature` runs on every tick: keep it free of allocations.
+- Language, indentation and line ending picked from the status bar (`app/choose`) belong to the tab and win over the file
+  name, `.editorconfig` and settings. They are kept in the session, and in the snapshot for unsaved tabs (`picks_text`).
 - The window's normal rectangle, maximized and fullscreen (F11, Blood's own) are in `sessions/window` (`app/place.blood`).
   At launch the hidden window is cloaked, put back, painted for two turns and then uncloaked, so it never jumps.
 - To try the app without touching the user's settings or session, start it with another `USERPROFILE` and `LOCALAPPDATA`.

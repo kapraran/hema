@@ -16,10 +16,10 @@ Zero Electron, zero LSPs, ~54 MB RAM. Named after Greek *αίμα* (*aíma*, blo
 
 - **Split panes & tabs**: up to 3 side-by-side panes, each with its own scrolling tab bar, preview tabs, tabs you drag to reorder, move to another pane, or drop on a side of the editor to open a new one (`Esc` cancels), and reopen closed tab (`Ctrl+Shift+T`)
 - **Single window, many files**: `hema a.txt b.txt` opens them all, and opening files from Explorer or the context menu hands them to the running Hema window instead of starting a second one
-- **Global session**: Hema reopens your last folder, its tabs and the window as you left it (size, position, maximized or `F11` fullscreen) wherever it is started from, and each folder keeps its own tabs. Untitled tabs come back with their text too, so quitting never asks about them (`ui.restoreSession`; kept in `%LOCALAPPDATA%\hema\sessions`, not in your projects)
+- **Global session**: Hema reopens your last folder, its tabs, split panes and the window as you left it (size, position, maximized or `F11` fullscreen) wherever it is started from, and each folder keeps its own tabs. Untitled tabs come back with their text too, so quitting never asks about them (`ui.restoreSession`; kept in `%LOCALAPPDATA%\hema\sessions`, not in your projects)
 - **Fast navigation**: Goto Anything (`.gitignore`-aware ranked fuzzy search over a folder's first 4,000 files), Goto Symbol (`Ctrl+R`), Open Recent (`Ctrl+Shift+R`), status-bar breadcrumbs (`path › symbol`), zero-LSP Jump to Definition (`F12`, `Ctrl+click`), nav history (`Alt+Left` / `Alt+Right`), and command palette (`Ctrl+Shift+P`)
 - **Sidebar & workspace**: folder tree with per-type icons, live watch, right-click New File, New Folder, Rename, Delete to the Recycle Bin, Copy Path, and Copy Relative Path, with open tabs kept in sync
-- **Editing**: multiple cursors (`Ctrl+D`, `Alt+F3` select all, `Alt+drag` box selection), code folding with gutter arrows (braces, indentation, Markdown headings), indent guides, join lines, auto-pairs, and bracket matching
+- **Editing**: multiple cursors (`Ctrl+D`, `Alt+F3` select all, `Alt+drag` box selection), code folding with gutter arrows (braces, indentation, Markdown headings), indent guides, join lines, auto-pairs, and bracket matching. Click the indentation, line ending or language in the status bar to change it for that tab, untitled ones included; the session remembers it
 - **Search & replace**: regex (`Alt+R`), whole word (`Alt+W`), exact case (`Alt+C`), in-selection (`Alt+L`), find in files, and replace in files (`Ctrl+Shift+H`, confirmed with match and file counts before writing)
 - **Git**: current branch in the status bar, live diff gutter markers (added / modified / deleted), and hunk navigation (`Alt+F5`)
 - **30+ languages, no LSP**: Blood, Rust, Go, JS/TS/JSX/TSX, Python, C/C++, Java, C#, Swift, Kotlin, Zig, Dart, PHP, Ruby, Lua, Shell, PowerShell, Batch, SQL, GraphQL, Protobuf, HTML/XML/SVG/Vue/Svelte/Astro, CSS/SCSS/Less, JSON/JSONC, YAML/TOML/INI, Markdown, Diff, Dockerfile, Makefile, CMake, and Terraform/HCL
@@ -144,6 +144,7 @@ cd hema
 | `Ctrl+J` / `Ctrl+/` | Join lines / toggle comment |
 | `Ctrl+L` / `Ctrl+Shift+D` | Select line / duplicate |
 | `Ctrl+Shift+Up` / `Down` | Move lines up / down |
+| `Ctrl+N`, double-click empty tab bar or welcome screen | New untitled tab |
 | `Ctrl+Shift+T` | Reopen closed tab |
 | `Ctrl+F` / `Ctrl+H` | Find / replace (`Alt+C` case, `Alt+W` word, `Alt+R` regex, `Alt+L` in selection) |
 | `F3` / `Shift+F3` | Next / previous match |
@@ -183,7 +184,7 @@ Run **Preferences: Settings** from the command palette to edit `%USERPROFILE%\.h
 }
 ```
 
-Indentation follows `.editorconfig` first (`indent_style`, `indent_size`, `tab_width`, `end_of_line`, `trim_trailing_whitespace`, `insert_final_newline`), then `editor.indent` (`"auto"` detects from the file, falling back to `editor.indentSize` spaces).
+What you pick in the status bar wins for that tab. Otherwise indentation follows `.editorconfig` first (`indent_style`, `indent_size`, `tab_width`, `end_of_line`, `trim_trailing_whitespace`, `insert_final_newline`), then `editor.indent` (`"auto"` detects from the file, falling back to `editor.indentSize` spaces).
 
 ## Development
 

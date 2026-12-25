@@ -24,7 +24,21 @@ fn status_path(root: str, path: str) -> str {
     "…${p[from..p.len()]}"
 }
 
-fn paint_status(mut v: ui.View<Msg>, s: State, width: f32) {
+/// Where the indentation, line ending and language start, and where the last one ends. All at
+/// `width` when the bar shows something else.
+fn status_marks(mut v: ui.View<Msg>, s: State, width: f32) -> [f32; 4] {
+    let d = s.docs[s.cur]
+    if s.armed != 0u64 || d.conflict || d.gone || d.blank || !can_edit(d) { return [width, width, width, width] }
+    let end = width - 6.0
+    let lang = end - v.measure_text(d.lang.label(), sans()) - 20.0
+    let ending = lang - v.measure_text(ending_name(d), sans()) - 20.0
+    [ending - v.measure_text(indent_name(d), sans()) - 20.0, ending, lang, end]
+}
+
+fn ending_name(d: Doc) -> str { if is_crlf(d) { "CRLF" } else { "LF" } }
+fn indent_name(d: Doc) -> str { if d.unit == 0u64 { "Tabs: ${d.tab}" } else { "Spaces: ${d.unit}" } }
+
+fn paint_status(mut v: ui.View<Msg>, s: State, width: f32, marks: [f32; 4]) {
     let th = theme(s.theme)
     let n = s.cur
     if s.armed != 0u64 {
@@ -100,8 +114,12 @@ fn paint_status(mut v: ui.View<Msg>, s: State, width: f32) {
     let rel = status_path(s.root, s.docs[n].path)
     let crumb = if sym.len() > 0u64 { "${rel} › ${sym}     " } else { "${rel}     " }
     let place = "${git_tag}${crumb}Ln ${l + 1u64}, Col ${column(s.docs[n].text, s.docs[n].lines[l], caret, s.docs[n].tab) + 1u64}${sel}"
-    label(mut v, "${place}     ${s.note}", 16.0, 0.0, std.f32.max(width - 260.0, 60.0), STATUS_H, color, sans())
-    let ending = if is_crlf(s.docs[n]) { "CRLF" } else { "LF" }
-    let steps = if s.docs[n].unit == 0u64 { "Tabs: ${s.docs[n].tab}" } else { "Spaces: ${s.docs[n].unit}" }
-    label_end(mut v, "${steps}     ${ending}     ${s.docs[n].lang.label()}", width - 256.0, 0.0, 240.0, STATUS_H, color, sans())
+    label(mut v, "${place}     ${s.note}", 16.0, 0.0, std.f32.max(marks[0u64] - 24.0, 60.0), STATUS_H, color, sans())
+    let names = [indent_name(s.docs[n]), ending_name(s.docs[n]), copy_str(s.docs[n].lang.label())]
+    for k in 0..3u64 {
+        let wide = marks[k + 1u64] - marks[k]
+        let hover = s.zone == .Status(k)
+        if hover { round_fill(mut v, marks[k] + 1.0, 3.0, wide - 2.0, STATUS_H - 5.0, 4.0, ink(hovered(th))) }
+        label(mut v, names[k], marks[k] + 10.0, 0.0, wide - 8.0, STATUS_H, if hover { ink(th.fg) } else { color }, sans())
+    }
 }

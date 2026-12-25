@@ -196,6 +196,7 @@ fn refilter(mut s: State) {
     s.hits.clear()
     s.hit = 0u64
     let empty = s.query.len() == 0u64
+    if s.mode == .Choose { choice_filter(mut s); return }
     if s.mode == .Command {
         let total = ACTION_COUNT + THEME_COUNT
         if s.mode == .Recent {
@@ -404,7 +405,7 @@ fn open_save_as(mut s: State) {
 
 // ---- commands ---------------------------------------------------------------
 
-const ACTION_COUNT: u64 = 68
+const ACTION_COUNT: u64 = 71
 
 /// Entry `i` of the command palette: editor actions, then one per color scheme.
 fn command_name(i: u64) -> str {
@@ -477,7 +478,10 @@ fn command_name(i: u64) -> str {
         64u64 => "View: Toggle Hex View"
         65u64 => "View: Move Tab Left"
         66u64 => "View: Move Tab Right"
-        _ => "View: Move Tab to Other Pane"
+        67u64 => "View: Move Tab to Other Pane"
+        68u64 => "File: Set Language"
+        69u64 => "File: Set Indentation"
+        _ => "File: Set Line Endings"
     }
     copy_str(n)
 }
@@ -569,7 +573,10 @@ fn run_command(mut s: State, k: u64) {
         }
         65u64 => move_tab_step(mut s, false)
         66u64 => move_tab_step(mut s, true)
-        _ => move_tab_to_other_pane(mut s)
+        67u64 => move_tab_to_other_pane(mut s)
+        68u64 => open_choice(mut s, .Lang)
+        69u64 => open_choice(mut s, .Indent)
+        _ => open_choice(mut s, .Ending)
     }
 }
 
@@ -636,6 +643,11 @@ fn submit(mut s: State) {
             s.open_next = recent_full(s, k)
             s.request = if recent_is_folder(s, k) { .SwitchFolder } else { .OpenPick }
         }
+        return
+    }
+    if s.mode == .Choose {
+        s.mode = .Edit
+        if s.hit < s.hits.len() { let k = s.hits[s.hit]; choose(mut s, k) }
         return
     }
     if s.mode == .Symbol {

@@ -6,7 +6,7 @@ namespace hema
 fn cursor_for(z: Zone) -> ui.PointerCursor {
     match z {
         .Code => ui.PointerCursor.Text
-        .Gutter | .Tab(_) | .TabClose(_) | .More | .PaneTab(_, _) | .PaneTabClose(_, _) | .PaneMore(_) | .Side(_) | .Row | .Title(_) | .Flag(_) | .Hello(_) | .Unopened(_) => ui.PointerCursor.Pointer
+        .Gutter | .Tab(_) | .TabClose(_) | .More | .PaneTab(_, _) | .PaneTabClose(_, _) | .PaneMore(_) | .Side(_) | .Row | .Title(_) | .Flag(_) | .Hello(_) | .Unopened(_) | .Status(_) => ui.PointerCursor.Pointer
         .Nowhere | .Map | .Panel | .SideBar => ui.PointerCursor.Default
     }
 }
@@ -198,7 +198,16 @@ pub fn update(mut s: State, move msg: Msg) {
                 if clicks > 2u32 { select_line(mut s.docs[ci]) }
             }
         }
+        .TabSpace(p, clicks) => {
+            s.refocus = true
+            close_palette(mut s)
+            s.armed = 0u64
+            let again = s.space_press && clicks == 2u32
+            s.space_press = !again
+            if again { focus_pane(mut s, p); new_tab(mut s) }
+        }
         .PaneTabHit(p, px, y) => {
+            s.space_press = false
             s.refocus = true
             close_palette(mut s)
             s.armed = 0u64
@@ -243,7 +252,7 @@ pub fn update(mut s: State, move msg: Msg) {
         .TabPress(t, x, y) => { pick_tab(mut s, t); if t < s.docs.len() { grab_tab(mut s, 0u64, t, i, x, y) } }
         .TabOver(d) => s.drop = d
         .DragOff => let_go(mut s)
-        .CloseTab(t) => { s.refocus = true; close_palette(mut s); close_tab(mut s, t) }
+        .CloseTab(t) => { s.space_press = false; s.refocus = true; close_palette(mut s); close_tab(mut s, t) }
         .TabWheel(p, down) => turn_tabs(mut s, p, if down { .On } else { .Back })
         .TabPage(p) => turn_tabs(mut s, p, .Page)
         .Side(row, clicks) => {
@@ -336,6 +345,11 @@ pub fn update(mut s: State, move msg: Msg) {
             else if k == 2u64 { s.target = copy_str(""); s.request = .Reveal }
             else if k == 3u64 { s.request = .LoadHex }
             else if k == 4u64 { close_tab(mut s, s.cur) }
+        }
+        .StatusPick(c) => {
+            s.refocus = true
+            // A second click puts the list away.
+            if s.mode == .Choose && s.choosing == c { close_palette(mut s) } else { open_choice(mut s, c) }
         }
         .DiskChanged => s.request = .Sync
         .Nudge => let_go(mut s)

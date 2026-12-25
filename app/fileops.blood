@@ -54,7 +54,7 @@ fn sync_renamed_tabs(mut s: State, old_rel: str, new_rel: str, is_dir: bool) {
         let p = s.docs[k].path
         if !is_dir && p == old_rel {
             s.docs[k].path = copy_str(new_rel)
-            s.docs[k].lang = Lang.from_name(new_rel)
+            if !s.docs[k].lang_set { s.docs[k].lang = Lang.from_name(new_rel) }
             s.docs[k].ckpts.clear()
         } else if is_dir && p.starts_with(prefix) {
             let tail = copy_str(p[prefix.len()..p.len()])

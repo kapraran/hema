@@ -44,7 +44,7 @@ const MAP_ROW: f32 = 3.0
 /// `State.armed` when the thing waiting for a second press is quitting.
 const ARMED_QUIT: u64 = 18446744073709551615
 
-@derive(Copy, Eq) pub enum Mode { Edit, Goto, Find, Command, Replace, ReplaceWith, Search, SearchReplace, SearchReplaceWith, ConfirmReplace, Symbol, Browse, Recent, Input }
+@derive(Copy, Eq) pub enum Mode { Edit, Goto, Find, Command, Replace, ReplaceWith, Search, SearchReplace, SearchReplaceWith, ConfirmReplace, Symbol, Browse, Recent, Input, Choose }
 
 @derive(Copy, Eq) pub enum InputKind { NewFile, NewFolder, Rename, Delete }
 
@@ -99,6 +99,8 @@ const ARMED_QUIT: u64 = 18446744073709551615
     Hello(u64)
     /// An action button on an unopenable-file placeholder tab.
     Unopened(u64)
+    /// The indentation, line ending or language in the status bar.
+    Status(u64)
 }
 
 /// One row of the folder sidebar.
@@ -145,6 +147,8 @@ pub enum Msg {
     /// Stop dragging a tab and leave it where it was.
     DragOff
     CloseTab(u64)
+    /// Press on the empty end of pane `p`'s tab bar, or the top one: pane, click count
+    TabSpace(u64, u32)
     /// Scroll the tabs of pane `p` by one; true moves on to later ones.
     TabWheel(u64, bool)
     /// Show the next stripful of pane `p`'s tabs, from the start again after the last.
@@ -179,6 +183,8 @@ pub enum Msg {
     RightClick(f32, f32)
     /// Click on an action button of an unopenable-file placeholder tab.
     UnopenedAction(u64)
+    /// Click on the indentation, line ending or language in the status bar.
+    StatusPick(Choice)
     /// Something on disk is no longer what is shown.
     DiskChanged
     /// Run whatever `State.request` holds (a hand-off from another launch).
@@ -200,6 +206,8 @@ pub struct State {
     query: str
     hits: Vec<u64> = []
     hit: u64 = 0
+    /// What the box offers in `.Choose` mode.
+    choosing: Choice = .Lang
     note: str
     open_next: str
     folder_next: u64 = 0
@@ -216,6 +224,9 @@ pub struct State {
     /// The tab held down with the pointer, and where it would land.
     grab: TabGrab = TabGrab {}
     drop: Drop = .Nowhere
+    /// The last press on a tab bar was on its empty end, so a double click there is a real one:
+    /// closing the last tab puts that space under the pointer.
+    space_press: bool = false
     /// Unsaved work waiting for a second press: 0 nothing, tab index + 1, or `ARMED_QUIT`.
     armed: u64 = 0
     /// Quitting could not write the untitled tabs, so it has to be asked for again.
@@ -313,6 +324,9 @@ pub struct State {
     /// Split panes (empty = single-pane mode; 2-3 entries when split).
     panes: Vec<Pane> = []
     pane: u64 = 0
+    /// The panes a session asks for, until `restore_panes` builds them, and the one in front.
+    plan: Vec<Pane> = []
+    plan_at: u64 = 0
     /// GPU image handles queued for release on the next `perform` pass.
     retire_images: Vec<ui.ImageId> = []
     /// The welcome screen's wordmark on the GPU, and the colour it was uploaded in.

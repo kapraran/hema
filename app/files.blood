@@ -197,6 +197,8 @@ fn write_file_atomic(path: str, text: str) -> bool needs { std.sys.Fs } {
 /// Write tab `i`, whatever is on disk, tidied first the way `.editorconfig` and settings ask.
 fn write_doc(mut s: State, i: u64) needs { std.sys.Fs, std.sys.Env } {
     let r = effective_rules(s.docs[i].rules, s.settings)
+    // What was picked wins, and undoing the pick counts too: it is what the status bar shows.
+    if s.docs[i].ending != .Keep { r.ending = if is_crlf(s.docs[i]) { .Crlf } else { .Lf } }
     if r.trim == .Yes || r.last_newline == .Yes || r.ending != .Keep {
         let text = tidied(s.docs[i].text, r)
         swap_text(mut s, i, text)
@@ -239,7 +241,7 @@ fn save_as(mut s: State, chosen: str) needs { std.sys.Fs, std.sys.Env } {
         if k != i && s.docs[k].path == path { s.note = copy_str("that file is open in another tab"); return }
         k += 1u64
     }
-    s.docs[i].lang = Lang.from_name(path)
+    if !s.docs[i].lang_set { s.docs[i].lang = Lang.from_name(path) }
     s.docs[i].path = move path
     s.docs[i].ckpts.clear()
     s.docs[i].blank = false
@@ -368,6 +370,7 @@ fn load_start(mut s: State) needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.
     let untitled = if s.settings.restore_session { restore_session(mut s) } else { NO_UNTITLED }
     let recovered = restore_recovery(mut s)
     show_untitled(mut s, untitled)
+    restore_panes(mut s)
     let at = first
     while at < s.start_open.len() {
         let raw_path = copy_str(s.start_open[at].path)
@@ -378,6 +381,7 @@ fn load_start(mut s: State) needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.
             record_recent_folder(mut s, s.root)
         } else if raw_path.len() > 0u64 {
             open_path(mut s, raw_path)
+            sync_active_pane(mut s)
             let ci = s.cur
             if s.docs[ci].path.len() > 0u64 { record_recent_file(mut s, s.docs[ci].path) }
             if line > 0u64 && !is_readonly_doc(s.docs[ci]) {

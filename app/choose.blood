@@ -1,0 +1,171 @@
+namespace hema
+
+// What the user picks for one tab from the status bar: its language, indentation and line endings.
+// A pick wins over the file name, `.editorconfig` and the settings, and is kept in the session.
+
+/// What the prompt box offers in `.Choose` mode, in the status bar's order.
+@derive(Copy, Eq) pub enum Choice { Indent, Ending, Lang }
+
+const LANG_COUNT: u64 = 35
+const LANGS: [Lang; 35] = [
+    .Plain, .Batch, .Blood, .C, .CSharp, .CMake, .Config, .Css, .Dart, .Diff, .Docker, .Go, .GraphQL, .Markup
+    .Java, .Js, .Json, .Jsx, .Kotlin, .Lua, .Make, .Markdown, .Php, .PowerShell, .Proto, .Python, .Ruby, .Rust
+    .Shell, .Sql, .Swift, .Hcl, .Tsx, .Ts, .Zig
+]
+
+const INDENT_COUNT: u64 = 8
+
+/// Indentation `k` of the list: spaces a step (0 for tabs), and columns a tab spans (0 keeps it).
+fn indent_choice(k: u64) -> [u64; 2] {
+    match k {
+        0u64 => [2u64, 0u64]
+        1u64 => [3u64, 0u64]
+        2u64 => [4u64, 0u64]
+        3u64 => [8u64, 0u64]
+        4u64 => [0u64, 2u64]
+        5u64 => [0u64, 4u64]
+        _ => [0u64, 8u64]
+    }
+}
+
+fn choice_count(c: Choice) -> u64 {
+    match c { .Indent => INDENT_COUNT, .Ending => 2u64, .Lang => LANG_COUNT }
+}
+
+fn choice_label(c: Choice, k: u64) -> str {
+    match c {
+        .Lang => copy_str(LANGS[k].label())
+        .Ending => copy_str(if k == 0u64 { "LF (Unix)" } else { "CRLF (Windows)" })
+        .Indent => {
+            if k + 1u64 == INDENT_COUNT { return copy_str("Detect automatically") }
+            let to = indent_choice(k)
+            if to[0u64] == 0u64 { "Tabs: ${to[1u64]}" } else { "Spaces: ${to[0u64]}" }
+        }
+    }
+}
+
+/// The entry that holds now, or the first.
+fn choice_now(s: State) -> u64 {
+    let d = s.docs[s.cur]
+    let k: u64 = 0
+    while k < choice_count(s.choosing) {
+        let same = match s.choosing {
+            .Lang => LANGS[k] == d.lang
+            .Ending => (k == 1u64) == is_crlf(d)
+            .Indent => {
+                let to = indent_choice(k)
+                k + 1u64 < INDENT_COUNT && to[0u64] == d.unit && (d.unit > 0u64 || to[1u64] == d.tab)
+            }
+        }
+        if same { return k }
+        k += 1u64
+    }
+    0u64
+}
+
+/// Offer the choices, with the present one highlighted.
+fn open_choice(mut s: State, c: Choice) {
+    if s.docs[s.cur].blank || !can_edit(s.docs[s.cur]) { s.note = copy_str("nothing to set for this view"); return }
+    s.choosing = c
+    open_palette(mut s, .Choose)
+    s.hit = choice_now(s)
+}
+
+/// List what the query leaves of the choices: names holding it as typed, then looser matches.
+fn choice_filter(mut s: State) {
+    let c = s.choosing
+    let passes: u64 = if s.query.len() == 0u64 { 1u64 } else { 2u64 }
+    for pass in 0..passes {
+        for k in 0..choice_count(c) {
+            if ranked(choice_label(c, k), s.query, pass) { s.hits.push(k) }
+        }
+    }
+}
+
+fn choose(mut s: State, k: u64) {
+    let i = s.cur
+    match s.choosing {
+        .Lang => {
+            set_lang(mut s.docs[i], LANGS[k])
+            // Picking what the name says anyway leaves later renames free to change it.
+            s.docs[i].lang_set = LANGS[k] != Lang.from_name(s.docs[i].path)
+        }
+        .Ending => set_ending(mut s, i, if k == 1u64 { .Crlf } else { .Lf })
+        .Indent => {
+            if k + 1u64 == INDENT_COUNT {
+                s.docs[i].unit_set = false
+                fit_indent(mut s.docs[i], s.settings)
+            } else {
+                let to = indent_choice(k)
+                set_unit(mut s.docs[i], to[0u64], if to[1u64] > 0u64 { to[1u64] } else { s.docs[i].tab })
+            }
+        }
+    }
+    s.docs[i].preview = false
+}
+
+fn set_lang(mut d: Doc, to: Lang) {
+    d.lang = to
+    d.lang_set = true
+    d.ckpts.clear()
+    d.span_lines = 0u64
+}
+
+fn set_unit(mut d: Doc, unit: u64, tab: u64) {
+    d.unit = unit
+    d.tab = tab
+    d.unit_set = true
+}
+
+/// Rewrite tab `k`'s line endings, as one undo step.
+fn set_ending(mut s: State, k: u64, to: Ending) {
+    s.docs[k].ending = to
+    let text = tidied(s.docs[k].text, Rules { ending: to })
+    swap_text(mut s, k, text)
+}
+
+// ---- in the session ---------------------------------------------------------
+
+/// The picks made for `d` as one word, such as `lPY,i2.4,ecrlf`; empty when there are none.
+fn picks_text(d: Doc) -> str {
+    let out = ""
+    if d.lang_set { out.push("l${d.lang.badge()},") }
+    if d.unit_set { out.push("i${d.unit}.${d.tab},") }
+    if d.ending != .Keep { out.push(if is_crlf(d) { "ecrlf," } else { "elf," }) }
+    out
+}
+
+/// Mix the picks made for `d` into `h`. The signatures run several times a second, so unlike
+/// `picks_text` this allocates nothing.
+@overflow(wrap) fn mix_picks(from: u64, d: Doc) -> u64 {
+    let h = from
+    if d.lang_set {
+        let name = d.lang.badge()
+        for b in 0..name.len() { h = (h ^ name.byte(b).to_u64()) * 1099511628211u64 }
+    }
+    if d.unit_set { h = (h ^ (1000u64 + d.unit * 100u64 + d.tab)) * 1099511628211u64 }
+    if d.ending != .Keep { h = (h ^ (if is_crlf(d) { 501u64 } else { 502u64 })) * 1099511628211u64 }
+    h
+}
+
+/// Put back what `picks_text` wrote. Anything else is ignored.
+fn apply_picks(mut d: Doc, picks: str) {
+    let a: u64 = 0
+    while a < picks.len() {
+        let b = std.bytes.find_byte(picks, a, picks.len(), 44u8)
+        let word = copy_str(picks[a..b])
+        a = b + 1u64
+        if word.len() < 2u64 { continue }
+        let rest = copy_str(word[1u64..word.len()])
+        if word.byte(0u64) == 'l' {
+            for l in LANGS { if rest == l.badge() { set_lang(mut d, l); break } }
+        } else if word.byte(0u64) == 'i' {
+            let dot = std.bytes.find_byte(rest, 0u64, rest.len(), 46u8)
+            if dot >= rest.len() || dot > 2u64 || rest.len() > 5u64 { continue }
+            let unit = rec_number(rest, 0u64, dot, 0u64)
+            let tab = rec_number(rest, dot + 1u64, rest.len(), 0u64)
+            if unit <= TAB_MAX && tab > 0u64 && tab <= TAB_MAX { set_unit(mut d, unit, tab) }
+        } else if word == "ecrlf" { d.ending = .Crlf }
+        else if word == "elf" { d.ending = .Lf }
+    }
+}

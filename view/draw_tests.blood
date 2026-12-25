@@ -103,6 +103,46 @@ test "the find toggles can be clicked" {
     assert s.find_case && s.mode == .Find && s.matches == 1u64
 }
 
+test "language, line ending and indentation are picked from the status bar" {
+    let s = new_state()
+    press(mut s, 110u32)
+    update(mut s, .Typed("a\nb"))
+    update(mut s, .Window(1200.0, 760.0))
+    let w = ui.Scene.open<Msg>(4096, 1200.0, 760.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let i = s.cur
+    let y = 760.0 - STATUS_H / 2.0
+    w.input_with(mut s, .Down { x: 1185.0, y }, draw, test_on)
+    assert s.mode == .Choose && s.choosing == .Lang
+    update(mut s, .Typed("markd"))
+    submit(mut s)
+    assert s.mode == .Edit && s.docs[i].lang == .Markdown
+    // The rest of the bar does nothing.
+    w.input_with(mut s, .Up { x: 1185.0, y }, draw, test_on)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    w.input_with(mut s, .Down { x: 300.0, y }, draw, test_on)
+    assert s.mode == .Edit
+
+    // The list opens on what holds now; line endings change as one undo step.
+    update(mut s, .StatusPick(.Ending))
+    assert s.hit == 0u64
+    s.hit = 1u64
+    submit(mut s)
+    assert s.docs[i].text == "a\r\nb" && is_crlf(s.docs[i])
+    undo(mut s.docs[i])
+    assert s.docs[i].text == "a\nb"
+
+    update(mut s, .StatusPick(.Indent))
+    update(mut s, .Typed("tabs: 8"))
+    submit(mut s)
+    assert s.docs[i].unit == 0u64 && s.docs[i].tab == 8u64
+    // A second click puts the list away.
+    update(mut s, .StatusPick(.Lang))
+    update(mut s, .StatusPick(.Lang))
+    assert s.mode == .Edit
+}
+
 test "the scroll bar stands in for a hidden minimap" {
     let s = new_state()
     let text = ""
@@ -152,6 +192,44 @@ test "a double click beside the welcome screen's rows starts an untitled file" {
         w.input_with(mut s, .Down { x, y: TOP + 20.0 }, draw, test_on)
         assert !s.docs[0u64].blank && s.docs.len() == 1u64 && s.docs[0u64].path.len() == 0u64
     }
+}
+
+/// Two quick presses at one point.
+fn double_click(mut s: State, x: f32, y: f32) {
+    let w = ui.Scene.open<Msg>(4096, 1200.0, 760.0)
+    let sh = ui.FakeShell {}
+    for _ in 0..2u64 {
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+        w.input_with(mut s, .Down { x, y }, draw, test_on)
+        w.input_with(mut s, .Up { x, y }, draw, test_on)
+    }
+}
+
+test "a double click on the empty end of the tab bar starts an untitled tab" {
+    let s = new_state()
+    show_doc(mut s, "a.js", "one\n")
+    update(mut s, .Window(1200.0, 760.0))
+    double_click(mut s, 900.0, 20.0)
+    assert s.docs.len() == 2u64 && s.cur == 1u64 && s.docs[1u64].path.len() == 0u64
+    // Closing the last tab puts the empty end under the pointer: the next press is not a double click.
+    let end = tabs_x(s) + 2.0 * top_strip(s).wide
+    double_click(mut s, end - TAB_CLOSE + 2.0, 20.0)
+    assert s.docs.len() == 1u64 && s.docs[0u64].path == "a.js"
+}
+
+test "a double click on a split pane's empty tab bar starts the tab in that pane" {
+    let s = new_state()
+    show_doc(mut s, "a.js", "one\n")
+    show_doc(mut s, "b.js", "two\n")
+    update(mut s, .Window(1200.0, 760.0))
+    split_pane(mut s)
+    assert s.pane == 1u64
+    double_click(mut s, side_w(s) + pane_w(s) - 20.0, TAB_H + 10.0)
+    assert s.pane == 0u64 && s.panes[0u64].tabs.len() == 2u64 && s.panes[1u64].tabs.len() == 1u64
+    assert s.docs.len() == 3u64 && s.docs[s.cur].path.len() == 0u64
+    // The bar above the panes holds no tabs.
+    double_click(mut s, 900.0, 20.0)
+    assert s.docs.len() == 3u64
 }
 
 test "the pointer's place is tracked for hover and cursor shape" {

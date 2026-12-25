@@ -13,7 +13,8 @@ const NO_UNTITLED: u64 = 18446744073709551615
 
 /// One line per tab with a file: `*` for the current one, the caret, a tab, the path. The text of
 /// untitled tabs is in the snapshot (`app/recovery`); when one is current, a line `*n`, a tab and
-/// `?` says it is the n-th of them.
+/// `?` says it is the n-th of them. What was picked for a tab follows its path after another tab.
+/// The split panes come last (`panes_text`).
 fn session_text(s: State) -> str {
     let out = ""
     let untitled: u64 = 0
@@ -21,26 +22,135 @@ fn session_text(s: State) -> str {
     while k < s.docs.len() {
         if s.docs[k].path.len() > 0u64 {
             let mark = if k == s.cur { "*" } else { "" }
-            out.push("${mark}${s.docs[k].caret}\t${s.docs[k].path}\n")
+            let picks = picks_text(s.docs[k])
+            let more = if picks.len() > 0u64 { "\t${picks}" } else { copy_str("") }
+            out.push("${mark}${s.docs[k].caret}\t${s.docs[k].path}${more}\n")
         } else if is_untitled(s.docs[k]) {
             if k == s.cur { out = "*${untitled}\t?\n${out}" }
             untitled += 1u64
         }
         k += 1u64
     }
+    out.push(panes_text(s))
     out
 }
 
-/// Make the n-th untitled tab the current one, if there is one.
-fn show_untitled(mut s: State, n: u64) {
+/// The n-th untitled tab, or `NONE`.
+fn untitled_at(s: State, n: u64) -> u64 {
     let seen: u64 = 0
     let k: u64 = 0
     while k < s.docs.len() {
         if is_untitled(s.docs[k]) {
-            if seen == n { s.cur = k; reveal(mut s); return }
+            if seen == n { return k }
             seen += 1u64
         }
         k += 1u64
+    }
+    NONE
+}
+
+/// Make the n-th untitled tab the current one, if there is one.
+fn show_untitled(mut s: State, n: u64) {
+    let k = untitled_at(s, n)
+    if k != NONE { s.cur = k; reveal(mut s) }
+}
+
+// ---- split panes ------------------------------------------------------------
+
+/// In `State.plan`, untitled tab n is this plus n: they come back after the files.
+const UNTITLED_REF: u64 = 1099511627776
+
+/// One line per split pane: `p`, `*` for the one in front, a tab, then its tabs: `f3` is the
+/// fourth file of the session, `u0` the first untitled tab, and `*` marks the one shown.
+fn panes_text(s: State) -> str {
+    let out = ""
+    for p in 0..s.panes.len() {
+        out.push(if p == s.pane { "p*\t" } else { "p\t" })
+        for t in 0..s.panes[p].tabs.len() {
+            let d = s.panes[p].tabs[t]
+            if d >= s.docs.len() { continue }
+            let named = s.docs[d].path.len() > 0u64
+            if !named && !is_untitled(s.docs[d]) { continue }
+            let n: u64 = 0
+            for k in 0..d { if if named { s.docs[k].path.len() > 0u64 } else { is_untitled(s.docs[k]) } { n += 1u64 } }
+            let shown = if t == s.panes[p].active { "*" } else { "" }
+            out.push("${shown}${if named { "f" } else { "u" }}${n} ")
+        }
+        out.push("\n")
+    }
+    out
+}
+
+/// Read those lines into `s.plan`. `files` says which tab each file of the session became.
+fn plan_panes(mut s: State, text: str, files: Vec<u64>) {
+    s.plan.clear()
+    s.plan_at = 0u64
+    let a: u64 = 0
+    while a < text.len() && s.plan.len() < MAX_PANES {
+        let end = std.bytes.find_byte(text, a, text.len(), 10u8)
+        let line = copy_str(text[a..end])
+        a = end + 1u64
+        if !line.starts_with("p") { continue }
+        let tabs: Vec<u64> = []
+        let active: u64 = 0
+        let i = std.bytes.find_byte(line, 0u64, line.len(), 9u8) + 1u64
+        while i < line.len() {
+            let e = std.bytes.find_byte(line, i, line.len(), 32u8)
+            let star = line.byte(i) == '*'
+            if star { i += 1u64 }
+            if i < e {
+                let n = rec_number(line, i + 1u64, std.num.min(e, i + 7u64), 0u64)
+                let to = if line.byte(i) == 'u' { UNTITLED_REF + n } else if n < files.len() { files[n] } else { NONE }
+                if to != NONE {
+                    if star { active = tabs.len() }
+                    tabs.push(to)
+                }
+            }
+            i = e + 1u64
+        }
+        if tabs.is_empty() { continue }
+        if line.starts_with("p*") { s.plan_at = s.plan.len() }
+        s.plan.push(Pane { tabs: move tabs, active })
+    }
+}
+
+/// Split the editor as the session had it, once every tab is back. A pane with none left is
+/// dropped, and a tab no pane holds goes to the one in front.
+fn restore_panes(mut s: State) {
+    let panes: Vec<Pane> = []
+    let front: u64 = 0
+    for p in 0..s.plan.len() {
+        let tabs: Vec<u64> = []
+        let active: u64 = 0
+        for t in 0..s.plan[p].tabs.len() {
+            let to = s.plan[p].tabs[t]
+            let d = if to >= UNTITLED_REF { untitled_at(s, to - UNTITLED_REF) } else { to }
+            if d == NONE || d >= s.docs.len() { continue }
+            if t == s.plan[p].active { active = tabs.len() }
+            tabs.push(d)
+        }
+        if tabs.is_empty() { continue }
+        if p == s.plan_at { front = panes.len() }
+        panes.push(Pane { tabs: move tabs, active })
+    }
+    s.plan.clear()
+    let split = panes.len() > 1u64
+    if split { s.panes = move panes; s.pane = front }
+    if s.panes.is_empty() { return }
+    for d in 0..s.docs.len() {
+        let held = false
+        for p in 0..s.panes.len() { for t in s.panes[p].tabs { if t == d { held = true } } }
+        if !held { let f = s.pane; s.panes[f].tabs.push(d) }
+    }
+    if !split { sync_active_pane(mut s); return }
+    s.cur = pane_doc(s, front)
+    order_docs(mut s)
+    let lh = line_h(s)
+    for p in 0..s.panes.len() {
+        let d = pane_doc(s, p)
+        s.panes[p].top = s.docs[d].top
+        // The first frame is painted before any message is handled.
+        if !is_readonly_doc(s.docs[d]) { ensure_ckpts(mut s.docs[d], lh) }
     }
 }
 
@@ -60,7 +170,9 @@ fn session_entries(text: str, mut out: Vec<Found>, mut current: u64) {
         if p + 1u64 < i && text.byte(p) == 9u8 {
             p += 1u64
             if star { current = out.len() }
-            out.push(Found { path: copy_str(text[p..i]), line: caret, label: copy_str("") })
+            let e = std.bytes.find_byte(text, p, i, 9u8)
+            let picks = if e < i { copy_str(text[e + 1u64..i]) } else { copy_str("") }
+            out.push(Found { path: copy_str(text[p..e]), line: caret, label: move picks })
         }
         i += 1u64
         a = i
@@ -81,8 +193,9 @@ fn sessions_dir() -> str needs { std.sys.Env } { "${recovery_dir()}/sessions" }
     "${h}.tabs"
 }
 
-/// Changes when the folder, the tabs or the current tab do. Carets are left out: they move with
-/// every key, and are saved when the folder or the window closes.
+/// Changes when the folder, the tabs, what was picked for them, the panes or the current tab do.
+/// Carets are left out: they move with every key, and are saved when the folder or the window
+/// closes. Runs several times a second, so it allocates nothing.
 @overflow(wrap) fn session_signature(s: State) -> u64 {
     let h: u64 = (1469598103934665603u64 ^ s.cur) * 1099511628211u64
     for b in 0..s.root.len() { h = (h ^ s.root.byte(b).to_u64()) * 1099511628211u64 }
@@ -95,7 +208,17 @@ fn sessions_dir() -> str needs { std.sys.Env } { "${recovery_dir()}/sessions" }
             i += 1u64
         }
         h = (h ^ 10u64) * 1099511628211u64
+        h = mix_picks(h, s.docs[k])
         k += 1u64
+    }
+    for p in 0..s.panes.len() {
+        h = (h ^ (if p == s.pane { 11u64 } else { 12u64 })) * 1099511628211u64
+        h = (h ^ s.panes[p].active) * 1099511628211u64
+        for t in s.panes[p].tabs {
+            // An untitled tab is only kept once there is something in it.
+            let kept = t < s.docs.len() && is_untitled(s.docs[t])
+            h = (h ^ (t * 2u64 + (if kept { 1u64 } else { 0u64 }) + 13u64)) * 1099511628211u64
+        }
     }
     h
 }
@@ -131,25 +254,32 @@ fn last_folder_in(dir: str) -> str needs { std.sys.Fs } {
 }
 
 /// Reopen the current folder's tabs, carets where they were. Missing files are skipped. Returns
-/// which untitled tab was the current one, for `show_untitled`, or `NO_UNTITLED`.
+/// which untitled tab was the current one, for `show_untitled`, or `NO_UNTITLED`. The split panes
+/// wait in `s.plan` for `restore_panes`.
 fn restore_session_in(mut s: State, dir: str) -> u64 needs { std.sys.Fs, std.sys.Clock } {
     let entries: Vec<Found> = []
     let current: u64 = 0
+    let panes = ""
+    let files: Vec<u64> = []
     if read_or_empty("${dir}/${session_name(s.root, s.no_folder)}") is .Some(text) {
         session_entries(text, mut entries, mut current)
+        panes = copy_str(text)
     } else if !s.no_folder {
         if read_or_empty("${s.root}/${OLD_SESSION}") is .Some(old) { session_entries(old, mut entries, mut current) }
     }
-    if entries.is_empty() { return NO_UNTITLED }
+    if entries.is_empty() { plan_panes(mut s, panes, files); return NO_UNTITLED }
     let untitled = if current < entries.len() && entries[current].path == "?" { entries[current].line } else { NO_UNTITLED }
     let shown = s.cur
     let k: u64 = 0
     while k < entries.len() {
         let path = copy_str(entries[k].path)
-        if path == "?" || !entry_exists(path) { k += 1u64; continue }
+        if path == "?" { k += 1u64; continue }
+        if !entry_exists(path) { files.push(NONE); k += 1u64; continue }
         open_path(mut s, path)
         let i = s.cur
+        files.push(if s.docs[i].path == path { i } else { NONE })
         if s.docs[i].path == path {
+            apply_picks(mut s.docs[i], entries[k].label)
             let at = std.num.min(entries[k].line, s.docs[i].text.len())
             while at > 0u64 && at < s.docs[i].text.len() && is_cont(s.docs[i].text.byte(at)) { at -= 1u64 }
             s.docs[i].caret = at
@@ -159,6 +289,7 @@ fn restore_session_in(mut s: State, dir: str) -> u64 needs { std.sys.Fs, std.sys
         }
         k += 1u64
     }
+    plan_panes(mut s, panes, files)
     if shown < s.docs.len() { s.cur = shown }
     s.note = copy_str("")
     untitled

@@ -311,8 +311,9 @@ fn found_unit(d: Doc) -> Option<u64> {
     if best == 0u64 { .None } else { .Some(best) }
 }
 
-/// Settle how `d` indents: `.editorconfig`, then `set.indent` (`auto` inspects the file).
+/// Settle how `d` indents, unless the user picked it: `.editorconfig`, then `set.indent` (`auto` inspects the file).
 fn fit_indent(mut d: Doc, set: Settings) {
+    if d.unit_set { return }
     let r = d.rules
     let found = found_unit(d)
     d.tab = if r.tab > 0u64 { r.tab } else if r.size > 0u64 { r.size } else { set.indent_size }

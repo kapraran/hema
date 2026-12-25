@@ -65,6 +65,83 @@ fn session_round_trip() needs { std.sys.Env, std.sys.Fs, std.sys.Clock } fails {
     assert next.docs[3u64].text == "second idea" && next.docs[3u64].dirty
 }
 
+test "picks and split panes come back with the session" {
+    provide { std.sys.Host } { picks_round_trip()? }
+}
+
+fn picks_round_trip() needs { std.sys.Env, std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, std.Malformed } {
+    let dir = std.r#test.TempDir.with_prefix("hema-picks")?
+    defer std.r#test.TempDir.close(move dir) catch {
+        std.sys.IoError { .. } => {}
+    }
+    let at = slashes("${dir.path()}/sessions")
+    let root = slashes(dir.path())
+    std.sys.write_text("${root}/a.txt", "one\n")?
+    std.sys.write_text("${root}/b.txt", "two\n")?
+
+    let s = new_state()
+    s.no_folder = true
+    show_doc(mut s, "${root}/a.txt", "one\n")
+    show_doc(mut s, "${root}/gone.txt", "gone\n")
+    show_doc(mut s, "${root}/b.txt", "two\n")
+    set_lang(mut s.docs[0u64], .Python)
+    set_unit(mut s.docs[0u64], 0u64, 8u64)
+    press(mut s, 110u32)
+    update(mut s, .Typed("x\ny"))
+    set_lang(mut s.docs[3u64], .Go)
+    set_ending(mut s, 3u64, .Crlf)
+    assert s.docs[3u64].text == "x\r\ny"
+    s.panes = [Pane { tabs: [0u64, 1u64], active: 0u64 }, Pane { tabs: [2u64, 3u64], active: 1u64 }]
+    s.pane = 1u64
+    s.cur = 3u64
+    save_session_in(s, at)
+
+    let back = new_state()
+    back.no_folder = true
+    let n = restore_session_in(mut back, at)
+    let kept: Vec<Recovered> = []
+    parse_recovery(snapshot_text(s, true), mut kept)
+    assert apply_recovered(mut back, kept) == 1u64
+    show_untitled(mut back, n)
+    restore_panes(mut back)
+    // The file that is gone leaves its pane; the rest stand as they did.
+    assert back.docs.len() == 3u64 && back.panes.len() == 2u64 && back.pane == 1u64
+    assert back.panes[0u64].tabs.len() == 1u64 && back.panes[1u64].tabs.len() == 2u64
+    assert back.docs[pane_doc(back, 0u64)].path == "${root}/a.txt"
+    assert back.docs[back.cur].text == "x\r\ny" && pane_doc(back, 1u64) == back.cur
+    assert back.docs[back.cur].lang == .Go && is_crlf(back.docs[back.cur])
+    let a = pane_doc(back, 0u64)
+    assert back.docs[a].lang == .Python && back.docs[a].unit == 0u64 && back.docs[a].tab == 8u64
+    // Settings and `.editorconfig` leave a pick alone.
+    fit_indent(mut back.docs[a], back.settings)
+    assert back.docs[a].tab == 8u64
+
+    // A pane whose files are all gone is not brought back.
+    let lone = new_state()
+    show_doc(mut lone, "a.txt", "one\n")
+    plan_panes(mut lone, "0\ta.txt\n0\tgone.txt\np\tf0* \np*\t*f1 \n", [0u64, NONE])
+    restore_panes(mut lone)
+    assert lone.panes.is_empty() && lone.plan.is_empty()
+}
+
+test "the session signature follows picks and panes" {
+    let s = doc_of("hello")
+    let seen: Vec<u64> = [session_signature(s)]
+    set_lang(mut s.docs[0u64], .Go)
+    seen.push(session_signature(s))
+    set_unit(mut s.docs[0u64], 2u64, 4u64)
+    seen.push(session_signature(s))
+    set_ending(mut s, 0u64, .Crlf)
+    seen.push(session_signature(s))
+    show_doc(mut s, "b.txt", "two\n")
+    seen.push(session_signature(s))
+    s.panes = [Pane { tabs: [0u64] }, Pane { tabs: [1u64] }]
+    seen.push(session_signature(s))
+    s.pane = 1u64
+    seen.push(session_signature(s))
+    for k in 1..seen.len() { assert seen[k] != seen[k - 1u64] }
+}
+
 test "quitting asks about changed files, not about untitled tabs the session keeps" {
     let s = new_state()
     press(mut s, 110u32)

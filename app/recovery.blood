@@ -12,6 +12,8 @@ pub struct Recovered {
     path: str
     text: str
     caret: u64
+    /// What was picked for the tab (`picks_text`).
+    picks: str
 }
 
 fn recovery_dir() -> str needs { std.sys.Env } {
@@ -47,7 +49,7 @@ fn snapshot_text(s: State, untitled_only: bool) -> str {
         let d = s.docs[k]
         if d.dirty && d.unopened.len() == 0u64 && !is_img_doc(d) && (!untitled_only || is_untitled(d)) {
             let whole = recovery_path(s, d)
-            out.push("R ${d.caret} ${whole.len()} ${d.text.len()}\n")
+            out.push("R ${d.caret} ${whole.len()} ${d.text.len()} ${picks_text(d)}\n")
             out.push(whole)
             out.push(d.text)
         }
@@ -89,11 +91,15 @@ fn parse_recovery(text: str, mut out: Vec<Recovered>) {
         while j < nl && text.byte(j) != ' ' { j += 1u64 }
         if j >= nl { break }
         let t_len = rec_number(text, j + 1u64, nl, 0u64)
+        // Older snapshots end the line here.
+        let q = j + 1u64
+        while q < nl && text.byte(q) != ' ' { q += 1u64 }
+        let picks = if q < nl { copy_str(text[q + 1u64..nl]) } else { copy_str("") }
         let start = nl + 1u64
         if start + p_len + t_len > n { break }
         let path = copy_str(text[start..start + p_len])
         let body = copy_str(text[start + p_len..start + p_len + t_len])
-        out.push(Recovered { path: move path, text: move body, caret })
+        out.push(Recovered { path: move path, text: move body, caret, picks: move picks })
         pos = start + p_len + t_len
     }
 }
@@ -161,6 +167,7 @@ fn store_snapshot(text: str) -> bool needs { std.sys.Fs, std.sys.Env } {
             any = true
             h = (h ^ text_id(d)) * 1099511628211u64
             h = (h ^ (k + 1u64)) * 1099511628211u64
+            h = mix_picks(h, d)
             let p = d.path
             let i: u64 = 0
             while i < p.len() {
@@ -208,6 +215,7 @@ fn apply_recovered(mut s: State, entries: Vec<Recovered>) -> u64 needs { std.sys
         s.docs[where].saved = 1u64
         s.docs[where].caret = at
         s.docs[where].anchor = at
+        apply_picks(mut s.docs[where], entries[k].picks)
         if local.len() > 0u64 {
             s.docs[where].stamp = stamp_of(local)
             read_rules(mut s, where)

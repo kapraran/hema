@@ -28,6 +28,9 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
     let bare = s.panes.len() > 1u64 || (blank && s.docs.len() == 1u64)
     let open_tabs: u64 = if bare { 0u64 } else { tabs.shown }
     let more_tabs = tabs.more && !bare
+    // Split panes have tab bars of their own.
+    let top_tabs = s.panes.len() <= 1u64
+    let marks = status_marks(mut v, s, width)
     let top = s.docs[n].top
     let left = s.docs[n].left
     let dragging = s.dragging
@@ -80,9 +83,10 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                 let on_more = more_tabs && slot != NONE && !on_tab
                 let on_close = on_tab && ev.x - tabs_left - slot.to_f32() * tab_wide > tab_wide - TAB_CLOSE
                 match ev.kind {
-                    .Down { .. } => {
+                    .Down { clicks, .. } => {
                         if on_button { .Send(.ShowMenu(.Bar(0u64))) }
                         else if on_more { .Send(.TabPage(0u64)) }
+                        else if top_tabs && slot != NONE && !on_tab { .Send(.TabSpace(0u64, clicks)) }
                         else if !on_tab { .Take }
                         else if on_close { .Send(.CloseTab(t)) }
                         else { .Send(.TabPress(t, ev.x, ev.y)) }
@@ -213,6 +217,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                         if on_row { .Send(.Pick(row)) }
                         else if flag != NONE { .Send(.FindFlag(flag)) }
                         else if on_panel { .Take }
+                        else if on_ptab && hit_pane < 3u64 && !pt_more[hit_pane] && px >= pt_shown[hit_pane].to_f32() * pt_wide[hit_pane] { .Send(.TabSpace(hit_pane, clicks)) }
                         else if on_ptab { .Send(.PaneTabHit(hit_pane, px, y + TAB_H)) }
                         else if on_bar { .Send(.BarDown(hit_pane, py)) }
                         else if greet != NONE { .Send(.Run(HELLO[greet])) }
@@ -290,7 +295,19 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                 })
             }
         }
-        v.col("status", ui.Box { h: .Fixed(STATUS_H), style: chrome }) { mut v => paint_status(mut v, s, width) }
+        v.col("status", ui.Box { h: .Fixed(STATUS_H), style: chrome }) { mut v => paint_status(mut v, s, width, marks) }
+        v.on_input(|move ev| {
+            let k: u64 = if ev.x < marks[0u64] || ev.x >= marks[3u64] { NONE } else if ev.x < marks[1u64] { 0u64 } else if ev.x < marks[2u64] { 1u64 } else { 2u64 }
+            match ev.kind {
+                .Down { .. } => if k == NONE { .Pass } else { .Send(.StatusPick(if k == 0u64 { .Indent } else if k == 1u64 { .Ending } else { .Lang })) }
+                .Move => {
+                    let z: Zone = if k == NONE { .Nowhere } else { .Status(k) }
+                    if z != zone { .Send(.Over(z)) } else { .Pass }
+                }
+                .Leave => if zone != .Nowhere { .Send(.Over(.Nowhere)) } else { .Pass }
+                _ => .Pass
+            }
+        })
     }
     let landing = drop_span(s)
     if landing[1u64] > 0.0 {

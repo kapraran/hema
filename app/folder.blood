@@ -117,6 +117,7 @@ fn switch_folder(mut s: State, dir: str) needs { std.sys.Fs, std.sys.Env, std.sy
     show_folder(mut s)
     s.side = true
     let _ = restore_session(mut s)
+    restore_panes(mut s)
     s.note = "opened folder ${s.root}"
 }
 

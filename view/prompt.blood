@@ -84,12 +84,13 @@ fn browse_label(s: State) -> str {
 }
 
 /// What stands in the box while it is empty.
-fn invitation(m: Mode) -> str {
-    match m {
+fn invitation(s: State) -> str {
+    match s.mode {
         .Goto => "Go to file, or :line"
         .Command => "Run a command"
         .Symbol => "Go to symbol"
         .Recent => "Recent files and folders"
+        .Choose => match s.choosing { .Lang => "Language", .Indent => "Indentation", .Ending => "Line endings" }
         .Input => ""
         .Find => "Find"
         .Replace => "Text to replace"
@@ -172,7 +173,7 @@ fn paint_prompt(mut v: ui.View<Msg>, s: State) {
     let word_x = paint_find_flags(mut v, s, wide) - word_w
     let room = std.f32.max(word_x - x - 14.0, 20.0)
     label(mut v, word, word_x, 0.0, word_w + 8.0, PAL_BOX, ink(dimmed(th)), sans())
-    if s.query.len() == 0u64 { label(mut v, invitation(s.mode), x + 6.0, 0.0, room, PAL_BOX, ink(faint(th)), big) }
+    if s.query.len() == 0u64 { label(mut v, invitation(s), x + 6.0, 0.0, room, PAL_BOX, ink(faint(th)), big) }
     let typed_w = std.f32.min(v.measure_text(s.query, big), room)
     // Text the box came with is shown selected: typing replaces it.
     if s.seeded { round_fill(mut v, x - 2.0, PAL_BOX / 2.0 - 10.0, typed_w + 4.0, 20.0, 3.0, ink(th.sel)) }
@@ -198,6 +199,7 @@ fn paint_prompt(mut v: ui.View<Msg>, s: State) {
                 let quiet = if recent_is_folder(s, hit) { lbl.len() } else { dir_len(lbl) }
                 paint_choice(mut v, s, lbl, y, wide - 36.0, quiet)
             }
+            .Choose => paint_choice(mut v, s, choice_label(s.choosing, hit), y, wide - 36.0, 0u64)
             .Command => paint_command(mut v, s, hit, y, wide)
             .Symbol => paint_choice(mut v, s, s.symbols[hit].label, y, wide - 36.0, 0u64)
             .Search | .SearchReplaceWith | .ConfirmReplace => paint_choice(mut v, s, s.found[hit].label, y, wide - 36.0, s.found[hit].path.len())
