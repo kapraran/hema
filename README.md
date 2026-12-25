@@ -66,13 +66,13 @@ Comments and trailing commas are fine.
 
 ```jsonc
 {
-  "theme": "Blood",
-  "font_size": 13,
-  "tab_size": 4,
-  "insert_spaces": false,
-  "word_wrap": false,
-  "sidebar": true,
-  "minimap": true
+  "ui.theme": "Blood",
+  "editor.fontSize": 13,
+  "editor.tabSize": 4,
+  "editor.insertSpaces": false,
+  "editor.wordWrap": false,
+  "ui.sidebar": true,
+  "ui.minimap": true
 }
 ```
 

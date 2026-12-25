@@ -105,8 +105,9 @@ Every file is `namespace aima`; folders are only for people. `*_tests.blood` sit
 - Unsaved work is never dropped on one press. `State.armed` names what was warned about (a tab, or quitting); typing,
   any chord other than close/quit, and clicking elsewhere withdraw it. The window's X goes through `sh.on_close`.
 - The user's settings are `%USERPROFILE%\.aima.json`: JSON with comments and trailing commas (`plain_json` blanks them,
-  keeping offsets). Choosing a theme rewrites only that value; the rest of the file is the user's. The old `.aima-theme`
-  is still read when there is no settings file. Saving settings applies only what changed, so a zoom survives.
+  keeping offsets). Keys are flat and dotted: `ui.` is the window around the text, `editor.` the text itself. No VS Code
+  names like `workbench` (the user's rule). Choosing a theme rewrites only that value; the rest of the file is the
+  user's. The old `.aima-theme` is still read when there is no settings file. Saving settings applies only what changed, so a zoom survives.
 - Indentation: `.editorconfig`, then what the file does, then the settings (`fit_indent`). Both config files are read
   only when a file is opened, saved or changed on disk, never while drawing.
 - Undo takes a word at a time (`Doc.run`). Each text has an id, and a tab is unsaved when its id is not the saved one:

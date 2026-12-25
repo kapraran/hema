@@ -2,6 +2,7 @@ namespace aima
 
 // The user's settings: `.aima.json` in the home folder. It is JSON with comments and trailing
 // commas (JSONC). Aima only ever changes the theme in it, and leaves every other byte alone.
+// Names are flat and dotted: `ui.` is the window around the text, `editor.` the text itself.
 
 pub struct Settings {
     pub theme: str = "Blood"
@@ -80,13 +81,13 @@ fn read_settings(text: str, mut out: Settings) -> str {
         let _ = std.json.Value.parse(json)?
         let c = std.json.Cursor.new(json)
         let set = Settings {}
-        set.theme = c.str_or("theme", set.theme)?
-        set.font_size = std.num.clamp(c.f64_or("font_size", 13.0)?, 8.0, 40.0).to_f32()
-        set.tab_size = std.num.clamp(c.u64_or("tab_size", 4u64)?, 1u64, TAB_MAX)
-        set.insert_spaces = c.bool_or("insert_spaces", false)?
-        set.word_wrap = c.bool_or("word_wrap", false)?
-        set.sidebar = c.bool_or("sidebar", true)?
-        set.minimap = c.bool_or("minimap", true)?
+        set.theme = c.str_or("ui.theme", set.theme)?
+        set.font_size = std.num.clamp(c.f64_or("editor.fontSize", 13.0)?, 8.0, 40.0).to_f32()
+        set.tab_size = std.num.clamp(c.u64_or("editor.tabSize", 4u64)?, 1u64, TAB_MAX)
+        set.insert_spaces = c.bool_or("editor.insertSpaces", false)?
+        set.word_wrap = c.bool_or("editor.wordWrap", false)?
+        set.sidebar = c.bool_or("ui.sidebar", true)?
+        set.minimap = c.bool_or("ui.minimap", true)?
         out = move set
         copy_str("")
     } catch {
@@ -159,16 +160,16 @@ fn settings_text(s: State) -> str {
     let part = match quarter % 4u64 { 0u64 => "", 1u64 => ".25", 2u64 => ".5", _ => ".75" }
     "{
   // Aima's settings. Saving this file applies them.
-  \"theme\": \"${theme_name(s.kept)}\",
-  \"font_size\": ${quarter / 4u64}${part},
+  \"ui.theme\": \"${theme_name(s.kept)}\",
+  \"editor.fontSize\": ${quarter / 4u64}${part},
 
   // Used when neither .editorconfig nor the file itself settles it.
-  \"tab_size\": ${s.settings.tab_size},
-  \"insert_spaces\": ${s.settings.insert_spaces},
+  \"editor.tabSize\": ${s.settings.tab_size},
+  \"editor.insertSpaces\": ${s.settings.insert_spaces},
 
-  \"word_wrap\": ${s.wrap},
-  \"sidebar\": ${s.side},
-  \"minimap\": ${s.map}
+  \"editor.wordWrap\": ${s.wrap},
+  \"ui.sidebar\": ${s.side},
+  \"ui.minimap\": ${s.map}
 }
 "
 }
@@ -179,7 +180,7 @@ fn with_theme(text: str, name: str) -> str {
     try {
         let _ = std.json.Value.parse(json)?
         let c = std.json.Cursor.new(json)
-        if c.get_field("theme")? is .Some(v) {
+        if c.get_field("ui.theme")? is .Some(v) {
             let len = v.raw()?.len
             // `raw` skips the space before the value; so does this.
             let from = v.offset()
@@ -190,7 +191,7 @@ fn with_theme(text: str, name: str) -> str {
         let first = open
         while first < json.len() && std.json.is_ws(json.byte(first)) { first += 1u64 }
         let comma = if json.byte(first) == '}' { "" } else { "," }
-        "${text[0u64..open]}\n  \"theme\": \"${name}\"${comma}${text[open..text.len()]}"
+        "${text[0u64..open]}\n  \"ui.theme\": \"${name}\"${comma}${text[open..text.len()]}"
     } catch {
         std.json.Bad { .. } => copy_str("")
     }
