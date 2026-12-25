@@ -53,11 +53,12 @@ fn declares(t: str, a: u64, end: u64) -> bool {
         return false
     }
     if c == 't' { return starts(t, i, end, "type ") || starts(t, i, end, "trait ") || starts(t, i, end, "test ") }
-    if c == 's' { return starts(t, i, end, "struct ") }
+    if c == 's' { return starts(t, i, end, "struct ") || starts(t, i, end, "service ") }
     if c == 'e' { return starts(t, i, end, "enum ") || starts(t, i, end, "effect ") }
     if c == 'i' { return starts(t, i, end, "interface ") || starts(t, i, end, "impl ") }
     if c == 'd' { return starts(t, i, end, "def ") }
-    if c == 'm' { return starts(t, i, end, "module ") }
+    if c == 'm' { return starts(t, i, end, "module ") || starts(t, i, end, "message ") }
+    if c == 'r' { return starts(t, i, end, "rpc ") }
     if c == 'n' { return starts(t, i, end, "namespace ") }
     false
 }

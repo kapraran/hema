@@ -3,11 +3,12 @@ namespace hema
 // Line-at-a-time scanners for the languages the shared `syntax` lexer does not have.
 // Only spans that change colour are pushed; nothing allocates.
 
-fn has_at(line: str, i: u64, pat: str) -> bool {
-    if i + pat.len() > line.len() { return false }
+fn has_at(lb: [u8], i: u64, pat: str) -> bool {
+    if i + pat.len() > lb.len() { return false }
+    let pb: [u8] = pat
     let k: u64 = 0
-    while k < pat.len() {
-        if line.byte(i + k) != pat.byte(k) { return false }
+    while k < pb.len() {
+        if lb[i + k] != pb[k] { return false }
         k += 1u64
     }
     true
@@ -16,26 +17,25 @@ fn has_at(line: str, i: u64, pat: str) -> bool {
 fn is_digit(c: u8) -> bool { c >= 48u8 && c <= 57u8 }
 
 /// Just past the quote that closes the string opened at `i`, or the line's end.
-fn string_end(line: str, i: u64) -> u64 {
-    let q = line.byte(i)
+fn string_end(lb: [u8], i: u64) -> u64 {
+    let q = lb[i]
+    let n = lb.len()
     let j = i + 1u64
-    while j < line.len() {
-        let d = line.byte(j)
+    while j < n {
+        let d = lb[j]
+        if d == q { return j + 1u64 }
         if d == 92u8 { j += 2u64; continue }
         j += 1u64
-        if d == q { return j }
     }
-    line.len()
+    n
 }
 
-/// Just past `close`, searching from `i`; `None` if the line ends first.
+/// Just past `close`, searching from `i` via SIMD `std.bytes.find`; `None` if the line ends first.
 fn close_at(line: str, i: u64, close: str) -> Option<u64> {
-    let j = i
-    while j + close.len() <= line.len() {
-        if has_at(line, j, close) { return .Some(j + close.len()) }
-        j += 1u64
-    }
-    .None
+    let n = line.len()
+    if i + close.len() > n { return .None }
+    let at = std.bytes.find(line, i, n, close)
+    if at < n { .Some(at + close.len()) } else { .None }
 }
 
 fn extra_keyword(l: Lang, w: str) -> bool {
@@ -72,15 +72,54 @@ fn extra_keyword(l: Lang, w: str) -> bool {
             "FROM" | "AS" | "RUN" | "CMD" | "LABEL" | "EXPOSE" | "ENV" | "ADD" | "COPY" | "ENTRYPOINT" | "VOLUME" | "USER" | "WORKDIR" | "ARG" | "ONBUILD" | "STOPSIGNAL" | "HEALTHCHECK" | "SHELL" => true
             _ => false
         }
+        .Proto => match w {
+            "syntax" | "edition" | "package" | "import" | "public" | "weak" | "option" | "message" | "enum" | "service" | "rpc" | "returns" | "stream" | "oneof" | "map" | "repeated" | "optional" | "required" | "reserved" | "extensions" | "extend" | "group" | "to" | "max" | "true" | "false" => true
+            _ => false
+        }
+        .Zig => match w {
+            "addrspace" | "align" | "allowzero" | "and" | "anyframe" | "anytype" | "asm" | "async" | "await" | "break" | "callconv" | "catch" | "comptime" | "const" | "continue" | "defer" | "else" | "enum" | "errdefer" | "error" | "export" | "extern" | "fn" | "for" | "if" | "inline" | "linksection" | "noalias" | "noinline" | "nosuspend" | "opaque" | "or" | "orelse" | "packed" | "pub" | "resume" | "return" | "struct" | "suspend" | "switch" | "test" | "threadlocal" | "try" | "union" | "unreachable" | "var" | "volatile" | "while" | "true" | "false" | "null" | "undefined" => true
+            _ => false
+        }
+        .Hcl => match w {
+            "resource" | "data" | "variable" | "output" | "locals" | "module" | "provider" | "terraform" | "backend" | "required_providers" | "lifecycle" | "dynamic" | "content" | "for" | "in" | "if" | "else" | "endif" | "endfor" | "moved" | "import" | "removed" | "check" | "assert" | "true" | "false" | "null" => true
+            _ => false
+        }
+        .GraphQL => match w {
+            "query" | "mutation" | "subscription" | "fragment" | "on" | "type" | "interface" | "union" | "enum" | "input" | "scalar" | "schema" | "extend" | "directive" | "repeatable" | "implements" | "true" | "false" | "null" => true
+            _ => false
+        }
+        .CMake => match w {
+            "if" | "elseif" | "else" | "endif" | "foreach" | "endforeach" | "while" | "endwhile" | "function" | "endfunction" | "macro" | "endmacro" | "break" | "continue" | "return" | "block" | "endblock" | "IF" | "ELSEIF" | "ELSE" | "ENDIF" | "FOREACH" | "ENDFOREACH" | "WHILE" | "ENDWHILE" | "FUNCTION" | "ENDFUNCTION" | "MACRO" | "ENDMACRO" | "BREAK" | "CONTINUE" | "RETURN" | "AND" | "OR" | "NOT" | "TRUE" | "FALSE" | "ON" | "OFF" | "PUBLIC" | "PRIVATE" | "INTERFACE" | "REQUIRED" | "OPTIONAL" | "CACHE" | "FORCE" | "PARENT_SCOPE" | "FATAL_ERROR" | "STATUS" | "WARNING" => true
+            _ => false
+        }
+        _ => false
+    }
+}
+
+fn extra_type(l: Lang, w: str) -> bool {
+    match l {
+        .Proto => match w {
+            "double" | "float" | "int32" | "int64" | "uint32" | "uint64" | "sint32" | "sint64" | "fixed32" | "fixed64" | "sfixed32" | "sfixed64" | "bool" | "string" | "bytes" => true
+            _ => false
+        }
+        .Zig => match w {
+            "bool" | "void" | "noreturn" | "type" | "anyerror" | "comptime_int" | "comptime_float" | "usize" | "isize" | "u8" | "u16" | "u32" | "u64" | "u128" | "i8" | "i16" | "i32" | "i64" | "i128" | "f16" | "f32" | "f64" | "f128" | "c_char" | "c_short" | "c_ushort" | "c_int" | "c_uint" | "c_long" | "c_ulong" | "c_longlong" | "c_ulonglong" | "c_void" => true
+            _ => false
+        }
+        .Hcl => match w {
+            "string" | "number" | "bool" | "list" | "set" | "map" | "object" | "tuple" | "any" => true
+            _ => false
+        }
         _ => false
     }
 }
 
 fn block_open(l: Lang) -> str {
     match l {
-        .Java | .CSharp | .Php | .Dart => "/*"
+        .Java | .CSharp | .Php | .Dart | .Proto | .Hcl => "/*"
         .PowerShell => "<#"
         .Lua => "--[["
+        .CMake => "#[["
         _ => ""
     }
 }
@@ -88,56 +127,79 @@ fn block_open(l: Lang) -> str {
 fn block_close(l: Lang) -> str {
     match l {
         .PowerShell => "#>"
-        .Lua => "]]"
+        .Lua | .CMake => "]]"
         _ => "*/"
     }
 }
 
-fn line_comment(l: Lang, line: str, i: u64) -> bool {
-    match l {
-        .Java | .CSharp | .Dart => has_at(line, i, "//")
-        .Php => has_at(line, i, "//") || has_at(line, i, "#")
-        .PowerShell | .Ruby | .Docker => has_at(line, i, "#")
-        .Lua => has_at(line, i, "--")
-        _ => false
-    }
-}
-
-/// Java, C#, PHP, Dart, PowerShell, Ruby, Lua and Dockerfile.
+/// Java, C#, PHP, Dart, PowerShell, Ruby, Lua, Dockerfile, Protobuf, Zig, HCL, GraphQL, CMake.
 fn lex_code(mut st: LexState, l: Lang, line: str, mut out: Vec<TokSpan>) {
-    let n = line.len()
+    let lb: [u8] = line
+    let n = lb.len()
     let i: u64 = 0
+    let close = block_close(l)
     if st.block {
-        match close_at(line, 0u64, block_close(l)) {
+        match close_at(line, 0u64, close) {
             .Some(j) => { out.push(TokSpan { start: 0u64, end: j, tone: .Comment }); st.block = false; i = j }
             .None => { out.push(TokSpan { start: 0u64, end: n, tone: .Comment }); return }
         }
     }
+    // Hoist per-language checks once per line so the byte loop stays branch-minimal.
     let open = block_open(l)
+    let open0: u8 = if open.len() > 0u64 { open.byte(0u64) } else { 0u8 }
+    let slash_cmt = l == .Java || l == .CSharp || l == .Dart || l == .Proto || l == .Zig || l == .Php || l == .Hcl
+    let hash_cmt = l == .Php || l == .Hcl || l == .PowerShell || l == .Ruby || l == .Docker || l == .GraphQL || l == .CMake
+    let dash_cmt = l == .Lua
+    let dollar_var = l == .Php || l == .PowerShell || l == .GraphQL
+    let is_cmake = l == .CMake
+    let at_sigil = l == .Zig || l == .GraphQL
     while i < n {
-        let c = line.byte(i)
-        if open.len() > 0u64 && has_at(line, i, open) {
-            match close_at(line, i + open.len(), block_close(l)) {
+        let c = lb[i]
+        if c == 32u8 || c == 9u8 || c == 13u8 {
+            i += 1u64
+            continue
+        }
+        if open0 != 0u8 && c == open0 && has_at(lb, i, open) {
+            match close_at(line, i + open.len(), close) {
                 .Some(j) => { out.push(TokSpan { start: i, end: j, tone: .Comment }); i = j; continue }
                 .None => { out.push(TokSpan { start: i, end: n, tone: .Comment }); st.block = true; return }
             }
         }
-        if line_comment(l, line, i) { out.push(TokSpan { start: i, end: n, tone: .Comment }); return }
+        if (hash_cmt && c == 35u8)
+            || (slash_cmt && c == 47u8 && i + 1u64 < n && lb[i + 1u64] == 47u8)
+            || (dash_cmt && c == 45u8 && i + 1u64 < n && lb[i + 1u64] == 45u8)
+        {
+            out.push(TokSpan { start: i, end: n, tone: .Comment })
+            return
+        }
         if c == 34u8 || c == 39u8 {
-            let j = string_end(line, i)
+            let j = string_end(lb, i)
             out.push(TokSpan { start: i, end: j, tone: .StringLit })
             i = j
         } else if is_digit(c) {
             let j = i + 1u64
-            while j < n && (go_ident(line.byte(j)) || line.byte(j) == 46u8) { j += 1u64 }
+            while j < n && (go_ident(lb[j]) || lb[j] == 46u8) { j += 1u64 }
             out.push(TokSpan { start: i, end: j, tone: .Number })
             i = j
-        } else if go_ident_start(c) || (c == 36u8 && (l == .Php || l == .PowerShell)) {
+        } else if is_cmake && c == 36u8 && i + 1u64 < n && lb[i + 1u64] == 123u8 {
+            let j = i + 2u64
+            while j < n && lb[j] != 125u8 { j += 1u64 }
+            if j < n { j += 1u64 }
+            out.push(TokSpan { start: i, end: j, tone: .Variable })
+            i = j
+        } else if at_sigil && c == 64u8 {
             let j = i + 1u64
-            while j < n && go_ident(line.byte(j)) { j += 1u64 }
+            while j < n && go_ident(lb[j]) { j += 1u64 }
+            let tone: Tok = if l == .Zig { .Function } else { .Keyword }
+            out.push(TokSpan { start: i, end: j, tone })
+            i = j
+        } else if go_ident_start(c) || (dollar_var && c == 36u8) {
+            let j = i + 1u64
+            while j < n && go_ident(lb[j]) { j += 1u64 }
             let tone: Tok = if c == 36u8 { .Variable }
                 else if extra_keyword(l, line[i..j]) { .Keyword }
-                else if j < n && line.byte(j) == 40u8 { .Function }
+                else if extra_type(l, line[i..j]) { .Type }
+                else if j < n && lb[j] == 40u8 { .Function }
                 else if c >= 65u8 && c <= 90u8 { .Type }
                 else { .Plain }
             if !(tone is .Plain) { out.push(TokSpan { start: i, end: j, tone }) }
@@ -154,7 +216,8 @@ fn name_byte(c: u8) -> bool { go_ident(c) || c == 45u8 || c == 58u8 }
 
 /// HTML, XML and SVG. `st.in_tag` carries a tag that runs over several lines.
 fn lex_markup(mut st: LexState, line: str, mut out: Vec<TokSpan>) {
-    let n = line.len()
+    let lb: [u8] = line
+    let n = lb.len()
     let i: u64 = 0
     while i < n {
         if st.block {
@@ -164,16 +227,17 @@ fn lex_markup(mut st: LexState, line: str, mut out: Vec<TokSpan>) {
             }
             continue
         }
-        let c = line.byte(i)
+        let c = lb[i]
+        if c == 32u8 || c == 9u8 || c == 13u8 { i += 1u64; continue }
         if !st.in_tag {
-            if has_at(line, i, "<!--") {
+            if c == 60u8 && has_at(lb, i, "<!--") {
                 st.block = true
             } else if c == 60u8 {
                 let j = i + 1u64
-                if j < n && (line.byte(j) == 47u8 || line.byte(j) == 33u8) { j += 1u64 }
+                if j < n && (lb[j] == 47u8 || lb[j] == 33u8) { j += 1u64 }
                 out.push(TokSpan { start: i, end: j, tone: .Punctuation })
                 let k = j
-                while k < n && name_byte(line.byte(k)) { k += 1u64 }
+                while k < n && name_byte(lb[k]) { k += 1u64 }
                 if k > j { out.push(TokSpan { start: j, end: k, tone: .Keyword }); st.in_tag = true }
                 i = k
             } else {
@@ -184,12 +248,12 @@ fn lex_markup(mut st: LexState, line: str, mut out: Vec<TokSpan>) {
             st.in_tag = false
             i += 1u64
         } else if c == 34u8 || c == 39u8 {
-            let j = string_end(line, i)
+            let j = string_end(lb, i)
             out.push(TokSpan { start: i, end: j, tone: .StringLit })
             i = j
         } else if name_byte(c) {
             let j = i + 1u64
-            while j < n && name_byte(line.byte(j)) { j += 1u64 }
+            while j < n && name_byte(lb[j]) { j += 1u64 }
             out.push(TokSpan { start: i, end: j, tone: .Property })
             i = j
         } else {
@@ -200,7 +264,8 @@ fn lex_markup(mut st: LexState, line: str, mut out: Vec<TokSpan>) {
 
 /// CSS and SCSS. `st.depth` tells selectors (outside braces) from properties (inside).
 fn lex_css(mut st: LexState, line: str, mut out: Vec<TokSpan>) {
-    let n = line.len()
+    let lb: [u8] = line
+    let n = lb.len()
     let i: u64 = 0
     let value = false
     while i < n {
@@ -211,21 +276,22 @@ fn lex_css(mut st: LexState, line: str, mut out: Vec<TokSpan>) {
             }
             continue
         }
-        let c = line.byte(i)
-        if has_at(line, i, "/*") {
+        let c = lb[i]
+        if c == 32u8 || c == 9u8 || c == 13u8 { i += 1u64; continue }
+        if c == 47u8 && i + 1u64 < n && lb[i + 1u64] == 42u8 {
             st.block = true
         } else if c == 34u8 || c == 39u8 {
-            let j = string_end(line, i)
+            let j = string_end(lb, i)
             out.push(TokSpan { start: i, end: j, tone: .StringLit })
             i = j
         } else if is_digit(c) || (c == 35u8 && value) {
             let j = i + 1u64
-            while j < n && (go_ident(line.byte(j)) || line.byte(j) == 46u8 || line.byte(j) == 37u8) { j += 1u64 }
+            while j < n && (go_ident(lb[j]) || lb[j] == 46u8 || lb[j] == 37u8) { j += 1u64 }
             out.push(TokSpan { start: i, end: j, tone: .Number })
             i = j
         } else if go_ident_start(c) || c == 45u8 || c == 64u8 {
             let j = i + 1u64
-            while j < n && (go_ident(line.byte(j)) || line.byte(j) == 45u8) { j += 1u64 }
+            while j < n && (go_ident(lb[j]) || lb[j] == 45u8) { j += 1u64 }
             let tone: Tok = if c == 64u8 { .Keyword }
                 else if value { .Constant }
                 else if st.depth > 0u8 { .Property }
@@ -238,6 +304,184 @@ fn lex_css(mut st: LexState, line: str, mut out: Vec<TokSpan>) {
             else if c == 59u8 { value = false }
             else if c == 58u8 && st.depth > 0u8 { value = true }
             if is_punct(c) { out.push(TokSpan { start: i, end: i + 1u64, tone: .Punctuation }) }
+            i += 1u64
+        }
+    }
+}
+
+fn make_keyword(w: str) -> bool {
+    match w {
+        "ifeq" | "ifneq" | "ifdef" | "ifndef" | "else" | "endif" | "include" | "-include" | "sinclude" | "define" | "endef" | "export" | "unexport" | "override" | "private" | "vpath" | ".PHONY" | ".DEFAULT_GOAL" | ".SUFFIXES" | ".SILENT" => true
+        _ => false
+    }
+}
+
+/// Makefile: targets, variable definitions, `$(VAR)` expansions, directives and `#` comments.
+fn lex_make(line: str, mut out: Vec<TokSpan>) {
+    let lb: [u8] = line
+    let n = lb.len()
+    let i: u64 = 0
+    while i < n && (lb[i] == 32u8 || lb[i] == 9u8) { i += 1u64 }
+    if i >= n { return }
+    // Target or variable assignment at column 0 (recipe lines start with tab).
+    if i == 0u64 && lb[0u64] != 35u8 {
+        let j: u64 = 0
+        while j < n {
+            let c = lb[j]
+            if c == 58u8 || c == 61u8 || c == 35u8 || c == 32u8 || c == 9u8 { break }
+            if (c == 43u8 || c == 63u8) && j + 1u64 < n && lb[j + 1u64] == 61u8 { break }
+            j += 1u64
+        }
+        let k = j
+        while k < n && (lb[k] == 32u8 || lb[k] == 9u8) { k += 1u64 }
+        if j > 0u64 && k < n {
+            let kc = lb[k]
+            if kc == 61u8 || ((kc == 58u8 || kc == 43u8 || kc == 63u8) && k + 1u64 < n && lb[k + 1u64] == 61u8) {
+                out.push(TokSpan { start: 0u64, end: j, tone: .Variable })
+                i = j
+            } else if kc == 58u8 {
+                let tone: Tok = if make_keyword(line[0u64..j]) { .Keyword } else { .Function }
+                out.push(TokSpan { start: 0u64, end: j, tone })
+                i = j
+            }
+        }
+    }
+    while i < n {
+        let c = lb[i]
+        if c == 32u8 || c == 9u8 || c == 13u8 { i += 1u64; continue }
+        if c == 35u8 {
+            out.push(TokSpan { start: i, end: n, tone: .Comment })
+            return
+        } else if c == 36u8 && i + 1u64 < n {
+            let d = lb[i + 1u64]
+            if d == 40u8 || d == 123u8 {
+                let close: u8 = if d == 40u8 { 41u8 } else { 125u8 }
+                let j = i + 2u64
+                while j < n && lb[j] != close { j += 1u64 }
+                if j < n { j += 1u64 }
+                out.push(TokSpan { start: i, end: j, tone: .Variable })
+                i = j
+            } else {
+                out.push(TokSpan { start: i, end: i + 2u64, tone: .Variable })
+                i += 2u64
+            }
+        } else if c == 34u8 || c == 39u8 {
+            let j = string_end(lb, i)
+            out.push(TokSpan { start: i, end: j, tone: .StringLit })
+            i = j
+        } else if go_ident_start(c) || c == 45u8 || c == 46u8 {
+            let j = i + 1u64
+            while j < n && (go_ident(lb[j]) || lb[j] == 45u8 || lb[j] == 46u8) { j += 1u64 }
+            if make_keyword(line[i..j]) {
+                out.push(TokSpan { start: i, end: j, tone: .Keyword })
+            }
+            i = j
+        } else {
+            if is_op(c) { out.push(TokSpan { start: i, end: i + 1u64, tone: .Operator }) }
+            else if is_punct(c) { out.push(TokSpan { start: i, end: i + 1u64, tone: .Punctuation }) }
+            i += 1u64
+        }
+    }
+}
+
+fn lower_byte(c: u8) -> u8 { if c >= 65u8 && c <= 90u8 { c + 32u8 } else { c } }
+
+fn eq_ci(lb: [u8], a: u64, b: u64, lit: str) -> bool {
+    if b - a != lit.len() { return false }
+    let pb: [u8] = lit
+    let k: u64 = 0
+    while k < pb.len() {
+        if lower_byte(lb[a + k]) != pb[k] { return false }
+        k += 1u64
+    }
+    true
+}
+
+fn batch_keyword(lb: [u8], a: u64, b: u64) -> bool {
+    let f = lower_byte(lb[a])
+    match f {
+        99u8 => eq_ci(lb, a, b, "call") || eq_ci(lb, a, b, "cd") || eq_ci(lb, a, b, "cls")
+        100u8 => eq_ci(lb, a, b, "do") || eq_ci(lb, a, b, "defined")
+        101u8 => eq_ci(lb, a, b, "echo") || eq_ci(lb, a, b, "else") || eq_ci(lb, a, b, "exit") || eq_ci(lb, a, b, "exist") || eq_ci(lb, a, b, "equ") || eq_ci(lb, a, b, "endlocal") || eq_ci(lb, a, b, "errorlevel")
+        102u8 => eq_ci(lb, a, b, "for")
+        103u8 => eq_ci(lb, a, b, "goto") || eq_ci(lb, a, b, "gtr") || eq_ci(lb, a, b, "geq")
+        105u8 => eq_ci(lb, a, b, "if") || eq_ci(lb, a, b, "in")
+        108u8 => eq_ci(lb, a, b, "lss") || eq_ci(lb, a, b, "leq")
+        110u8 => eq_ci(lb, a, b, "not") || eq_ci(lb, a, b, "neq") || eq_ci(lb, a, b, "nul")
+        111u8 => eq_ci(lb, a, b, "off") || eq_ci(lb, a, b, "on")
+        112u8 => eq_ci(lb, a, b, "pause") || eq_ci(lb, a, b, "pushd") || eq_ci(lb, a, b, "popd")
+        115u8 => eq_ci(lb, a, b, "set") || eq_ci(lb, a, b, "setlocal") || eq_ci(lb, a, b, "start") || eq_ci(lb, a, b, "shift")
+        116u8 => eq_ci(lb, a, b, "title")
+        _ => false
+    }
+}
+
+/// Windows Batch (`.bat`, `.cmd`): `rem`/`::` comments, `:labels`, `%VAR%`/`!VAR!`, keywords, strings.
+fn lex_batch(line: str, mut out: Vec<TokSpan>) {
+    let lb: [u8] = line
+    let n = lb.len()
+    let i: u64 = 0
+    while i < n && (lb[i] == 32u8 || lb[i] == 9u8) { i += 1u64 }
+    if i >= n { return }
+    if lb[i] == 58u8 {
+        if i + 1u64 < n && lb[i + 1u64] == 58u8 {
+            out.push(TokSpan { start: i, end: n, tone: .Comment })
+            return
+        }
+        let j = i + 1u64
+        while j < n && lb[j] != 32u8 && lb[j] != 9u8 { j += 1u64 }
+        out.push(TokSpan { start: i, end: j, tone: .Function })
+        return
+    }
+    let at_cmd = true
+    while i < n {
+        let c = lb[i]
+        if c == 32u8 || c == 9u8 || c == 13u8 {
+            i += 1u64
+        } else if c == 64u8 && at_cmd {
+            out.push(TokSpan { start: i, end: i + 1u64, tone: .Operator })
+            i += 1u64
+        } else if c == 34u8 {
+            let j = string_end(lb, i)
+            out.push(TokSpan { start: i, end: j, tone: .StringLit })
+            i = j
+            at_cmd = false
+        } else if c == 37u8 || c == 33u8 {
+            let j = i + 1u64
+            if c == 37u8 && j < n && lb[j] == 37u8 {
+                j += 1u64
+                if j < n { j += 1u64 }
+            } else if c == 37u8 && j < n && (is_digit(lb[j]) || lb[j] == 42u8 || lb[j] == 126u8) {
+                while j < n && (go_ident(lb[j]) || lb[j] == 126u8 || lb[j] == 42u8) { j += 1u64 }
+            } else {
+                while j < n && lb[j] != c && lb[j] != 32u8 && lb[j] != 9u8 { j += 1u64 }
+                if j < n && lb[j] == c { j += 1u64 }
+            }
+            out.push(TokSpan { start: i, end: j, tone: .Variable })
+            i = j
+            at_cmd = false
+        } else if is_digit(c) {
+            let j = i + 1u64
+            while j < n && (go_ident(lb[j]) || lb[j] == 46u8) { j += 1u64 }
+            out.push(TokSpan { start: i, end: j, tone: .Number })
+            i = j
+            at_cmd = false
+        } else if go_ident_start(c) {
+            let j = i + 1u64
+            while j < n && go_ident(lb[j]) { j += 1u64 }
+            if at_cmd && eq_ci(lb, i, j, "rem") && (j == n || lb[j] == 32u8 || lb[j] == 9u8) {
+                out.push(TokSpan { start: i, end: n, tone: .Comment })
+                return
+            }
+            if batch_keyword(lb, i, j) {
+                out.push(TokSpan { start: i, end: j, tone: .Keyword })
+            }
+            i = j
+            at_cmd = false
+        } else {
+            if c == 38u8 || c == 124u8 || c == 40u8 || c == 41u8 { at_cmd = true }
+            if is_op(c) { out.push(TokSpan { start: i, end: i + 1u64, tone: .Operator }) }
+            else if is_punct(c) { out.push(TokSpan { start: i, end: i + 1u64, tone: .Punctuation }) }
             i += 1u64
         }
     }

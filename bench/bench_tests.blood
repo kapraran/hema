@@ -99,6 +99,27 @@ pub fn bench_lex_long_line(mut b: std.perf.Bencher) -> u64 {
     acc
 }
 
+/// Custom scanners (Protobuf, Zig, Makefile, Batch) over 40 lines (~1.6 KB).
+pub fn bench_lex_scanners(mut b: std.perf.Bencher) -> u64 {
+    let out: Vec<TokSpan> = []
+    let raw: Vec<syntax.Span> = []
+    let acc: u64 = 0
+    while b.step() {
+        let st = LexState.start(.Proto)
+        for _ in 0..10u64 {
+            lex_line(mut st, .Proto, "  repeated int64 user_ids = 42; // active users", mut out, mut raw)
+            acc += out.len()
+            lex_line(mut st, .Zig, "pub fn main() !void { const x: usize = @intCast(42); }", mut out, mut raw)
+            acc += out.len()
+            lex_line(mut st, .Make, "build: $(SRC) # compile target", mut out, mut raw)
+            acc += out.len()
+            lex_line(mut st, .Batch, "if exist \"%APP%\" echo %PATH% & goto :done", mut out, mut raw)
+            acc += out.len()
+        }
+    }
+    acc
+}
+
 pub fn bench_type_middle_5mb(mut b: std.perf.Bencher) -> u64 {
     let s = loaded("big.js", big_js(60000u64))
     update(mut s, .Wheel(600000.0))

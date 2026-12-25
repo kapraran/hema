@@ -17,14 +17,16 @@ fn pair_tail(c: u8) -> str {
 }
 
 /// Typed text as one undo step per word: a new one starts with a word, and over a selection.
-fn type_text(mut d: Doc, t: str) {
+fn type_text(mut d: Doc, t: str) { type_text_paired(mut d, t, true) }
+
+fn type_text_paired(mut d: Doc, t: str, auto_pairs: bool) {
     let a = d.caret
     let n = d.undo.len()
     let after_space = a > 0u64 && (d.text.byte(a - 1u64) == 32u8 || d.text.byte(a - 1u64) == 9u8 || d.text.byte(a - 1u64) == 10u8)
     if after_space && t.len() > 0u64 && t.byte(0u64) != 32u8 { d.run = .Apart }
     if d.anchor != a { d.run = .Apart }
     for e in d.extra { if e.anchor != e.caret { d.run = .Apart } }
-    typed(mut d, t)
+    if auto_pairs { typed(mut d, t) } else { insert(mut d, t) }
     join(mut d, .Typing, n)
 }
 
@@ -124,12 +126,14 @@ fn newline(mut d: Doc) {
 
 /// Backspace: the selections, both halves of an empty pair, a step of leading spaces, or a
 /// character.
-fn backspace(mut d: Doc) {
+fn backspace(mut d: Doc) { backspace_paired(mut d, true) }
+
+fn backspace_paired(mut d: Doc, auto_pairs: bool) {
     let at = d.caret
     let n = d.undo.len()
     if !d.extra.is_empty() { let rs = ranges(d, -1i32); splice(mut d, rs, "") }
     else if d.anchor != at { d.run = .Apart; insert(mut d, "") }
-    else if in_empty_pair(d) { edit(mut d, at - 1u64, at + 1u64, "") }
+    else if auto_pairs && in_empty_pair(d) { edit(mut d, at - 1u64, at + 1u64, "") }
     else if at > 0u64 {
         let p = prev_char(d.text, at)
         let a = d.lines[line_of(d, at)]
@@ -182,9 +186,10 @@ fn put_block(mut d: Doc, a: u64, b: u64, text: str) {
 
 fn comment_prefix(l: Lang) -> str {
     match l {
-        .Js | .Ts | .Jsx | .Tsx | .Go | .Rust | .C | .Java | .CSharp | .Php | .Dart | .Swift | .Kotlin | .Blood | .Json => "//"
-        .Python | .Shell | .Config | .Ruby | .PowerShell | .Docker => "#"
+        .Js | .Ts | .Jsx | .Tsx | .Go | .Rust | .C | .Java | .CSharp | .Php | .Dart | .Proto | .Zig | .Hcl | .Swift | .Kotlin | .Blood | .Json => "//"
+        .Python | .Shell | .Config | .Ruby | .PowerShell | .Docker | .Make | .GraphQL | .CMake => "#"
         .Sql | .Lua => "--"
+        .Batch => "::"
         _ => ""
     }
 }

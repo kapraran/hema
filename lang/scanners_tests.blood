@@ -21,4 +21,53 @@ test "added languages are detected and coloured" {
     assert first_tone(.Dart, "'s'") == .StringLit
     assert first_tone(.Css, "body {") == .Type
     assert first_tone(.Markup, "<!-- c -->") == .Comment
+    assert Lang.from_name("api/user.proto") == .Proto
+    assert first_tone(.Proto, "message User {") == .Keyword
+    assert first_tone(.Proto, "int64 id = 1;") == .Type
+    assert first_tone(.Proto, "// proto3") == .Comment
+    assert Lang.from_name("dir/Makefile") == .Make
+    assert Lang.from_name("rules.mk") == .Make
+    assert first_tone(.Make, "build: all") == .Function
+    assert first_tone(.Make, "CC := gcc") == .Variable
+    assert first_tone(.Make, "# note") == .Comment
+    assert Lang.from_name("run.bat") == .Batch
+    assert Lang.from_name("run.cmd") == .Batch
+    assert first_tone(.Batch, "REM hello") == .Comment
+    assert first_tone(.Batch, ":: note") == .Comment
+    assert first_tone(.Batch, ":done") == .Function
+    assert first_tone(.Batch, "echo %PATH%") == .Keyword
+    assert Lang.from_name("src/main.zig") == .Zig
+    assert first_tone(.Zig, "const x: usize = 1;") == .Keyword
+    assert first_tone(.Zig, "@import(\"std\")") == .Function
+    assert first_tone(.Zig, "u32") == .Type
+    assert Lang.from_name("infra/main.tf") == .Hcl
+    assert first_tone(.Hcl, "resource \"aws_s3\" \"b\" {") == .Keyword
+    assert first_tone(.Hcl, "# hcl") == .Comment
+    assert Lang.from_name("schema.graphql") == .GraphQL
+    assert first_tone(.GraphQL, "query GetUser {") == .Keyword
+    assert first_tone(.GraphQL, "@deprecated") == .Keyword
+    assert first_tone(.GraphQL, "$$id") == .Variable
+    assert Lang.from_name("sub/CMakeLists.txt") == .CMake
+    assert Lang.from_name("FindFoo.cmake") == .CMake
+    assert first_tone(.CMake, "add_executable(app main.c)") == .Function
+    assert first_tone(.CMake, "if(WIN32)") == .Keyword
+    assert first_tone(.CMake, "$${SRC}") == .Variable
+}
+
+test "quick-win filenames and case-insensitive extensions" {
+    assert Lang.from_name("README.MD") == .Markdown
+    assert Lang.from_name("BUILD.PS1") == .PowerShell
+    assert Lang.from_name("API.PROTO") == .Proto
+    assert Lang.from_name(".env") == .Config
+    assert Lang.from_name("web/.env.local") == .Config
+    assert Lang.from_name(".gitignore") == .Config
+    assert Lang.from_name(".editorconfig") == .Config
+    assert Lang.from_name("app.properties") == .Config
+    assert Lang.from_name("Dockerfile.dev") == .Docker
+    assert Lang.from_name("Containerfile") == .Docker
+    assert Lang.from_name("App.svelte") == .Markup
+    assert Lang.from_name("Index.astro") == .Markup
+    assert Lang.from_name("post.mdx") == .Markdown
+    assert Lang.from_name("data.jsonl") == .Json
+    assert Lang.from_name("config.json5") == .Json
 }

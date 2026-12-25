@@ -31,6 +31,13 @@ namespace hema
     Lua
     Docker
     Dart
+    Proto
+    Make
+    Batch
+    Zig
+    Hcl
+    GraphQL
+    CMake
 }
 
 /// Visual token class. Mirrors `syntax.Tone` and adds Markdown-only classes.
@@ -80,41 +87,97 @@ namespace hema
     pub depth: u8 = 0u8
 }
 
-pub fn Lang.from_name(name: str) -> Lang {
-    let dot: Option<u64> = last_dot(name)
-    let ext: str = match dot {
-        .Some(i) => name[i + 1u64..name.len()]
-        .None => match last_sep(name) {
-            .Some(p) => name[p + 1u64..name.len()]
-            .None => name
-        }
+fn starts_with_ci(s: str, pre: str) -> bool {
+    if s.len() < pre.len() { return false }
+    let sb: [u8] = s
+    let pb: [u8] = pre
+    let i: u64 = 0
+    while i < pre.len() {
+        let a = sb[i]
+        let la = if a >= 65u8 && a <= 90u8 { a + 32u8 } else { a }
+        if la != pb[i] { return false }
+        i += 1u64
     }
+    true
+}
+
+fn has_upper(s: str) -> bool {
+    let sb: [u8] = s
+    let i: u64 = 0
+    while i < s.len() {
+        if sb[i] >= 65u8 && sb[i] <= 90u8 { return true }
+        i += 1u64
+    }
+    false
+}
+
+fn to_lower_ascii(s: str) -> str {
+    let sb: [u8] = s
+    let out = ""
+    let i: u64 = 0
+    while i < s.len() {
+        let c = sb[i]
+        let lc = if c >= 65u8 && c <= 90u8 { c + 32u8 } else { c }
+        out.push_byte(lc)
+        i += 1u64
+    }
+    out
+}
+
+pub fn Lang.from_name(name: str) -> Lang {
+    let base: str = match last_sep(name) {
+        .Some(p) => name[p + 1u64..name.len()]
+        .None => name
+    }
+    match base {
+        "CMakeLists.txt" => return .CMake
+        "Makefile" | "makefile" | "GNUmakefile" => return .Make
+        "Dockerfile" | "dockerfile" | "Containerfile" | "containerfile" => return .Docker
+        "Gemfile" | "Rakefile" => return .Ruby
+        ".env" | ".gitignore" | ".gitattributes" | ".dockerignore" | ".editorconfig" | ".npmrc" => return .Config
+        _ => {}
+    }
+    if starts_with_ci(base, "dockerfile.") || starts_with_ci(base, "containerfile.") { return .Docker }
+    if starts_with_ci(base, ".env.") { return .Config }
+    let dot: Option<u64> = last_dot(name)
+    let raw_ext: str = match dot {
+        .Some(i) => name[i + 1u64..name.len()]
+        .None => return .Plain
+    }
+    let lower = if has_upper(raw_ext) { to_lower_ascii(raw_ext) } else { "" }
+    let ext: str = if lower.len() > 0u64 { lower } else { raw_ext }
     match ext {
-        "html" | "htm" | "xml" | "svg" | "vue" => .Markup
+        "html" | "htm" | "xml" | "svg" | "vue" | "svelte" | "astro" => .Markup
         "css" | "scss" | "less" => .Css
         "java" => .Java
         "cs" => .CSharp
         "php" => .Php
         "ps1" | "psm1" | "psd1" => .PowerShell
-        "rb" | "Gemfile" | "Rakefile" => .Ruby
+        "rb" => .Ruby
         "lua" => .Lua
-        "Dockerfile" | "dockerfile" => .Docker
         "dart" => .Dart
+        "proto" => .Proto
+        "mk" => .Make
+        "bat" | "cmd" => .Batch
+        "zig" | "zon" => .Zig
+        "tf" | "tfvars" | "hcl" => .Hcl
+        "graphql" | "gql" => .GraphQL
+        "cmake" => .CMake
         "js" | "mjs" | "cjs" => .Js
         "ts" | "mts" | "cts" => .Ts
         "jsx" => .Jsx
         "tsx" => .Tsx
         "go" => .Go
-        "md" | "markdown" | "mdown" | "mkd" => .Markdown
+        "md" | "markdown" | "mdown" | "mkd" | "mdx" => .Markdown
         "rs" => .Rust
         "py" | "py3" => .Python
         "c" | "h" | "cc" | "cpp" | "cxx" | "hpp" | "hh" | "m" | "mm" => .C
-        "json" | "jsonc" => .Json
+        "json" | "jsonc" | "json5" | "jsonl" => .Json
         "sh" | "bash" | "zsh" | "ksh" => .Shell
         "swift" => .Swift
         "kt" | "kts" => .Kotlin
         "sql" => .Sql
-        "yaml" | "yml" | "toml" | "ini" | "conf" | "cfg" => .Config
+        "yaml" | "yml" | "toml" | "ini" | "conf" | "cfg" | "properties" => .Config
         "diff" | "patch" => .Diff
         "blood" => .Blood
         "txt" | "text" | "log" | "" => .Plain
@@ -175,6 +238,13 @@ pub fn Lang.label(l: Lang) -> str {
         .Lua => "Lua"
         .Docker => "Dockerfile"
         .Dart => "Dart"
+        .Proto => "Protobuf"
+        .Make => "Makefile"
+        .Batch => "Batch"
+        .Zig => "Zig"
+        .Hcl => "Terraform"
+        .GraphQL => "GraphQL"
+        .CMake => "CMake"
     }
 }
 
@@ -209,6 +279,13 @@ pub fn Lang.badge(l: Lang) -> str {
         .Lua => "LUA"
         .Docker => "DOCK"
         .Dart => "DART"
+        .Proto => "PROTO"
+        .Make => "MAKE"
+        .Batch => "BAT"
+        .Zig => "ZIG"
+        .Hcl => "HCL"
+        .GraphQL => "GQL"
+        .CMake => "CMAKE"
     }
 }
 
@@ -674,7 +751,9 @@ pub fn lex_line(mut st: LexState, l: Lang, line: str, mut out: Vec<TokSpan>, mut
         .Plain => {}
         .Markup => lex_markup(mut st, line, mut out)
         .Css => lex_css(mut st, line, mut out)
-        .Java | .CSharp | .Php | .PowerShell | .Ruby | .Lua | .Docker | .Dart => lex_code(mut st, l, line, mut out)
+        .Make => lex_make(line, mut out)
+        .Batch => lex_batch(line, mut out)
+        .Java | .CSharp | .Php | .PowerShell | .Ruby | .Lua | .Docker | .Dart | .Proto | .Zig | .Hcl | .GraphQL | .CMake => lex_code(mut st, l, line, mut out)
         _ => {
             syntax.lex_line(mut st.syn, line, mut raw)
             for sp in raw {

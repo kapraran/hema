@@ -37,7 +37,7 @@ fn sym_name_of(line: str, is_md: bool) -> str {
             || w == "fn" || w == "func" || w == "function" || w == "def" || w == "class"
             || w == "struct" || w == "enum" || w == "interface" || w == "type" || w == "trait"
             || w == "impl" || w == "effect" || w == "module" || w == "namespace" || w == "test"
-            || w == "const"
+            || w == "const" || w == "message" || w == "service" || w == "rpc"
         if !is_kw {
             // Go method receiver: `func (r *Repo) Name(` -> skip `(...)`
             return copy_str(w)
@@ -73,7 +73,7 @@ fn sym_full_name(line: str, is_md: bool) -> str {
             || w == "fn" || w == "func" || w == "function" || w == "def" || w == "class"
             || w == "struct" || w == "enum" || w == "interface" || w == "type" || w == "trait"
             || w == "impl" || w == "effect" || w == "module" || w == "namespace" || w == "test"
-            || w == "const"
+            || w == "const" || w == "message" || w == "service" || w == "rpc"
         if !is_kw { return copy_str(w) }
         let k = i
         while k < n && (tb[k] == 32u8 || tb[k] == 9u8) { k += 1u64 }
