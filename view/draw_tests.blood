@@ -306,6 +306,37 @@ test "a click in the gutter folds, in either pane" {
     assert s.pane == 1u64 && s.docs[there].folds.len() == 1u64
 }
 
+/// Drag slowly over a few rows below folded blocks, and check nothing scrolls away.
+fn drag_past_folds(wrap: bool) {
+    let s = new_state()
+    let text = ""
+    for _ in 0..100u64 { text.push("function a() {\n  one\n  two\n  three\n}\nplain\n") }
+    show_doc(mut s, "a.js", move text)
+    update(mut s, .Window(1200.0, 760.0))
+    s.wrap = wrap
+    fold_all(mut s.docs[0u64])
+    assert s.docs[0u64].folds.len() == 100u64
+    let w = ui.Scene.open<Msg>(4096, 1200.0, 760.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let x = side_w(s) + gutter(s) + 1.0
+    let y = TOP + 20.5 * LINE_H
+    // Two rows to a block of six lines: row 20 is line 60.
+    w.input_with(mut s, .Down { x, y }, draw, test_on)
+    assert line_of(s.docs[0u64], s.docs[0u64].caret) == 60u64
+    for k in 1..9u64 {
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+        w.input_with(mut s, .Move { x, y: y + k.to_f32() * LINE_H / 2.0 }, draw, test_on)
+        assert s.docs[0u64].top == 0.0
+    }
+    assert line_of(s.docs[0u64], s.docs[0u64].anchor) == 60u64
+    assert line_of(s.docs[0u64], s.docs[0u64].caret) == 72u64
+}
+
+test "dragging a selection past folds stays under the pointer" { drag_past_folds(false) }
+
+test "dragging a selection past folds stays under the pointer with word wrap" { drag_past_folds(true) }
+
 test "a click lands on the row under the pointer" {
     assert click_line(TOP + 1.0) == 0u64
     assert click_line(TOP + 25.0 * LINE_H + LINE_H / 2.0) == 25u64

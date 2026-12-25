@@ -134,25 +134,27 @@ fn reveal(mut s: State) {
     if col >= s.docs[i].left + cols { s.docs[i].left = col - cols + 1u64 }
 }
 
-/// Scroll a wrapped view so the caret's row is on screen.
+/// Scroll a wrapped view so the caret's row is on screen. `top` counts the lines that folds leave
+/// visible, so `at`, `first` and `k` do too.
 fn reveal_wrapped(mut s: State) {
     let n = s.cur
     s.docs[n].left = 0u64
     let lh = line_h(s)
     let l = line_of(s.docs[n], s.docs[n].caret)
-    let y = l.to_f32() * lh
+    let at = doc_to_visual_line(s.docs[n], l)
+    let y = at.to_f32() * lh
     if y <= s.docs[n].top { s.docs[n].top = y; return }
     let room = std.num.max(page(s), 2u64)
     let first = (s.docs[n].top / lh).to_u64()
-    if l > first + room { first = l - room + 1u64 }
+    if at > first + room { first = at - room + 1u64 }
     let used = line_rows(s, l, s.docs[n].caret)
     let k = first
-    while k < l {
-        used += line_rows(s, k, s.docs[n].text.len())
+    while k < at {
+        used += line_rows(s, visual_to_doc_line(s.docs[n], k), s.docs[n].text.len())
         k += 1u64
     }
-    while used >= room && first < l {
-        used -= line_rows(s, first, s.docs[n].text.len())
+    while used >= room && first < at {
+        used -= line_rows(s, visual_to_doc_line(s.docs[n], first), s.docs[n].text.len())
         first += 1u64
     }
     let top = first.to_f32() * lh
