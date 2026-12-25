@@ -19,6 +19,112 @@ test "a match may start before the limit and end after it" {
     assert scan_from("ab zq", 0u64, 3u64, "zq", true, pivot("zq")) == 5u64
 }
 
+/// Words at uneven gaps, long enough for `scan_back` to need several windows.
+fn sparse(gap: u64) -> str {
+    let t = ""
+    for i in 0..12u64 {
+        t.push("Needle needles x")
+        for k in 0..gap + i * 7u64 { t.push(if k % 9u64 == 8u64 { "\n" } else { "é " }) }
+    }
+    t
+}
+
+test "searching back finds the nearest plain match across windows" {
+    let checked: u64 = 0
+    for gap in [0u64, 300u64, 2000u64] {
+        let t = sparse(gap)
+        for q in ["needle", "Needle", "aa", "es x", "missing"] {
+            for opts in [SearchOpts {}, SearchOpts { word: true }, SearchOpts { exact: true }] {
+                let piv = pivot(q)
+                let to = t.len()
+                while to > 0u64 {
+                    // Walk forward one start at a time: slow, and plainly right.
+                    let want = t.len()
+                    let i: u64 = 0
+                    while i < to {
+                        if scan_match(t, i, to, q, opts, piv) is .Some(m) { want = m.anchor; i = want + 1u64 } else { break }
+                    }
+                    let got = if scan_back(t, 0u64, to, q, opts, piv) is .Some(m) { m.anchor } else { t.len() }
+                    assert got == want
+                    checked += 1u64
+                    to = if to > 611u64 { to - 611u64 } else { 0u64 }
+                }
+            }
+        }
+    }
+    assert checked > 45u64
+}
+
+test "searching back takes overlapping matches one at a time" {
+    let opts = SearchOpts {}
+    assert scan_back("aaaa", 0u64, 4u64, "aa", opts, 0u64) is .Some(m) && m.anchor == 2u64
+    assert scan_back("aaaa", 0u64, 2u64, "aa", opts, 0u64) is .Some(m) && m.anchor == 1u64
+    assert scan_back("aaaa", 2u64, 2u64, "aa", opts, 0u64) is .None
+}
+
+test "searching back with a regex gives the matches a forward walk gives" {
+    let opts = SearchOpts { regex: true }
+    let checked: u64 = 0
+    for gap in [0u64, 300u64, 2000u64] {
+        let t = sparse(gap)
+        for q in ["needles?", "^needle", "[a-z]+", "x$", "missing|gone"] {
+            let to = t.len()
+            while to > 0u64 {
+                let want: Option<Sel> = .None
+                let i: u64 = 0
+                while i < to {
+                    if scan_match(t, i, to, q, opts, 0u64) is .Some(m) {
+                        if m.anchor >= to { break }
+                        want = .Some(m)
+                        i = if m.caret > i { m.caret } else { next_char(t, i) }
+                    } else { break }
+                }
+                let got = scan_back(t, 0u64, to, q, opts, 0u64)
+                if want is .Some(w) { assert got is .Some(m) && m.anchor == w.anchor && m.caret == w.caret }
+                else { assert got is .None }
+                checked += 1u64
+                to = if to > 1999u64 { to - 1999u64 } else { 0u64 }
+            }
+        }
+    }
+    assert checked > 15u64
+}
+
+test "searching back does not cut a regex match in two on a very long line" {
+    let t = ""
+    for _ in 0..9000u64 { t.push("w") }
+    t.push(" end")
+    let opts = SearchOpts { regex: true }
+    // One repeat stops at 4096 characters, so the matches start at 0, 4096 and 8192.
+    assert scan_back(t, 0u64, 9000u64, "w+", opts, 0u64) is .Some(m) && m.anchor == 8192u64 && m.caret == 9000u64
+}
+
+test "search goes back and wraps to the end" {
+    let d = new_doc("a.txt", copy_str("one two one two"))
+    assert search(mut d, "one", 8u64, true) && d.anchor == 0u64
+    assert search(mut d, "one", 0u64, true) && d.anchor == 8u64
+    assert search_opts(mut d, "one", 0u64, true, SearchOpts { word: true }) && d.anchor == 8u64
+    assert !search(mut d, "three", 8u64, true) && d.anchor == 8u64
+}
+
+test "a bracket's partner is found both ways, near or far" {
+    let t = "({[x]})"
+    assert bracket_match(t, 0u64, t.len()) is .Some(i) && i == 6u64
+    assert bracket_match(t, 5u64, t.len()) is .Some(i) && i == 1u64
+    assert bracket_match(t, 3u64, t.len()) is .None
+    assert bracket_match("((x)", 0u64, 4u64) is .None && bracket_match("x))", 2u64, 3u64) is .None
+    // The limit counts bytes after the bracket, and the partner may sit on the last of them.
+    assert bracket_match("(ab)", 0u64, 3u64) is .Some(_) && bracket_match("(ab)", 0u64, 2u64) is .None
+    assert bracket_match("(ab)", 3u64, 3u64) is .Some(_) && bracket_match("(ab)", 3u64, 2u64) is .None
+    let far = "{"
+    for _ in 0..BRACKET_REACH { far.push("()") }
+    far.push("}")
+    let last = far.len() - 1u64
+    assert bracket_pair(far, 0u64) is .None
+    assert bracket_match(far, 0u64, far.len()) is .Some(i) && i == last
+    assert bracket_match(far, last, far.len()) is .Some(i) && i == 0u64
+}
+
 test "counting says how many and which" {
     assert count_matches("one two One", "one", 8u64) == [2u64, 2u64]
     assert count_matches("one two One", "One", 8u64) == [1u64, 1u64]

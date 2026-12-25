@@ -142,6 +142,44 @@ pub fn bench_find_miss_5mb(mut b: std.perf.Bencher) -> u64 {
     acc
 }
 
+/// Shift+Enter in the find box: from the middle, so half the misses are a wrap.
+fn back_miss(mut b: std.perf.Bencher, q: str, opts: SearchOpts) -> u64 {
+    let s = loaded("big.js", big_js(60000u64))
+    let from = s.docs[0u64].text.len() / 2u64
+    let acc: u64 = 0
+    while b.step() {
+        if !search_opts(mut s.docs[0u64], q, from, true, opts) { acc += 1u64 }
+    }
+    acc
+}
+
+pub fn bench_find_back_miss_5mb(mut b: std.perf.Bencher) -> u64 { back_miss(mut b, "zzzznothing", SearchOpts {}) }
+
+pub fn bench_find_back_regex_miss_5mb(mut b: std.perf.Bencher) -> u64 {
+    back_miss(mut b, "zz+nothing", SearchOpts { regex: true })
+}
+
+/// The previous match is close by, which is what stepping back through a file usually meets.
+pub fn bench_find_back_near_5mb(mut b: std.perf.Bencher) -> u64 {
+    let s = loaded("big.js", big_js(60000u64))
+    let from = s.docs[0u64].text.len()
+    let acc: u64 = 0
+    while b.step() {
+        if search_opts(mut s.docs[0u64], "handler", from, true, SearchOpts { word: true }) { acc += 1u64 }
+    }
+    acc
+}
+
+/// A pattern with no first letter to jump to, so the matcher is tried at every byte.
+pub fn bench_find_regex_miss_5mb(mut b: std.perf.Bencher) -> u64 {
+    let s = loaded("big.js", big_js(60000u64))
+    let acc: u64 = 0
+    while b.step() {
+        if !search_opts(mut s.docs[0u64], "[~]nothing", 0u64, false, SearchOpts { regex: true }) { acc += 1u64 }
+    }
+    acc
+}
+
 /// The top bar, a full sidebar and Markdown, which the other frames do not have.
 pub fn bench_frame_chrome(mut b: std.perf.Bencher) -> u64 {
     let text = ""

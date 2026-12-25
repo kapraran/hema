@@ -13,6 +13,31 @@ test "regex matches literals, wildcards, classes, anchors, groups, and alternati
     assert(regex_find(t, 0u64, t.len(), "^bar", true) is .None)
 }
 
+test "stepping over impossible first bytes changes no result" {
+    // Far enough in for the table to be used, with CRLF, tabs, Greek and an emoji on the way.
+    let t = ""
+    for _ in 0..40u64 { t.push("--- αβ 🙂\r\n\t") }
+    t.push("Key_1 = [x]\r\nend")
+    for q in ["[a-z]+", "[^-]end", "\\d", "\\w+ =", "\\s=", "\\n\\t-", "[]x]", "\\[x", "[\\d]+", "\\D1", "[~]no",
+        "\\W=", "\\S_", "[a-z", "\\bend", "[k]*end", "\\d?end", "\\r", "[β]", "[x]|end"] {
+        for exact in [true, false] {
+            // From each start alone the matcher is tried without the table.
+            let want = t.len() + 1u64
+            let i: u64 = 0
+            while i <= t.len() {
+                let fuel = REGEX_FUEL
+                if rx_match(t, i, t.len(), q, 0u64, q.len(), exact, mut fuel) is .Some(end) {
+                    if end > i || i < t.len() { want = i; break }
+                }
+                if i >= t.len() { break }
+                i = next_char(t, i)
+            }
+            let got = if regex_find(t, 0u64, t.len(), q, exact) is .Some(m) { m.anchor } else { t.len() + 1u64 }
+            assert got == want
+        }
+    }
+}
+
 test "scan_match supports whole word and replace_in_range" {
     let t = "cat scatter cat"
     let opts = SearchOpts { exact: true, word: true, regex: false }

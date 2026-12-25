@@ -29,6 +29,49 @@ test "nav_back and nav_forward step through jump history" {
     assert(line_of(s.docs[0u64], s.docs[0u64].caret) == 6u64)
 }
 
+test "back and forward restore the column" {
+    let s = State { docs: [blank_doc()], query: "", note: "", open_next: "" }
+    // The tab before "deep" is where bytes and columns part ways.
+    show_doc(mut s, "a.blood", copy_str("one\n\tdeep αβγ\n3\n4\n5\n6\nlast line\n"))
+    let from = std.bytes.find(s.docs[0u64].text, 0u64, s.docs[0u64].text.len(), "γ")
+    s.docs[0u64].caret = from
+    s.docs[0u64].anchor = from
+    push_nav(mut s)
+    jump(mut s, 6u64)
+    s.docs[0u64].caret += 5u64
+    s.docs[0u64].anchor = s.docs[0u64].caret
+    let to = s.docs[0u64].caret
+    nav_back(mut s)
+    assert(s.docs[0u64].caret == from && s.docs[0u64].anchor == from)
+    nav_forward(mut s)
+    assert(s.docs[0u64].caret == to && s.docs[0u64].anchor == to)
+}
+
+test "back to another file asks for the column too" {
+    let s = State { docs: [blank_doc()], query: "", note: "", open_next: "" }
+    show_doc(mut s, "a.blood", copy_str("one\ntwo three\n"))
+    s.docs[0u64].caret = 8u64
+    s.docs[0u64].anchor = 8u64
+    push_nav(mut s)
+    show_doc(mut s, "b.blood", copy_str("other\n"))
+    nav_back(mut s)
+    assert(s.request == .OpenPick && s.open_next == "a.blood")
+    assert(s.goto_line == 2u64 && s.goto_col == 5u64)
+}
+
+test "leaving a line twice remembers the later column" {
+    let s = State { docs: [blank_doc()], query: "", note: "", open_next: "" }
+    show_doc(mut s, "a.blood", copy_str("one two\n2\n3\n4\n5\n6\n"))
+    push_nav(mut s)
+    s.docs[0u64].caret = 4u64
+    s.docs[0u64].anchor = 4u64
+    push_nav(mut s)
+    assert(s.nav.len() == 1u64)
+    jump(mut s, 5u64)
+    nav_back(mut s)
+    assert(s.docs[0u64].caret == 4u64)
+}
+
 test "ctrl+click on a symbol requests GotoDef, on whitespace adds a cursor" {
     let s = State { docs: [blank_doc()], query: "", note: "", open_next: "" }
     show_doc(mut s, "a.blood", copy_str("fn helper() {}\n    helper()\n"))

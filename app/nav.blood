@@ -26,7 +26,11 @@ fn push_nav(mut s: State) {
     if !s.nav.is_empty() {
         let last = s.nav[s.nav.len() - 1u64]
         let diff = if last.line > loc.line { last.line - loc.line } else { loc.line - last.line }
-        if last.path == loc.path && diff <= 2u64 { return }
+        if last.path == loc.path && diff <= 2u64 {
+            // Same place: keep one entry, with the column left last.
+            if diff == 0u64 { s.nav[s.nav.len() - 1u64].col = loc.col }
+            return
+        }
     }
     if s.nav.len() >= MAX_NAV {
         let k: u64 = 0
@@ -40,13 +44,19 @@ fn push_nav(mut s: State) {
 fn go_nav(mut s: State, idx: u64) {
     let path = copy_str(s.nav[idx].path)
     let line = s.nav[idx].line
+    let col = s.nav[idx].col
     let i = s.cur
     if path == s.docs[i].path {
         jump(mut s, line)
+        let at = offset_at(s.docs[i], line_of(s.docs[i], s.docs[i].caret), col)
+        s.docs[i].caret = at
+        s.docs[i].anchor = at
+        reveal(mut s)
     } else if path.len() > 0u64 {
         s.open_next = move path
         s.open_preview = false
         s.goto_line = line + 1u64
+        s.goto_col = col + 1u64
         s.request = .OpenPick
     }
 }

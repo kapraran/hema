@@ -242,6 +242,33 @@ fn rx_match(t: str, ti: u64, tn: u64, p: str, pa: u64, pe: u64, exact: bool, mut
     .None
 }
 
+/// How many starts are tried before `regex_find` builds its table of first bytes.
+const LEAD_AFTER: u64 = 64
+
+/// The length of the class or escape `p` starts with, when every match must begin with one of its
+/// characters; 0 when that can't be said.
+fn rx_lead(p: str) -> u64 {
+    let pb: [u8] = p
+    let n = p.len()
+    let end: u64 = 0
+    if n > 1u64 && pb[0u64] == '\\' {
+        // `\b` takes no character, and a class reads `\r` as the letter.
+        if pb[1u64] == 'b' || pb[1u64] == 'r' { return 0u64 }
+        end = 2u64
+    } else if n > 1u64 && pb[0u64] == '[' {
+        let j: u64 = 1
+        if pb[j] == '^' { j += 1u64 }
+        if j < n && pb[j] == ']' { j += 1u64 }
+        while j < n && pb[j] != ']' {
+            if pb[j] == '\\' { j += 1u64 }
+            j += 1u64
+        }
+        if j >= n { return 0u64 }
+        end = j + 1u64
+    }
+    if end < n && (pb[end] == '*' || pb[end] == '?') { 0u64 } else { end }
+}
+
 /// First regex match of `pat` starting in `[from, to)` within `t`.
 fn regex_find(t: str, from: u64, to: u64, pat: str, exact: bool) -> Option<Sel> {
     let n = t.len()
@@ -256,6 +283,13 @@ fn regex_find(t: str, from: u64, to: u64, pat: str, exact: bool) -> Option<Sel> 
         && !(pn > 1u64 && (pb[1u64] == '*' || pb[1u64] == '?'))
     let lo0 = lower(c0)
     let hi0 = if lo0 >= 'a' && lo0 <= 'z' { lo0 - 32u8 } else { lo0 }
+    // A leading class or escape says which bytes can start a match, so the rest are stepped over.
+    let lead = if has_pipe { 0u64 } else { rx_lead(pat) }
+    let lead_a = if c0 == '[' { 1u64 } else { 0u64 }
+    let lead_b = if c0 == '[' && lead > 0u64 { lead - 1u64 } else { lead }
+    let firsts = [false; 256]
+    let misses: u64 = 0
+    let tb: [u8] = t
     let i = from
     while i <= lim {
         if plain_lead {
@@ -263,6 +297,16 @@ fn regex_find(t: str, from: u64, to: u64, pat: str, exact: bool) -> Option<Sel> 
             i = if exact { std.bytes.find_byte(t, i, lim, c0) } else { std.bytes.find_byte2(t, i, lim, lo0, hi0) }
             if i >= lim { break }
         }
+        // Matches that sit close together never pay for the table.
+        if lead > 0u64 && misses == LEAD_AFTER {
+            for c in 0..256u64 { firsts[c] = rx_in_class(pat, lead_a, lead_b, c.to_u8(), exact) }
+        }
+        if lead > 0u64 && misses >= LEAD_AFTER {
+            while i < lim && !firsts[tb[i].to_u64()] {
+                i = if tb[i] < 128u8 && tb[i] != 13u8 { i + 1u64 } else { next_char(t, i) }
+            }
+        }
+        misses += 1u64
         let fuel = REGEX_FUEL
         if rx_match(t, i, n, pat, 0u64, pn, exact, mut fuel) is .Some(end) {
             if end <= n && (end > i || i < lim) {

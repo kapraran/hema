@@ -56,6 +56,53 @@ fn scan_match(t: str, from: u64, to: u64, q: str, opts: SearchOpts, piv: u64) ->
     .None
 }
 
+/// The first window looked at by `scan_back`, and the largest one for plain text.
+const BACK_FIRST: u64 = 4096
+const BACK_MOST: u64 = 65536
+
+/// Find the last match of `q` that starts in `[from, to)`. The scanners only go forward, so this
+/// walks windows back from `to` and keeps the last hit of the nearest window that has one.
+fn scan_back(t: str, from: u64, to: u64, q: str, opts: SearchOpts, piv: u64) -> Option<Sel> {
+    if q.len() == 0u64 { return .None }
+    let hi = std.num.min(to, t.len())
+    let span = BACK_FIRST
+    while hi > from {
+        let lo = if hi - from > span { hi - span } else { from }
+        if opts.regex && lo > from { lo = row_start(t, from, lo) }
+        let last: Option<Sel> = .None
+        let i = lo
+        while i < hi {
+            if scan_match(t, i, hi, q, opts, piv) is .Some(m) {
+                // A regex match may start at the limit itself.
+                if m.anchor >= hi { break }
+                last = .Some(m)
+                i = if !opts.regex { m.anchor + 1u64 } else if m.caret > i { m.caret } else { next_char(t, i) }
+            } else { break }
+        }
+        if last is .Some(m) {
+            // A regex match at the window's edge may be the tail of one that starts before it: look
+            // again from further back. The window has no upper limit then, so this ends at `from`.
+            if !opts.regex || m.anchor > lo || lo == from { return last }
+            span *= 4u64
+        } else {
+            hi = lo
+            span = if opts.regex { span * 4u64 } else { std.num.min(span * 4u64, BACK_MOST) }
+        }
+    }
+    .None
+}
+
+/// The start of the line holding `at`, or of its character when the line is very long.
+fn row_start(t: str, from: u64, at: u64) -> u64 {
+    let stop = if at - from > BACK_FIRST { at - BACK_FIRST } else { from }
+    let i = at
+    while i > stop && t.byte(i - 1u64) != 10u8 { i -= 1u64 }
+    if i > stop || i == from { return i }
+    i = at
+    while i > from && is_cont(t.byte(i)) { i -= 1u64 }
+    i
+}
+
 fn matches_at(t: str, at: u64, q: str) -> bool {
     if at + q.len() > t.len() { return false }
     let j: u64 = 0
@@ -202,24 +249,8 @@ fn search_opts(mut d: Doc, q: str, from: u64, back: bool, opts: SearchOpts) -> b
         }
         return false
     }
-    // Backward search with options: find last match before `start`, else last match in file.
-    let best: Option<Sel> = .None
-    let i: u64 = 0
-    while i < start {
-        if scan_match(d.text, i, start, q, opts, piv) is .Some(m) {
-            if m.anchor < start { best = .Some(m) }
-            i = if m.caret > i { m.caret } else { next_char(d.text, i) }
-        } else { break }
-    }
-    if best is .None {
-        i = start
-        while i < n {
-            if scan_match(d.text, i, n, q, opts, piv) is .Some(m) {
-                best = .Some(m)
-                i = if m.caret > i { m.caret } else { next_char(d.text, i) }
-            } else { break }
-        }
-    }
+    let before = scan_back(d.text, 0u64, start, q, opts, piv)
+    let best: Option<Sel> = if before is .Some(x) { .Some(x) } else { scan_back(d.text, start, n, q, opts, piv) }
     if best is .Some(h) {
         d.anchor = h.anchor
         d.caret = h.caret
@@ -311,12 +342,11 @@ fn search(mut d: Doc, q: str, from: u64, back: bool) -> bool {
     let exact = exact_case(q)
     let at = n
     if back {
-        let k: u64 = 0
-        while k < n {
-            let p = (from + n - 1u64 - k) % n
-            if found_at(d.text, p, q, exact) { at = p; break }
-            k += 1u64
-        }
+        let start = std.num.min(from, n)
+        let k = pivot(q)
+        let opts = SearchOpts {}
+        if scan_back(d.text, 0u64, start, q, opts, k) is .Some(m) { at = m.anchor }
+        else if scan_back(d.text, start, n, q, opts, k) is .Some(m) { at = m.anchor }
     } else {
         let start = std.num.min(from, n)
         let k = pivot(q)
@@ -430,24 +460,45 @@ fn bracket_pair(t: str, caret: u64) -> Option<Sel> {
     for back in 0..2u64 {
         if back > caret || caret - back >= n { continue }
         let at = caret - back
-        let c = t.byte(at)
-        let forward = c == '(' || c == '[' || c == '{'
-        if !forward && c != ')' && c != ']' && c != '}' { continue }
-        let other: u8 = if c == '(' { ')' } else if c == '[' { ']' } else if c == '{' { '}' }
-            else if c == ')' { '(' } else if c == ']' { '[' } else { '{' }
-        let depth: u64 = 0
-        let i = at
-        let steps: u64 = 0
-        while steps < BRACKET_REACH {
-            if forward { i += 1u64; if i >= n { break } }
-            else { if i == 0u64 { break }; i -= 1u64 }
-            let d = t.byte(i)
-            if d == c { depth += 1u64 }
-            else if d == other {
-                if depth == 0u64 { return .Some(Sel { anchor: at, caret: i }) }
-                depth -= 1u64
-            }
-            steps += 1u64
+        if bracket_match(t, at, BRACKET_REACH) is .Some(i) { return .Some(Sel { anchor: at, caret: i }) }
+    }
+    .None
+}
+
+/// The partner of the bracket at `at`, looked for at most `reach` bytes away. Paint keeps `reach`
+/// short, since it asks on every frame; `t.len()` looks through the whole text.
+fn bracket_match(t: str, at: u64, reach: u64) -> Option<u64> {
+    let n = t.len()
+    if at >= n { return .None }
+    let tb: [u8] = t
+    let c = tb[at]
+    let forward = c == '(' || c == '[' || c == '{'
+    if !forward && c != ')' && c != ']' && c != '}' { return .None }
+    let other: u8 = if c == '(' { ')' } else if c == '[' { ']' } else if c == '{' { '}' }
+        else if c == ')' { '(' } else if c == ']' { '[' } else { '{' }
+    let depth: u64 = 0
+    if forward {
+        let end = if n - at - 1u64 > reach { at + 1u64 + reach } else { n }
+        let i = at + 1u64
+        while i < end {
+            i = std.bytes.find_byte2(t, i, end, c, other)
+            if i >= end { break }
+            if tb[i] == c { depth += 1u64 }
+            else if depth == 0u64 { return .Some(i) }
+            else { depth -= 1u64 }
+            i += 1u64
+        }
+        return .None
+    }
+    let stop = if at > reach { at - reach } else { 0u64 }
+    let i = at
+    while i > stop {
+        i -= 1u64
+        let d = tb[i]
+        if d == c { depth += 1u64 }
+        else if d == other {
+            if depth == 0u64 { return .Some(i) }
+            depth -= 1u64
         }
     }
     .None
