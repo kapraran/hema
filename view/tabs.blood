@@ -21,8 +21,13 @@ fn paint_top(mut v: ui.View<Msg>, s: State) {
         let x = tabs_x(s) + (k - st.first).to_f32() * width
         let on = k == s.cur
         let hover = s.zone is .Tab(t) && t == k
-        if on || hover { round_fill(mut v, x + 2.0, 5.0, width - 4.0, TAB_H - 10.0, 7.0, ink(if on { raised(th) } else { hovered(th) })) }
-        if on { fill(mut v, x + 10.0, 0.0, width - 20.0, 2.0, ink(th.accent)) }
+        if on {
+            round_fill(mut v, x + 2.0, 5.0, width - 4.0, TAB_H - 10.0, 7.0, ink(edge(th)))
+            round_fill(mut v, x + 3.0, 6.0, width - 6.0, TAB_H - 12.0, 6.0, ink(raised(th)))
+            round_fill(mut v, x + 6.5, TAB_H / 2.0 - 6.0, 2.5, 12.0, 1.25, ink(th.accent))
+        } else if hover {
+            round_fill(mut v, x + 2.0, 5.0, width - 4.0, TAB_H - 10.0, 7.0, ink(hovered(th)))
+        }
         let label_col = if on || hover { th.fg } else { soft(th) }
         label(mut v, base_name(s.docs[k].path), x + 14.0, 0.0, width - 44.0, TAB_H, ink(label_col), sans())
         if s.docs[k].preview && on {
@@ -68,9 +73,12 @@ fn paint_pane_tabs(mut v: ui.View<Msg>, s: State, p: u64, wide: f32, active_pane
         let x = (k - st.first).to_f32() * tw
         let on = k == act
         let hover = s.zone is .PaneTab(zp, zt) && zp == p && zt == k
-        if on || hover {
-            round_fill(mut v, x + 2.0, 3.0, tw - 4.0, PANE_TAB_H - 6.0, 6.0, ink(if on && active_pane { raised(th) } else { hovered(th) }))
-            if on && active_pane { fill(mut v, x + 6.0, 0.0, tw - 12.0, 2.0, ink(th.accent)) }
+        if on && active_pane {
+            round_fill(mut v, x + 2.0, 3.0, tw - 4.0, PANE_TAB_H - 6.0, 6.0, ink(edge(th)))
+            round_fill(mut v, x + 3.0, 4.0, tw - 6.0, PANE_TAB_H - 8.0, 5.0, ink(raised(th)))
+            round_fill(mut v, x + 5.5, PANE_TAB_H / 2.0 - 5.0, 2.0, 10.0, 1.0, ink(th.accent))
+        } else if on || hover {
+            round_fill(mut v, x + 2.0, 3.0, tw - 4.0, PANE_TAB_H - 6.0, 6.0, ink(hovered(th)))
         }
         let label_col = if on && active_pane { th.fg } else if on { soft(th) } else if hover { th.fg } else { dimmed(th) }
         label(mut v, base_name(s.docs[d].path), x + 10.0, 0.0, std.f32.max(tw - 34.0, 12.0), PANE_TAB_H, ink(label_col), sans())
