@@ -89,6 +89,23 @@ pub fn update(mut s: State, move msg: Msg) {
             if clicks == 2u32 { select_word(mut s.docs[i]) }
             if clicks > 2u32 { select_line(mut s.docs[i]) }
         }
+        .CtrlClick(l, col) => {
+            close_palette(mut s)
+            s.armed = 0u64
+            s.refocus = true
+            let p = point(s, l, col)
+            let name = word_at(s.docs[i], p)
+            if name.len() > 0u64 {
+                s.docs[i].extra.clear()
+                s.docs[i].run = .Apart
+                s.docs[i].caret = p
+                s.docs[i].anchor = p
+                s.request = .GotoDef
+            } else {
+                let added = toggle_cursor(mut s.docs[i], p)
+                s.dragging = added
+            }
+        }
         .AddCursor(l, col) => {
             close_palette(mut s)
             s.armed = 0u64

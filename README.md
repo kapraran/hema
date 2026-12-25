@@ -117,14 +117,14 @@ cd hema
 | `Ctrl+P` / `Ctrl+R` / `Ctrl+G` | Goto anything / goto symbol / goto line |
 | `Ctrl+Shift+R` | Open recent files and folders |
 | `Ctrl+Shift+M` | Toggle Markdown preview |
-| `F12` | Go to definition (zero-LSP) |
+| `F12`, `Ctrl+click` | Go to definition (zero-LSP) |
 | `Alt+Left` / `Alt+Right` | Navigate back / forward |
 | `Ctrl+Shift+P` | Command palette |
 | `Ctrl+\` / `Ctrl+Shift+\` | Split right (up to 3 panes) / close split pane |
 | `Ctrl+1` / `2` / `3` | Focus split pane 1 / 2 / 3 |
 | `Ctrl+Shift+[` / `]` | Fold / unfold block (or click gutter) |
 | `Ctrl+D` / `Alt+F3` | Add next occurrence / select all occurrences |
-| `Ctrl+click`, `Ctrl+Alt+Up` / `Down`, `Alt+drag` | Add cursor / column box selection |
+| `Ctrl+Shift+click`, `Ctrl+Alt+Up` / `Down`, `Alt+drag` | Add cursor / column box selection |
 | `Ctrl+J` / `Ctrl+/` | Join lines / toggle comment |
 | `Ctrl+Shift+T` | Reopen closed tab |
 | `Ctrl+F` / `Ctrl+H` | Find / replace (`Alt+C` case, `Alt+W` word, `Alt+R` regex, `Alt+L` in selection) |

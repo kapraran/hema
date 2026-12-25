@@ -28,3 +28,16 @@ test "nav_back and nav_forward step through jump history" {
     nav_forward(mut s)
     assert(line_of(s.docs[0u64], s.docs[0u64].caret) == 6u64)
 }
+
+test "ctrl+click on a symbol requests GotoDef, on whitespace adds a cursor" {
+    let s = State { docs: [blank_doc()], query: "", note: "", open_next: "" }
+    show_doc(mut s, "a.blood", copy_str("fn helper() {}\n    helper()\n"))
+    update(mut s, .CtrlClick(1u64, 5u64))
+    assert(s.request == .GotoDef)
+    assert(word_at(s.docs[0u64], s.docs[0u64].caret) == "helper")
+    assert(s.docs[0u64].extra.is_empty())
+    s.request = .Nothing
+    update(mut s, .CtrlClick(1u64, 1u64))
+    assert(s.request == .Nothing)
+    assert(s.docs[0u64].extra.len() == 1u64)
+}

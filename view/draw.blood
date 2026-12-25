@@ -210,7 +210,8 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                         else if readonly && (split_n <= 1u64 || hit_pane == active_pane) { .Take }
                         else if split_n > 1u64 && hit_pane != active_pane { .Send(.PaneClick(hit_pane, line, col, ev.mods.shift, clicks)) }
                         else if px < gut && !ev.mods.cmd && !ev.mods.shift && !ev.mods.opt { .Send(.FoldClick(line)) }
-                        else if ev.mods.cmd { .Send(.AddCursor(line, col)) }
+                        else if ev.mods.cmd && ev.mods.shift { .Send(.AddCursor(line, col)) }
+                        else if ev.mods.cmd { .Send(.CtrlClick(line, col)) }
                         else if ev.mods.opt { .Send(.BoxClick(line, col)) }
                         else { .Send(.Click(line, col, ev.mods.shift, clicks)) }
                     }

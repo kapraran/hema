@@ -113,7 +113,9 @@ pub enum Msg {
     HScroll(f32)
     /// line, column, shift held, click count
     Click(u64, u64, bool, u32)
-    /// Ctrl+click: line, column
+    /// Ctrl+click: line, column (jump to definition on a symbol, else add cursor)
+    CtrlClick(u64, u64)
+    /// Ctrl+shift+click: line, column (add/toggle cursor)
     AddCursor(u64, u64)
     /// Alt+click: start column/box selection at line, column
     BoxClick(u64, u64)
