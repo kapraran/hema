@@ -12,7 +12,8 @@ Zero Electron, zero LSPs, ~54 MB RAM. Named after Greek *αίμα* (*aíma*, blo
 ## Features
 
 - **Split panes & tabs**: up to 3 side-by-side panes, each with its own scrolling tab bar, preview tabs, and reopen closed tab (`Ctrl+Shift+T`)
-- **Fast navigation**: Goto Anything (`.gitignore`-aware ranked fuzzy search), Goto Symbol (`Ctrl+R`), zero-LSP Jump to Definition (`F12`), nav history (`Alt+Left` / `Alt+Right`), and command palette (`Ctrl+Shift+P`)
+- **Fast navigation**: Goto Anything (`.gitignore`-aware ranked fuzzy search), Goto Symbol (`Ctrl+R`), Open Recent (`Ctrl+Shift+R`), zero-LSP Jump to Definition (`F12`), nav history (`Alt+Left` / `Alt+Right`), and command palette (`Ctrl+Shift+P`)
+- **Sidebar & workspace**: folder tree with per-type icons, live watch, right-click New File, New Folder, Rename, Delete, Copy Path, and Copy Relative Path, with open tabs kept in sync
 - **Editing**: multiple cursors (`Ctrl+D`, `Alt+F3` select all, `Alt+drag` box selection), code folding (braces, indentation, Markdown headings), indent guides, join lines, auto-pairs, and bracket matching
 - **Search & replace**: regex (`Alt+R`), whole word (`Alt+W`), exact case (`Alt+C`), in-selection (`Alt+L`), find in files, and replace in files (`Ctrl+Shift+H`)
 - **Git**: current branch in the status bar, live diff gutter markers (added / modified / deleted), and hunk navigation (`Alt+F5`)
@@ -113,6 +114,7 @@ cd hema
 | Keys | Action |
 |---|---|
 | `Ctrl+P` / `Ctrl+R` / `Ctrl+G` | Goto anything / goto symbol / goto line |
+| `Ctrl+Shift+R` | Open recent files and folders |
 | `F12` | Go to definition (zero-LSP) |
 | `Alt+Left` / `Alt+Right` | Navigate back / forward |
 | `Ctrl+Shift+P` | Command palette |

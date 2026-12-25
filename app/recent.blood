@@ -1,0 +1,128 @@
+namespace hema
+
+// Recently opened files and folders, persisted in `%USERPROFILE%\.hema-recent`.
+
+const RECENT_FILE: str = ".hema-recent"
+const RECENT_MAX_FILES: u64 = 20
+const RECENT_MAX_FOLDERS: u64 = 12
+
+fn same_path_ci(a: str, b: str) -> bool {
+    if a.len() != b.len() { return false }
+    let i: u64 = 0
+    while i < a.len() {
+        if lower(a.byte(i)) != lower(b.byte(i)) { return false }
+        i += 1u64
+    }
+    true
+}
+
+/// Remove existing case-insensitive duplicate, insert `path` at front, and cap at `max_len`.
+fn push_recent(mut list: Vec<str>, path: str, max_len: u64) {
+    let norm = slashes(path)
+    if norm.len() == 0u64 { return }
+    let next: Vec<str> = []
+    next.push(norm)
+    let k: u64 = 0
+    while k < list.len() && next.len() < max_len {
+        if !same_path_ci(list[k], next[0u64]) {
+            next.push(copy_str(list[k]))
+        }
+        k += 1u64
+    }
+    list = move next
+}
+
+fn recent_text(s: State) -> str {
+    let out = ""
+    let k: u64 = 0
+    while k < s.recent_files.len() {
+        out.push("F\t${s.recent_files[k]}\n")
+        k += 1u64
+    }
+    k = 0u64
+    while k < s.recent_folders.len() {
+        out.push("D\t${s.recent_folders[k]}\n")
+        k += 1u64
+    }
+    out
+}
+
+fn parse_recent(text: str, mut files: Vec<str>, mut folders: Vec<str>) {
+    files.clear()
+    folders.clear()
+    let a: u64 = 0
+    let i: u64 = 0
+    while i <= text.len() {
+        let eol = i == text.len() || text.byte(i) == 10u8
+        if !eol { i += 1u64; continue }
+        let b = i
+        if b > a && text.byte(b - 1u64) == 13u8 { b -= 1u64 }
+        if b > a + 2u64 && text.byte(a + 1u64) == 9u8 {
+            let kind = text.byte(a)
+            let p = slashes(copy_str(text[a + 2u64..b]))
+            if kind == 'F' && files.len() < RECENT_MAX_FILES {
+                let dup = false
+                for e in files { if same_path_ci(e, p) { dup = true; break } }
+                if !dup { files.push(move p) }
+            } else if kind == 'D' && folders.len() < RECENT_MAX_FOLDERS {
+                let dup = false
+                for e in folders { if same_path_ci(e, p) { dup = true; break } }
+                if !dup { folders.push(move p) }
+            }
+        }
+        i += 1u64
+        a = i
+    }
+}
+
+fn load_recent(mut s: State) needs { std.sys.Fs, std.sys.Env } {
+    try {
+        let text = std.sys.Fs.read_text(home_file(RECENT_FILE))?
+        parse_recent(text, mut s.recent_files, mut s.recent_folders)
+    } catch {
+        std.sys.IoError { .. } => {}
+        std.Malformed { .. } => {}
+    }
+}
+
+fn save_recent(s: State) needs { std.sys.Fs, std.sys.Env } {
+    try {
+        std.sys.write_text(home_file(RECENT_FILE), recent_text(s))?
+    } catch {
+        std.sys.IoError { .. } => {}
+    }
+}
+
+fn record_recent_file(mut s: State, named: str) needs { std.sys.Fs, std.sys.Env } {
+    if named.len() == 0u64 { return }
+    let full = slashes(full_path(s.root, named))
+    if !s.recent_files.is_empty() && same_path_ci(s.recent_files[0u64], full) { return }
+    push_recent(mut s.recent_files, full, RECENT_MAX_FILES)
+    save_recent(s)
+}
+
+fn record_recent_folder(mut s: State, named: str) needs { std.sys.Fs, std.sys.Env } {
+    if named.len() == 0u64 { return }
+    let full = slashes(full_path(s.root, named))
+    if !s.recent_folders.is_empty() && same_path_ci(s.recent_folders[0u64], full) { return }
+    push_recent(mut s.recent_folders, full, RECENT_MAX_FOLDERS)
+    save_recent(s)
+}
+
+fn recent_total(s: State) -> u64 { s.recent_files.len() + s.recent_folders.len() }
+
+fn recent_is_folder(s: State, k: u64) -> bool { k >= s.recent_files.len() }
+
+fn recent_full(s: State, k: u64) -> str {
+    if k < s.recent_files.len() { copy_str(s.recent_files[k]) }
+    else { copy_str(s.recent_folders[k - s.recent_files.len()]) }
+}
+
+/// Display label for item `k` in the Open Recent list.
+fn recent_label(s: State, k: u64) -> str {
+    if k < s.recent_files.len() {
+        return local_path(s.root, s.recent_files[k])
+    }
+    let d = s.recent_folders[k - s.recent_files.len()]
+    "${slashes(d)}/"
+}

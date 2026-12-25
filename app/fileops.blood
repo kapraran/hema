@@ -1,0 +1,213 @@
+namespace hema
+
+// Sidebar file operations: new file, new folder, rename, delete, and keeping open tabs in sync.
+
+/// The directory that a sidebar right-click target refers to.
+fn target_dir(s: State, target: str) -> str {
+    if target.len() == 0u64 { return copy_str("") }
+    for n in s.tree {
+        if n.path == target {
+            if n.dir { return copy_str(n.path) }
+            return parent_of_rel(n.path)
+        }
+    }
+    parent_of_rel(target)
+}
+
+/// Parent directory of a relative slash path (`""` for top-level entries).
+fn parent_of_rel(path: str) -> str {
+    let i = path.len()
+    while i > 0u64 && path.byte(i - 1u64) != '/' { i -= 1u64 }
+    if i <= 1u64 { return copy_str("") }
+    copy_str(path[0u64..i - 1u64])
+}
+
+fn join_rel(dir: str, name: str) -> str {
+    if dir.len() == 0u64 { copy_str(name) } else { "${dir}/${name}" }
+}
+
+fn target_is_dir(s: State, target: str) -> bool {
+    for n in s.tree {
+        if n.path == target { return n.dir }
+    }
+    false
+}
+
+/// Check that a file or folder name has no illegal Windows characters.
+fn valid_entry_name(name: str) -> bool {
+    let t = name.trim()
+    if t.len() == 0u64 || t == "." || t == ".." { return false }
+    let i: u64 = 0
+    while i < t.len() {
+        let c = t.byte(i)
+        if c == '<' || c == '>' || c == ':' || c == '"' || c == '|' || c == '?' || c == '*' { return false }
+        i += 1u64
+    }
+    true
+}
+
+/// Update open tabs when a file or folder is renamed.
+fn sync_renamed_tabs(mut s: State, old_rel: str, new_rel: str, is_dir: bool) {
+    let prefix = "${old_rel}/"
+    let k: u64 = 0
+    while k < s.docs.len() {
+        let p = s.docs[k].path
+        if !is_dir && p == old_rel {
+            s.docs[k].path = copy_str(new_rel)
+            s.docs[k].lang = Lang.from_name(new_rel)
+            s.docs[k].ckpts.clear()
+        } else if is_dir && p.starts_with(prefix) {
+            let tail = copy_str(p[prefix.len()..p.len()])
+            s.docs[k].path = "${new_rel}/${tail}"
+        }
+        k += 1u64
+    }
+}
+
+/// Mark open tabs as deleted on disk without discarding unsaved edits.
+fn sync_deleted_tabs(mut s: State, rel: str, is_dir: bool) {
+    let prefix = "${rel}/"
+    let k: u64 = 0
+    while k < s.docs.len() {
+        let p = s.docs[k].path
+        if (!is_dir && p == rel) || (is_dir && p.starts_with(prefix)) {
+            s.docs[k].gone = true
+        }
+        k += 1u64
+    }
+}
+
+fn delete_tree_win(path: str) -> bool needs { std.sys.Fs, Win32 } {
+    try {
+        let st = std.sys.Fs.lstat(path)?
+        if st.kind is std.sys.FileKind.Dir {
+            let entries = std.sys.Fs.list(path)?
+            for e in entries {
+                let child = join_rel(path, e.name)
+                if !delete_tree_win(child) { return false }
+            }
+            let wide = std.sys.utf8_to_utf16_nul(path.replace("/", "\\"))
+            return Win32.remove_dir(wide[..]) != 0i32
+        }
+        let wide = std.sys.utf8_to_utf16_nul(path.replace("/", "\\"))
+        Win32.delete_file(wide[..]) != 0i32
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+}
+
+fn entry_exists(path: str) -> bool needs { std.sys.Fs } {
+    try {
+        std.sys.Fs.exists(path)?
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+}
+
+fn create_file_op(mut s: State, dir: str, raw_name: str) needs { std.sys.Fs, std.sys.Clock, std.sys.Env } {
+    let name = slashes(raw_name.trim())
+    if !valid_entry_name(name) || name.ends_with("/") {
+        s.note = copy_str("invalid file name")
+        return
+    }
+    let rel = join_rel(dir, name)
+    if entry_exists(rel) {
+        s.note = "already exists: ${rel}"
+        return
+    }
+    let parent = parent_of_rel(rel)
+    try {
+        if parent.len() > 0u64 { std.sys.Fs.make_dir_all(parent)? }
+        std.sys.write_text(rel, "")?
+        let _ = refresh_tree(mut s)
+        open_path(mut s, rel)
+        record_recent_file(mut s, rel)
+        s.note = "created ${rel}"
+    } catch {
+        std.sys.IoError { .. } => { s.note = "could not create ${rel}" }
+    }
+}
+
+fn create_folder_op(mut s: State, dir: str, raw_name: str) needs { std.sys.Fs } {
+    let name = slashes(raw_name.trim())
+    if !valid_entry_name(name) || name.ends_with("/") {
+        s.note = copy_str("invalid folder name")
+        return
+    }
+    let rel = join_rel(dir, name)
+    if entry_exists(rel) {
+        s.note = "already exists: ${rel}"
+        return
+    }
+    try {
+        std.sys.Fs.make_dir_all(rel)?
+        let _ = refresh_tree(mut s)
+        s.note = "created folder ${rel}"
+    } catch {
+        std.sys.IoError { .. } => { s.note = "could not create folder ${rel}" }
+    }
+}
+
+fn rename_entry_op(mut s: State, old_rel: str, raw_name: str) needs { std.sys.Fs, Win32 } {
+    let name = slashes(raw_name.trim())
+    if !valid_entry_name(name) || name.contains("/") || name.contains("\\") {
+        s.note = copy_str("invalid name")
+        return
+    }
+    let dir = parent_of_rel(old_rel)
+    let new_rel = join_rel(dir, name)
+    if new_rel == old_rel { return }
+    if !same_path_ci(old_rel, new_rel) && entry_exists(new_rel) {
+        s.note = "already exists: ${new_rel}"
+        return
+    }
+    let is_dir = target_is_dir(s, old_rel)
+    let from_w = std.sys.utf8_to_utf16_nul(full_path(s.root, old_rel))
+    let to_w = std.sys.utf8_to_utf16_nul(full_path(s.root, new_rel))
+    if Win32.move_file(from_w[..], to_w[..], 0u32) == 0i32 {
+        s.note = "could not rename ${old_rel}"
+        return
+    }
+    sync_renamed_tabs(mut s, old_rel, new_rel, is_dir)
+    if !is_dir {
+        let k: u64 = 0
+        while k < s.docs.len() {
+            if s.docs[k].path == new_rel { s.docs[k].stamp = stamp_of(new_rel) }
+            k += 1u64
+        }
+    }
+    let _ = refresh_tree(mut s)
+    s.note = "renamed to ${new_rel}"
+}
+
+fn delete_entry_op(mut s: State, rel: str) needs { std.sys.Fs, Win32 } {
+    if rel.len() == 0u64 { return }
+    let is_dir = target_is_dir(s, rel)
+    if !delete_tree_win(rel) {
+        s.note = "could not delete ${rel}"
+        return
+    }
+    sync_deleted_tabs(mut s, rel, is_dir)
+    let _ = refresh_tree(mut s)
+    s.note = "deleted ${rel}"
+}
+
+fn open_input(mut s: State, kind: InputKind, target: str) {
+    s.input_kind = kind
+    s.input_target = copy_str(target)
+    open_palette(mut s, .Input)
+    if kind == .Rename {
+        s.query = base_name(target)
+        s.seeded = s.query.len() > 0u64
+    }
+}
+
+fn input_lead(s: State) -> str {
+    let t = s.input_target
+    match s.input_kind {
+        .NewFile => if t.len() == 0u64 { copy_str("New file  ") } else { "New file in ${t}/  " }
+        .NewFolder => if t.len() == 0u64 { copy_str("New folder  ") } else { "New folder in ${t}/  " }
+        .Rename => "Rename ${base_name(t)}  "
+        .Delete => "Delete ${t}? Enter to confirm  "
+    }
+}

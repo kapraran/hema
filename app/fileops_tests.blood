@@ -1,0 +1,82 @@
+namespace hema
+
+test "recent round-trips files and folders with dedup and cap" {
+    let s = new_state()
+    push_recent(mut s.recent_files, "C:\\proj\\a.blood", 3u64)
+    push_recent(mut s.recent_files, "C:/proj/b.blood", 3u64)
+    push_recent(mut s.recent_files, "c:/proj/A.blood", 3u64)
+    push_recent(mut s.recent_files, "C:/proj/c.blood", 3u64)
+    push_recent(mut s.recent_files, "C:/proj/d.blood", 3u64)
+    assert(s.recent_files.len() == 3u64)
+    assert(s.recent_files[0u64] == "C:/proj/d.blood")
+    assert(s.recent_files[1u64] == "C:/proj/c.blood")
+    assert(s.recent_files[2u64] == "c:/proj/A.blood")
+
+    push_recent(mut s.recent_folders, "C:\\proj", 2u64)
+    push_recent(mut s.recent_folders, "C:\\other", 2u64)
+    let text = recent_text(s)
+    let files: Vec<str> = []
+    let folders: Vec<str> = []
+    parse_recent(text, mut files, mut folders)
+    assert(files.len() == 3u64)
+    assert(files[0u64] == "C:/proj/d.blood")
+    assert(folders.len() == 2u64)
+    assert(folders[0u64] == "C:/other")
+}
+
+test "recent labels localize files inside root" {
+    let s = new_state()
+    s.root = copy_str("C:/repo")
+    s.recent_files.push(copy_str("C:/repo/app/main.blood"))
+    s.recent_files.push(copy_str("D:/notes/todo.md"))
+    s.recent_folders.push(copy_str("C:/other"))
+    assert(recent_total(s) == 3u64)
+    assert(!recent_is_folder(s, 0u64))
+    assert(recent_is_folder(s, 2u64))
+    assert(recent_label(s, 0u64) == "app/main.blood")
+    assert(recent_label(s, 1u64) == "D:/notes/todo.md")
+    assert(recent_label(s, 2u64) == "C:/other/")
+}
+
+test "fileops path helpers and name validation" {
+    assert(parent_of_rel("app/menu.blood") == "app")
+    assert(parent_of_rel("a/b/c.blood") == "a/b")
+    assert(parent_of_rel("README.md") == "")
+    assert(join_rel("", "main.blood") == "main.blood")
+    assert(join_rel("app", "main.blood") == "app/main.blood")
+
+    assert(valid_entry_name("foo.blood"))
+    assert(!valid_entry_name(""))
+    assert(!valid_entry_name("   "))
+    assert(!valid_entry_name("."))
+    assert(!valid_entry_name(".."))
+    assert(!valid_entry_name("bad:name.txt"))
+    assert(!valid_entry_name("bad*name.txt"))
+}
+
+test "sync_renamed_tabs and sync_deleted_tabs update matching tabs" {
+    let s = new_state()
+    s.docs.push(Doc { path: copy_str("app/old.blood"), text: copy_str(""), lines: [0u64], lang: .Blood })
+    s.docs.push(Doc { path: copy_str("dir/a.blood"), text: copy_str(""), lines: [0u64], lang: .Blood })
+    s.docs.push(Doc { path: copy_str("other/b.blood"), text: copy_str(""), lines: [0u64], lang: .Blood })
+
+    sync_renamed_tabs(mut s, "app/old.blood", "app/new.blood", false)
+    assert(s.docs[1u64].path == "app/new.blood")
+
+    sync_renamed_tabs(mut s, "dir", "renamed", true)
+    assert(s.docs[2u64].path == "renamed/a.blood")
+    assert(s.docs[3u64].path == "other/b.blood")
+
+    sync_deleted_tabs(mut s, "renamed", true)
+    assert(s.docs[2u64].gone)
+    assert(!s.docs[3u64].gone)
+}
+
+test "sidebar right-click empty area opens SideRoot menu" {
+    let s = new_state()
+    s.side = true
+    s.tree.push(Node { path: copy_str("README.md"), name: copy_str("README.md"), depth: 0u64, dir: false })
+    right_click(mut s, 40.0, TAB_H + SIDE_HEAD + SIDE_ROW * 3.0)
+    assert(s.menu == .SideRoot)
+    assert(s.target == "")
+}

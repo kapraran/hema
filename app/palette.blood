@@ -197,7 +197,32 @@ fn refilter(mut s: State) {
     let empty = s.query.len() == 0u64
     if s.mode == .Command {
         let total = ACTION_COUNT + THEME_COUNT
+        if s.mode == .Recent {
+        let total = recent_total(s)
         if empty {
+            let cap = std.num.min(total, PAL_MAX)
+            let k: u64 = 0
+            while k < cap { s.hits.push(k); k += 1u64 }
+            return
+        }
+        let ql = lower_str(s.query)
+        let c0 = ql.byte(0u64)
+        let u0 = if c0 >= 'a' && c0 <= 'z' { c0 - 32u8 } else { c0 }
+        let pc = ql.byte(pivot(ql))
+        let pu = if pc >= 'a' && pc <= 'z' { pc - 32u8 } else { pc }
+        let lc = ql.byte(ql.len() - 1u64)
+        let lu = if lc >= 'a' && lc <= 'z' { lc - 32u8 } else { lc }
+        let scores: Vec<i64> = []
+        scores.reserve(PAL_MAX)
+        let k: u64 = 0
+        while k < total {
+            let sc = fuzzy_score(recent_label(s, k), ql, c0, u0, pc, pu, lc, lu)
+            if sc >= 0i64 { push_ranked(mut s.hits, mut scores, k, sc, PAL_MAX) }
+            k += 1u64
+        }
+        return
+    }
+    if empty {
             let k: u64 = 0
             while k < total { s.hits.push(k); k += 1u64 }
             preview(mut s)
@@ -223,7 +248,32 @@ fn refilter(mut s: State) {
     }
     if s.mode == .Symbol {
         let cap = std.num.min(s.symbols.len(), 200u64)
+        if s.mode == .Recent {
+        let total = recent_total(s)
         if empty {
+            let cap = std.num.min(total, PAL_MAX)
+            let k: u64 = 0
+            while k < cap { s.hits.push(k); k += 1u64 }
+            return
+        }
+        let ql = lower_str(s.query)
+        let c0 = ql.byte(0u64)
+        let u0 = if c0 >= 'a' && c0 <= 'z' { c0 - 32u8 } else { c0 }
+        let pc = ql.byte(pivot(ql))
+        let pu = if pc >= 'a' && pc <= 'z' { pc - 32u8 } else { pc }
+        let lc = ql.byte(ql.len() - 1u64)
+        let lu = if lc >= 'a' && lc <= 'z' { lc - 32u8 } else { lc }
+        let scores: Vec<i64> = []
+        scores.reserve(PAL_MAX)
+        let k: u64 = 0
+        while k < total {
+            let sc = fuzzy_score(recent_label(s, k), ql, c0, u0, pc, pu, lc, lu)
+            if sc >= 0i64 { push_ranked(mut s.hits, mut scores, k, sc, PAL_MAX) }
+            k += 1u64
+        }
+        return
+    }
+    if empty {
             let k: u64 = 0
             while k < cap { s.hits.push(k); k += 1u64 }
             return
@@ -241,6 +291,31 @@ fn refilter(mut s: State) {
         while k < s.symbols.len() {
             let sc = fuzzy_score(s.symbols[k].label, ql, c0, u0, pc, pu, lc, lu)
             if sc >= 0i64 { push_ranked(mut s.hits, mut scores, k, sc, 200u64) }
+            k += 1u64
+        }
+        return
+    }
+    if s.mode == .Recent {
+        let total = recent_total(s)
+        if empty {
+            let cap = std.num.min(total, PAL_MAX)
+            let k: u64 = 0
+            while k < cap { s.hits.push(k); k += 1u64 }
+            return
+        }
+        let ql = lower_str(s.query)
+        let c0 = ql.byte(0u64)
+        let u0 = if c0 >= 'a' && c0 <= 'z' { c0 - 32u8 } else { c0 }
+        let pc = ql.byte(pivot(ql))
+        let pu = if pc >= 'a' && pc <= 'z' { pc - 32u8 } else { pc }
+        let lc = ql.byte(ql.len() - 1u64)
+        let lu = if lc >= 'a' && lc <= 'z' { lc - 32u8 } else { lc }
+        let scores: Vec<i64> = []
+        scores.reserve(PAL_MAX)
+        let k: u64 = 0
+        while k < total {
+            let sc = fuzzy_score(recent_label(s, k), ql, c0, u0, pc, pu, lc, lu)
+            if sc >= 0i64 { push_ranked(mut s.hits, mut scores, k, sc, PAL_MAX) }
             k += 1u64
         }
         return
@@ -327,7 +402,7 @@ fn open_save_as(mut s: State) {
 
 // ---- commands ---------------------------------------------------------------
 
-const ACTION_COUNT: u64 = 61
+const ACTION_COUNT: u64 = 62
 
 /// Entry `i` of the command palette: editor actions, then one per color scheme.
 fn command_name(i: u64) -> str {
@@ -393,7 +468,8 @@ fn command_name(i: u64) -> str {
         57u64 => "View: Close Split Pane"
         58u64 => "View: Toggle Line Numbers"
         59u64 => "View: Toggle Indent Guides"
-        _ => "View: Toggle Git Gutter"
+        60u64 => "View: Toggle Git Gutter"
+        _ => "File: Open Recent"
     }
     copy_str(n)
 }
@@ -469,7 +545,8 @@ fn run_command(mut s: State, k: u64) {
         57u64 => close_pane(mut s)
         58u64 => toggle_line_numbers(mut s)
         59u64 => toggle_indent_guides(mut s)
-        _ => toggle_git_gutter(mut s)
+        60u64 => toggle_git_gutter(mut s)
+        _ => open_palette(mut s, .Recent)
     }
 }
 
@@ -490,6 +567,20 @@ fn submit(mut s: State) {
     let i = s.cur
     if s.mode == .Find { find_step(mut s, false); return }
     if s.mode == .Browse { browse_submit(mut s); return }
+    if s.mode == .Input {
+        s.mode = .Edit
+        s.request = .FileOp
+        return
+    }
+    if s.mode == .Recent {
+        s.mode = .Edit
+        if s.hit < s.hits.len() {
+            let k = s.hits[s.hit]
+            s.open_next = recent_full(s, k)
+            s.request = if recent_is_folder(s, k) { .SwitchFolder } else { .OpenPick }
+        }
+        return
+    }
     if s.mode == .Symbol {
         s.mode = .Edit
         if s.hit < s.hits.len() { push_nav(mut s); let k = s.hits[s.hit]; let l = s.symbols[k].line; jump(mut s, l) }

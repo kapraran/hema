@@ -15,6 +15,11 @@ const SEP: u64 = 9999
 /// Entries that only the sidebar's menu has.
 const SIDE_OPEN: u64 = 1000
 const SIDE_OPEN_FOLDER: u64 = 1001
+const SIDE_NEW_FILE: u64 = 1002
+const SIDE_NEW_FOLDER: u64 = 1003
+const SIDE_RENAME: u64 = 1004
+const SIDE_DELETE: u64 = 1005
+const SIDE_COPY_REL: u64 = 1006
 const NONE: u64 = 18446744073709551615
 
 /// Which menu is open.
@@ -25,6 +30,7 @@ const NONE: u64 = 18446744073709551615
     TabTitle
     SideFile
     SideFolder
+    SideRoot
 }
 
 fn title(k: u64) -> str {
@@ -60,16 +66,17 @@ fn menu_items(m: Menu) -> Vec<u64> {
     match m {
         .Closed => []
         .Bar(k) => match k {
-            0u64 => [29u64, 30u64, 43u64, SEP, 1u64, 2u64, 21u64, 31u64, SEP, 32u64, 33u64, SEP, 37u64, SEP, 3u64, 35u64, SEP, 7u64]
+            0u64 => [29u64, 30u64, 61u64, 43u64, SEP, 1u64, 2u64, 21u64, 31u64, SEP, 32u64, 33u64, SEP, 37u64, SEP, 3u64, 35u64, SEP, 7u64]
             1u64 => [8u64, 9u64, SEP, 10u64, 11u64, 12u64, SEP, 23u64, 24u64, 25u64, 26u64, 44u64]
             2u64 => [13u64, 14u64, 15u64, SEP, 27u64, 45u64, 41u64, 42u64]
             3u64 => [6u64, 39u64, 40u64, 20u64, 22u64, 46u64, SEP, 4u64, 5u64, 28u64, 51u64, 52u64, 53u64, SEP, 54u64, 55u64]
             _ => [36u64, SEP, 0u64, 38u64, 19u64, 58u64, 59u64, 60u64, SEP, 56u64, 57u64, SEP, 47u64, 48u64, 49u64, 50u64, SEP, 16u64, 17u64, 18u64]
         }
         .Text => [10u64, 11u64, 12u64, SEP, 13u64, SEP, 28u64, 23u64, SEP, 32u64, 33u64]
-        .TabTitle => [3u64, 34u64, 35u64, SEP, 33u64, 32u64, 31u64]
-        .SideFile => [SIDE_OPEN, SEP, 33u64, 32u64]
-        .SideFolder => [SIDE_OPEN_FOLDER, SEP, 33u64, 32u64]
+        .TabTitle => [3u64, 34u64, 35u64, SEP, 33u64, SIDE_COPY_REL, 32u64, 31u64]
+        .SideFile => [SIDE_OPEN, SEP, SIDE_NEW_FILE, SIDE_NEW_FOLDER, SIDE_RENAME, SIDE_DELETE, SEP, 33u64, SIDE_COPY_REL, 32u64]
+        .SideFolder => [SIDE_OPEN_FOLDER, SEP, SIDE_NEW_FILE, SIDE_NEW_FOLDER, SIDE_RENAME, SIDE_DELETE, SEP, 33u64, SIDE_COPY_REL, 32u64]
+        .SideRoot => [SIDE_NEW_FILE, SIDE_NEW_FOLDER, SEP, 33u64, 32u64]
     }
 }
 
@@ -137,8 +144,14 @@ fn menu_text(id: u64) -> [str; 2] {
         58u64 => ["Toggle Line Numbers", ""]
         59u64 => ["Toggle Indent Guides", ""]
         60u64 => ["Toggle Git Gutter", ""]
+        61u64 => ["Open Recent…", "Ctrl+Shift+R"]
         SIDE_OPEN => ["Open", ""]
         SIDE_OPEN_FOLDER => ["Open as Folder", ""]
+        SIDE_NEW_FILE => ["New File…", ""]
+        SIDE_NEW_FOLDER => ["New Folder…", ""]
+        SIDE_RENAME => ["Rename…", ""]
+        SIDE_DELETE => ["Delete", ""]
+        SIDE_COPY_REL => ["Copy Relative Path", ""]
         _ => ["", ""]
     }
 }
@@ -210,6 +223,11 @@ fn pick_entry(mut s: State, k: u64) {
     let id = items[k]
     if id == SIDE_OPEN { s.open_next = copy_str(s.target); s.request = .OpenPick }
     else if id == SIDE_OPEN_FOLDER { s.open_next = copy_str(s.target); s.request = .SwitchFolder }
+    else if id == SIDE_NEW_FILE { open_input(mut s, .NewFile, target_dir(s, s.target)) }
+    else if id == SIDE_NEW_FOLDER { open_input(mut s, .NewFolder, target_dir(s, s.target)) }
+    else if id == SIDE_RENAME { open_input(mut s, .Rename, copy_str(s.target)) }
+    else if id == SIDE_DELETE { open_input(mut s, .Delete, copy_str(s.target)) }
+    else if id == SIDE_COPY_REL { s.request = .CopyRelPath }
     else { run_command(mut s, id) }
 }
 

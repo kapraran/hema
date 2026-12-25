@@ -133,7 +133,7 @@ test "a row of the welcome screen runs its command" {
     let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
     let at = hello_place(s)
     // The last one opens the commands.
-    w.input_with(mut s, .Down { x: side_w(s) + at[0u64] + 20.0, y: TOP + at[1u64] + HELLO_HEAD + 4.5 * HELLO_ROW }, draw, test_on)
+    w.input_with(mut s, .Down { x: side_w(s) + at[0u64] + 20.0, y: TOP + at[1u64] + HELLO_HEAD + 5.5 * HELLO_ROW }, draw, test_on)
     assert s.mode == .Command
 }
 

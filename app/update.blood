@@ -40,7 +40,10 @@ fn right_click(mut s: State, x: f32, y: f32) {
         if inside >= 0.0 && row < s.tree.len() {
             open_menu(mut s, if s.tree[row].dir { .SideFolder } else { .SideFile }, x, y)
             s.target = copy_str(s.tree[row].path)
-        } else { close_menu(mut s) }
+        } else {
+            open_menu(mut s, .SideRoot, x, y)
+            s.target = copy_str("")
+        }
     } else if x < side_w(s) + code_w(s) {
         open_menu(mut s, .Text, x, y)
         // Outside the selection, the click also moves the caret there. The column is

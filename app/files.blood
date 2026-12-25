@@ -309,13 +309,19 @@ fn replace_files(mut s: State) needs { std.sys.Fs, std.sys.Clock } {
 /// flashes up first.
 fn load_start(mut s: State) needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, Win32 } {
     load_settings(mut s)
+    load_recent(mut s)
     // Restoring the tabs clears the note, and a mistake in the settings has to be seen.
     let wrong = copy_str(s.note)
     let p = copy_str(s.open_next)
     if p.len() > 0u64 && is_folder(p) && enter_folder(p) { p = copy_str("") }
     show_folder(mut s)
+    record_recent_folder(mut s, s.root)
     if s.settings.restore_session { restore_session(mut s) }
-    if p.len() > 0u64 { open_path(mut s, p) }
+    if p.len() > 0u64 {
+        open_path(mut s, p)
+        let ci = s.cur
+        if s.docs[ci].path.len() > 0u64 { record_recent_file(mut s, s.docs[ci].path) }
+    }
     if wrong.len() > 0u64 { s.note = move wrong }
     let c = s.cur
     let lh = line_h(s)
@@ -365,7 +371,11 @@ fn perform(mut s: State, mut cmds: ui.Cmds<Msg>, host: u64) needs { std.sys.Fs, 
         .PickSave => { open_browser(mut s, .Save); focus_editor(mut cmds) }
         .ListDir => { read_entries(mut s); refilter(mut s) }
         .WriteAs => { let path = copy_str(s.open_next); write_as(mut s, path) }
-        .SwitchFolder => { let dir = copy_str(s.open_next); switch_folder(mut s, dir) }
+        .SwitchFolder => {
+            let dir = copy_str(s.open_next)
+            switch_folder(mut s, dir)
+            record_recent_folder(mut s, s.root)
+        }
         .Reload => { reload(mut s); s.docs[s.cur].git_loaded = false }
         .Sync => { sync_disk(mut s); s.branch = if s.settings.git_gutter { read_git_branch() } else { copy_str("") } }
         .Reveal => {
@@ -387,6 +397,23 @@ fn perform(mut s: State, mut cmds: ui.Cmds<Msg>, host: u64) needs { std.sys.Fs, 
             let c = s.cur
             let path = copy_str(if s.target.len() > 0u64 { s.target } else { s.docs[c].path })
             if path.len() > 0u64 && ui.engine.host_clipboard_write(host, full_path(s.root, path)) { s.note = copy_str("path copied") }
+            else if s.target.len() == 0u64 && s.docs[c].path.len() == 0u64 && ui.engine.host_clipboard_write(host, full_path(s.root, "")) { s.note = copy_str("folder path copied") }
+        }
+        .CopyRelPath => {
+            let c = s.cur
+            let path = copy_str(if s.target.len() > 0u64 { s.target } else { s.docs[c].path })
+            if path.len() > 0u64 && ui.engine.host_clipboard_write(host, slashes(path)) { s.note = copy_str("relative path copied") }
+        }
+        .FileOp => {
+            let kind = s.input_kind
+            let tgt = copy_str(s.input_target)
+            let val = copy_str(s.query)
+            match kind {
+                .NewFile => create_file_op(mut s, tgt, val)
+                .NewFolder => create_folder_op(mut s, tgt, val)
+                .Rename => rename_entry_op(mut s, tgt, val)
+                .Delete => delete_entry_op(mut s, tgt)
+            }
         }
         .OpenPick => {
             let p = copy_str(s.open_next)
@@ -394,6 +421,7 @@ fn perform(mut s: State, mut cmds: ui.Cmds<Msg>, host: u64) needs { std.sys.Fs, 
             s.open_preview = false
             open_path_mode(mut s, p, prev)
             let c = s.cur
+            if s.docs[c].path.len() > 0u64 { record_recent_file(mut s, s.docs[c].path) }
             if s.goto_line > 0u64 && s.docs[c].path == s.open_next && !is_readonly_doc(s.docs[c]) { let l = s.goto_line - 1u64; jump(mut s, l) }
             s.goto_line = 0u64
         }

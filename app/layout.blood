@@ -77,7 +77,7 @@ fn text_cols(s: State) -> u64 {
 // ---- palette ----------------------------------------------------------------
 
 /// Modes that list choices under the prompt and filter them while typing.
-fn lists(m: Mode) -> bool { m == .Goto || m == .Command || m == .Symbol || m == .Browse }
+fn lists(m: Mode) -> bool { m == .Goto || m == .Command || m == .Symbol || m == .Browse || m == .Recent }
 
 /// Rows the open palette lists.
 fn pal_rows(s: State) -> u64 {
@@ -130,7 +130,7 @@ const HELLO_ROW: f32 = 30.0
 /// From its top to its first row.
 const HELLO_HEAD: f32 = 84.0
 /// The commands it lists.
-const HELLO: [u64; 5] = [30, 29, 4, 1, 36]
+const HELLO: [u64; 6] = [30, 29, 61, 4, 1, 36]
 
 /// Its top left corner.
 fn hello_place(s: State) -> [f32; 2] {
@@ -140,7 +140,7 @@ fn hello_place(s: State) -> [f32; 2] {
 /// The row under a point measured from that corner, or `NONE`.
 fn hello_at(x: f32, y: f32) -> u64 {
     let down = y - HELLO_HEAD
-    if x < -10.0 || x >= HELLO_W + 10.0 || down < 0.0 || down >= 5.0 * HELLO_ROW { NONE } else { (down / HELLO_ROW).to_u64() }
+    if x < -10.0 || x >= HELLO_W + 10.0 || down < 0.0 || down >= 6.0 * HELLO_ROW { NONE } else { (down / HELLO_ROW).to_u64() }
 }
 
 // ---- unopenable file screen -------------------------------------------------

@@ -89,6 +89,8 @@ fn invitation(m: Mode) -> str {
         .Goto => "Go to file, or :line"
         .Command => "Run a command"
         .Symbol => "Go to symbol"
+        .Recent => "Recent files and folders"
+        .Input => ""
         .Find => "Find"
         .Replace => "Text to replace"
         .ReplaceWith => "Replacement"
@@ -142,6 +144,7 @@ fn paint_prompt(mut v: ui.View<Msg>, s: State) {
     let x: f32 = 18.0
     // The folder, or the text being replaced, stays in sight ahead of what is typed.
     let lead = if s.mode == .Browse { browse_label(s) }
+        else if s.mode == .Input { input_lead(s) }
         else if s.mode == .ReplaceWith || s.mode == .SearchReplaceWith { "${short(s.needle)}  →  " }
         else { copy_str("") }
     if lead.len() > 0u64 {
@@ -174,6 +177,11 @@ fn paint_prompt(mut v: ui.View<Msg>, s: State) {
         if at == s.hit { round_fill(mut v, 6.0, y, wide - 12.0, PAL_ROW, 6.0, ink(picked(th))) }
         match s.mode {
             .Browse => paint_choice(mut v, s, browse_row(s, hit), y, wide - 36.0, 0u64)
+            .Recent => {
+                let lbl = recent_label(s, hit)
+                let quiet = if recent_is_folder(s, hit) { lbl.len() } else { dir_len(lbl) }
+                paint_choice(mut v, s, lbl, y, wide - 36.0, quiet)
+            }
             .Command => paint_command(mut v, s, hit, y, wide)
             .Symbol => paint_choice(mut v, s, s.symbols[hit].label, y, wide - 36.0, 0u64)
             .Search | .SearchReplaceWith => paint_choice(mut v, s, s.found[hit].label, y, wide - 36.0, s.found[hit].path.len())
