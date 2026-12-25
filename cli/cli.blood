@@ -4,23 +4,32 @@ namespace hema
 // milliseconds with zero D3D12 overhead.
 
 fn is_cli_cmd(arg: str) -> bool {
-    arg == "outline" || arg == "map" || arg == "read" || arg == "find" || arg == "edit"
+    arg == "outline" || arg == "map" || arg == "files" || arg == "stats"
+        || arg == "read" || arg == "find" || arg == "refs" || arg == "edit"
         || arg == "help" || arg == "--help" || arg == "-h"
 }
 
 fn cli_help() -> u8 needs { std.sys.Stdio } {
-    let out = std.bytes.Bytes.with_capacity(1024u64)
+    let out = std.bytes.Bytes.with_capacity(1536u64)
     out.push_str("hema — ultrafast editor & agent CLI\n\n")
     out.push_str("Commands:\n")
+    out.push_str("  files [dir] [--ext a,b] [--limit N] [--no-ignore]\n")
+    out.push_str("                                          Deterministic .gitignore-aware file list\n")
+    out.push_str("  stats [dir] [--ext a,b] [--no-ignore]   Repo file/line/byte totals by extension\n")
     out.push_str("  outline <file>...                       Symbol signatures and line ranges\n")
-    out.push_str("  map [dir] [--budget N]                  Token-budgeted repo symbol map\n")
+    out.push_str("  map [dir] [--budget N] [--ext a,b] [--files] [--no-ignore]\n")
+    out.push_str("                                          Token-budgeted repo symbol map\n")
     out.push_str("  read <file[:lo-hi|@sym|#hdg]>...        Batch hashline reader\n")
-    out.push_str("       [--raw] [--no-comments] [--max-line N]\n")
-    out.push_str("  find <query> [path...]                  Lexer-aware SIMD search\n")
-    out.push_str("       [--code] [--defs] [--no-comments] [--no-strings] [--exact] [--limit N]\n")
+    out.push_str("       [--raw] [--no-comments] [-C N] [--max-line N]\n")
+    out.push_str("  find <query> [path...]                  Lexer-aware SIMD/regex search\n")
+    out.push_str("       [--code] [--defs] [--no-comments] [--no-strings] [--exact]\n")
+    out.push_str("       [-r|--regex] [-w|--word] [-l|--files] [-c|--count] [--ext a,b] [-C N]\n")
+    out.push_str("       [--no-ignore] [--limit N]\n")
+    out.push_str("  refs <symbol> [path...] [--ext a,b] [--limit N] [--no-ignore]\n")
+    out.push_str("                                          Whole-word code refs with [def]/[ref] tags\n")
     out.push_str("  edit <file> (--replace|--after|--before|--delete L:HH[..L:HH] | --sym NAME)\n")
-    out.push_str("       [--text STR | --stdin] [--dry-run]\n")
-    out.push_str("  edit --batch [--dry-run]                Atomic multi-file patch from stdin\n")
+    out.push_str("       [--text STR | --stdin] [--dry-run] [--diff]\n")
+    out.push_str("  edit --batch [--dry-run] [--diff]       Atomic multi-file patch from stdin\n")
     cli_write(out)
     0u8
 }
@@ -30,8 +39,11 @@ fn cli_run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
     let cmd = args[0u64]
     if cmd == "outline" { cli_outline(args) }
     else if cmd == "map" { cli_map(args) }
+    else if cmd == "files" { cli_files(args) }
+    else if cmd == "stats" { cli_stats(args) }
     else if cmd == "read" { cli_read(args) }
     else if cmd == "find" { cli_find(args) }
+    else if cmd == "refs" { cli_refs(args) }
     else if cmd == "edit" { cli_edit(args) }
     else { cli_help() }
 }

@@ -280,16 +280,26 @@ fn cli_outline(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
     if ok { 0u8 } else { 1u8 }
 }
 
-/// `hema map [dir] [--budget N]` (budget in approximate tokens; 1 token ~= 4 bytes).
+/// `hema map [dir] [--budget N] [--ext a,b] [--files] [--no-ignore]`
 fn cli_map(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
     let root = copy_str(".")
     let budget_tokens: u64 = 2000
+    let ext_filter = copy_str("")
+    let files_only = false
+    let respect_ignore = true
     let k: u64 = 1
     while k < args.len() {
         let a = args[k]
         if a == "--budget" && k + 1u64 < args.len() {
             k += 1u64
             if parse_u64_opt(args[k]) is .Some(n) { budget_tokens = n }
+        } else if a == "--ext" && k + 1u64 < args.len() {
+            k += 1u64
+            ext_filter = copy_str(args[k])
+        } else if a == "--files" {
+            files_only = true
+        } else if a == "--no-ignore" {
+            respect_ignore = false
         } else if !a.starts_with("-") {
             root = copy_str(a)
         }
@@ -297,7 +307,7 @@ fn cli_map(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
     }
     let byte_cap = budget_tokens * 4u64
     let files: Vec<str> = []
-    cli_collect_files(root, 4000u64, mut files)
+    cli_collect_files_ex(root, 4000u64, ext_filter, respect_ignore, mut files)
     let out = std.bytes.Bytes.with_capacity(std.num.min(byte_cap + 256u64, 65536u64))
     let shown: u64 = 0
     let idx: u64 = 0
@@ -310,21 +320,155 @@ fn cli_map(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
         }
         let path = files[idx]
         if cli_read_file(path) is .Some(text) {
-            let d = new_doc(path, move text)
-            let before = out.len()
-            format_outline(path, d, mut out)
-            // If this single file pushed us far over budget and we already showed others, trim.
-            if byte_cap > 0u64 && shown > 0u64 && out.len() > byte_cap + 512u64 {
-                // Keep header only for remaining files would still exceed; stop cleanly.
-                let _ = before
-                out.push_str("... (+")
-                out.push_u64(files.len() - idx - 1u64)
-                out.push_str(" more files; raise --budget)\n")
-                break
+            if files_only {
+                out.push_str(path)
+                out.push_str(" (")
+                out.push_u64(cli_count_lines(text))
+                out.push_str("L)\n")
+            } else {
+                let d = new_doc(path, move text)
+                let before = out.len()
+                format_outline(path, d, mut out)
+                if byte_cap > 0u64 && shown > 0u64 && out.len() > byte_cap + 512u64 {
+                    let _ = before
+                    out.push_str("... (+")
+                    out.push_u64(files.len() - idx - 1u64)
+                    out.push_str(" more files; raise --budget)\n")
+                    break
+                }
             }
             shown += 1u64
         }
         idx += 1u64
+    }
+    cli_write(out)
+    0u8
+}
+
+/// `hema files [dir] [--ext a,b] [--limit N] [--no-ignore]`
+fn cli_files(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    let root = copy_str(".")
+    let ext_filter = copy_str("")
+    let limit: u64 = 4000
+    let respect_ignore = true
+    let k: u64 = 1
+    while k < args.len() {
+        let a = args[k]
+        if a == "--ext" && k + 1u64 < args.len() {
+            k += 1u64
+            ext_filter = copy_str(args[k])
+        } else if a == "--limit" && k + 1u64 < args.len() {
+            k += 1u64
+            if parse_u64_opt(args[k]) is .Some(n) { limit = n }
+        } else if a == "--no-ignore" {
+            respect_ignore = false
+        } else if !a.starts_with("-") {
+            root = copy_str(a)
+        }
+        k += 1u64
+    }
+    let files: Vec<str> = []
+    cli_collect_files_ex(root, limit, ext_filter, respect_ignore, mut files)
+    let out = std.bytes.Bytes.with_capacity(4096u64)
+    for f in files {
+        out.push_str(f)
+        out.push_byte('\n')
+    }
+    cli_write(out)
+    0u8
+}
+
+struct ExtStat {
+    ext: str
+    files: u64
+    lines: u64
+    bytes: u64
+}
+
+/// `hema stats [dir] [--ext a,b] [--no-ignore]`
+fn cli_stats(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    let root = copy_str(".")
+    let ext_filter = copy_str("")
+    let respect_ignore = true
+    let k: u64 = 1
+    while k < args.len() {
+        let a = args[k]
+        if a == "--ext" && k + 1u64 < args.len() {
+            k += 1u64
+            ext_filter = copy_str(args[k])
+        } else if a == "--no-ignore" {
+            respect_ignore = false
+        } else if !a.starts_with("-") {
+            root = copy_str(a)
+        }
+        k += 1u64
+    }
+    let files: Vec<str> = []
+    cli_collect_files_ex(root, 4000u64, ext_filter, respect_ignore, mut files)
+    let buckets: Vec<ExtStat> = []
+    let total_files: u64 = 0
+    let total_lines: u64 = 0
+    let total_bytes: u64 = 0
+    for f in files {
+        if cli_read_file(f) is .Some(text) {
+            let lines = cli_count_lines(text)
+            let bytes = text.len()
+            total_files += 1u64
+            total_lines += lines
+            total_bytes += bytes
+            let ext = cli_ext_label(f)
+            let found = false
+            let i: u64 = 0
+            while i < buckets.len() {
+                if buckets[i].ext == ext {
+                    buckets[i].files += 1u64
+                    buckets[i].lines += lines
+                    buckets[i].bytes += bytes
+                    found = true
+                    break
+                }
+                i += 1u64
+            }
+            if !found {
+                buckets.push(ExtStat { ext: move ext, files: 1u64, lines, bytes })
+            }
+        }
+    }
+    // Insertion sort descending by lines.
+    let order: Vec<u64> = []
+    let i: u64 = 0
+    while i < buckets.len() { order.push(i); i += 1u64 }
+    let a: u64 = 1
+    while a < order.len() {
+        let key = order[a]
+        let b = a
+        while b > 0u64 && buckets[order[b - 1u64]].lines < buckets[key].lines {
+            order[b] = order[b - 1u64]
+            b -= 1u64
+        }
+        order[b] = key
+        a += 1u64
+    }
+    let out = std.bytes.Bytes.with_capacity(1024u64)
+    out.push_str(root)
+    out.push_str(": ")
+    out.push_u64(total_files)
+    out.push_str(" files, ")
+    out.push_u64(total_lines)
+    out.push_str(" lines, ")
+    out.push_u64(total_bytes)
+    out.push_str(" bytes\n")
+    for idx in order {
+        let s = buckets[idx]
+        out.push_str("  .")
+        out.push_str(s.ext)
+        out.push_str("  ")
+        out.push_u64(s.files)
+        out.push_str(" files  ")
+        out.push_u64(s.lines)
+        out.push_str(" lines  ")
+        out.push_u64(s.bytes)
+        out.push_str(" B\n")
     }
     cli_write(out)
     0u8

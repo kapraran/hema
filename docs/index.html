@@ -125,10 +125,11 @@ hema find "scan_from" --code --limit 20
 hema read editor/doc.blood@new_doc README.md#Benchmarks --no-comments
 hema edit editor/doc.blood --replace 42:k0..45:8r --text "    return 0"</code></pre>
       <ul>
-        <li><strong>map &amp; outline</strong> — symbol signatures with <code>[Lstart-Lend]</code> ranges; <code>map --budget N</code> caps repo overview to a token budget</li>
-        <li><strong>read</strong> — batch <code>file:lo-hi</code>, <code>file@sym</code> and <code>file#heading</code> slices with 2-char FNV-1a <code>L:HH|</code> hashlines, <code>--no-comments</code> and <code>--max-line</code> clamping</li>
-        <li><strong>find</strong> — lexer-aware SIMD search (<code>--code</code>, <code>--defs</code>, <code>--no-comments</code>, <code>--no-strings</code>) grouped by file and enclosing symbol</li>
-        <li><strong>edit</strong> — hash-anchored <code>--replace</code>, <code>--after</code>, <code>--before</code>, <code>--delete</code>, <code>--sym</code>, <code>--dry-run</code>, or atomic multi-file <code>--batch</code> from stdin; validates every hash in memory first and respects <code>.editorconfig</code></li>
+        <li><strong>files &amp; stats</strong> — deterministic <code>.gitignore</code>-aware file listing and SIMD line/byte totals by extension (<code>--ext a,b</code>)</li>
+        <li><strong>map &amp; outline</strong> — symbol signatures with <code>[Lstart-Lend]</code> ranges; <code>map --budget N</code> caps repo overview (<code>--ext</code>, <code>--files</code>)</li>
+        <li><strong>read</strong> — batch <code>file:lo-hi</code>, <code>file@sym</code> and <code>file#heading</code> slices with 2-char FNV-1a <code>L:HH|</code> hashlines, <code>-C N</code> context, <code>--no-comments</code> and <code>--max-line</code> clamping</li>
+        <li><strong>find &amp; refs</strong> — lexer-aware SIMD/regex search (<code>--code</code>, <code>--defs</code>, <code>-r</code>, <code>-w</code>, <code>-l</code>, <code>-c</code>, <code>-C N</code>, <code>--ext</code>) and whole-word <code>refs</code> tagged <code>[def]</code> / <code>[ref]</code></li>
+        <li><strong>edit</strong> — hash-anchored <code>--replace</code>, <code>--after</code>, <code>--before</code>, <code>--delete</code>, <code>--sym</code>, <code>--dry-run</code>, <code>--diff</code>, or atomic multi-file <code>--batch</code> from stdin; validates every hash in memory first and respects <code>.editorconfig</code></li>
       </ul>
     </div>
   </section>

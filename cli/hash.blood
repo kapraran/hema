@@ -114,13 +114,92 @@ fn cli_read_file(path: str) -> Option<str> needs { std.sys.Fs } {
     }
 }
 
+/// Load `.gitignore` rules from `root/.gitignore` if present.
+fn cli_load_ignores(root: str) -> Vec<IgnoreRule> needs { std.sys.Fs } {
+    let ig_path = if root == "." { copy_str(".gitignore") } else { "${root}/.gitignore" }
+    try {
+        let st = std.sys.Fs.lstat(ig_path)?
+        if st.len > IGNORE_MAX { return [] }
+        parse_gitignore(std.sys.Fs.read_text(ig_path)?)
+    } catch {
+        std.sys.IoError { .. } => []
+        std.Malformed { .. } => []
+    }
+}
+
+/// Relative path from `root` with forward slashes for `.gitignore` matching.
+fn cli_rel_path(root: str, p: str) -> str {
+    if root == "." || root == "" { return copy_str(p) }
+    if p.starts_with(root) && p.len() > root.len() + 1u64 && p.byte(root.len()) == '/' {
+        return copy_str(p[root.len() + 1u64..p.len()])
+    }
+    copy_str(p)
+}
+
+/// True when `path` matches a comma-separated extension filter (e.g. `"blood,go"` or `".js"`).
+/// An empty filter matches everything.
+fn cli_matches_ext(path: str, ext_filter: str) -> bool {
+    if ext_filter.len() == 0u64 { return true }
+    let base = base_name(path)
+    let dot: u64 = base.len()
+    let i = base.len()
+    while i > 0u64 {
+        i -= 1u64
+        if base.byte(i) == '.' { dot = i; break }
+    }
+    if dot == base.len() { return false }
+    let fext = lowered(base[dot + 1u64..base.len()])
+    let n = ext_filter.len()
+    let pos: u64 = 0
+    while pos < n {
+        let comma = std.bytes.find_byte(ext_filter, pos, n, ',')
+        let raw_tok = ext_filter[pos..comma].trim()
+        let tok = if raw_tok.starts_with(".") { copy_str(raw_tok[1u64..raw_tok.len()]) } else { copy_str(raw_tok) }
+        if tok.len() > 0u64 && lowered(tok) == fext { return true }
+        if comma >= n { break }
+        pos = comma + 1u64
+    }
+    false
+}
+
+/// Extract lowercase file extension (without dot) or `"(none)"` for `stats`.
+fn cli_ext_label(path: str) -> str {
+    let base = base_name(path)
+    let i = base.len()
+    while i > 0u64 {
+        i -= 1u64
+        if base.byte(i) == '.' && i + 1u64 < base.len() {
+            return lowered(base[i + 1u64..base.len()])
+        }
+    }
+    copy_str("(none)")
+}
+
+/// Fast SIMD line count for `text`.
+fn cli_count_lines(text: str) -> u64 {
+    let n = text.len()
+    if n == 0u64 { return 0u64 }
+    let count: u64 = 0
+    let pos: u64 = 0
+    while pos < n {
+        let nl = std.bytes.find_byte(text, pos, n, 10u8)
+        count += 1u64
+        if nl >= n { break }
+        pos = nl + 1u64
+    }
+    count
+}
+
 /// Collect text files under `root` (or `[root]` if `root` is a single file), skipping ignored
-/// directories and binary/image extensions. Deterministic breadth-first order.
-fn cli_collect_files(root: str, cap: u64, mut out: Vec<str>) needs { std.sys.Fs } {
+/// directories, `.gitignore` matches, and binary/image extensions. Deterministic BFS order.
+fn cli_collect_files_ex(root: str, cap: u64, ext_filter: str, respect_ignore: bool, mut out: Vec<str>) needs { std.sys.Fs } {
     if !is_folder(root) {
-        if !is_binary(root) && !is_image(root) { out.push(copy_str(root)) }
+        if !is_binary(root) && !is_image(root) && cli_matches_ext(root, ext_filter) {
+            out.push(copy_str(root))
+        }
         return
     }
+    let rules = if respect_ignore { cli_load_ignores(root) } else { [] }
     let dirs: Vec<str> = []
     dirs.push(copy_str(root))
     let k: u64 = 0
@@ -133,8 +212,10 @@ fn cli_collect_files(root: str, cap: u64, mut out: Vec<str>) needs { std.sys.Fs 
             for e in entries {
                 if cli_skipped(e.name) { continue }
                 let p = if dir == "." { copy_str(e.name) } else { "${dir}/${e.name}" }
-                if e.kind is std.sys.FileKind.Dir { subdirs.push(move p) }
-                else if !is_binary(p) && !is_image(p) { files.push(move p) }
+                let is_dir = e.kind is std.sys.FileKind.Dir
+                if !rules.is_empty() && is_ignored(rules, cli_rel_path(root, p), is_dir) { continue }
+                if is_dir { subdirs.push(move p) }
+                else if !is_binary(p) && !is_image(p) && cli_matches_ext(p, ext_filter) { files.push(move p) }
             }
             files.sort()
             subdirs.sort()
@@ -148,6 +229,12 @@ fn cli_collect_files(root: str, cap: u64, mut out: Vec<str>) needs { std.sys.Fs 
         }
         k += 1u64
     }
+}
+
+/// Collect text files under `root` (or `[root]` if `root` is a single file), skipping ignored
+/// directories and binary/image extensions. Deterministic breadth-first order.
+fn cli_collect_files(root: str, cap: u64, mut out: Vec<str>) needs { std.sys.Fs } {
+    cli_collect_files_ex(root, cap, "", true, mut out)
 }
 
 fn cli_skipped(name: str) -> bool {

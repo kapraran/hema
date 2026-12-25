@@ -38,12 +38,15 @@ hema edit editor/doc.blood --replace 42:k0..45:8r --text "    return 0"
 
 | Command | Purpose | Key flags |
 |---|---|---|
-| `hema map [dir]` | Token-budgeted repository symbol overview | `--budget N` |
+| `hema files [dir]` | Deterministic `.gitignore`-aware file list | `--ext a,b`, `--limit N`, `--no-ignore` |
+| `hema stats [dir]` | Repo file, line, and byte totals by extension | `--ext a,b`, `--no-ignore` |
+| `hema map [dir]` | Token-budgeted repository symbol overview | `--budget N`, `--ext a,b`, `--files`, `--no-ignore` |
 | `hema outline <file>...` | Symbol signatures with `[Lstart-Lend]` ranges | |
-| `hema read <spec>...` | Batch reader (`file`, `file:lo-hi`, `file@sym`, `file#heading`) outputting `L:HH\|` hashlines | `--raw`, `--no-comments`, `--max-line N` (default 400) |
-| `hema find <query> [path...]` | Lexer-aware SIMD search grouped by file & enclosing symbol | `--code`, `--defs`, `--no-comments`, `--no-strings`, `--exact`, `--limit N` |
-| `hema edit <file> <op>` | Hash-anchored single edit (`--replace`, `--after`, `--before`, `--delete L:HH[..L:HH]`, `--sym NAME`) | `--text STR`, `--stdin`, `--dry-run` |
-| `hema edit --batch` | Atomic multi-file edit script from stdin | `--dry-run` |
+| `hema read <spec>...` | Batch reader (`file`, `file:lo-hi`, `file@sym`, `file#heading`) outputting `L:HH\|` hashlines | `--raw`, `--no-comments`, `-C N`, `--max-line N` (default 400) |
+| `hema find <query> [path...]` | Lexer-aware SIMD/regex search grouped by file & enclosing symbol | `--code`, `--defs`, `--no-comments`, `--no-strings`, `--exact`, `-r`/`--regex`, `-w`/`--word`, `-l`/`--files`, `-c`/`--count`, `--ext a,b`, `-C N`, `--no-ignore`, `--limit N` |
+| `hema refs <symbol> [path...]` | Whole-word code references labelled `[def]` / `[ref]` | `--ext a,b`, `--limit N`, `--no-ignore` |
+| `hema edit <file> <op>` | Hash-anchored single edit (`--replace`, `--after`, `--before`, `--delete L:HH[..L:HH]`, `--sym NAME`) | `--text STR`, `--stdin`, `--dry-run`, `--diff` |
+| `hema edit --batch` | Atomic multi-file edit script from stdin | `--dry-run`, `--diff` |
 
 ### Why agents use it
 

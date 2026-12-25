@@ -320,8 +320,55 @@ fn parse_batch_script(script: str, mut patches: Vec<FilePatch>) -> Option<str> {
     .None
 }
 
+/// Append a compact unified-style preview of resolved edits for `path` into `out`.
+fn format_edit_diff(path: str, d: Doc, edits: Vec<ResolvedEdit>, mut out: std.bytes.Bytes) {
+    out.push_str("=== ")
+    out.push_str(path)
+    out.push_str(" ===\n")
+    // Sort ascending by start byte for readable top-to-bottom diff output.
+    let order: Vec<u64> = []
+    let i: u64 = 0
+    while i < edits.len() { order.push(i); i += 1u64 }
+    let a: u64 = 1
+    while a < order.len() {
+        let key = order[a]
+        let b = a
+        while b > 0u64 && edits[order[b - 1u64]].start > edits[key].start {
+            order[b] = order[b - 1u64]
+            b -= 1u64
+        }
+        order[b] = key
+        a += 1u64
+    }
+    for idx in order {
+        let e = edits[idx]
+        if e.end > e.start {
+            let lines = d.text[e.start..e.end].lines()
+            for l in lines {
+                let s = if l.ends_with("\r") { l[0u64..l.len() - 1u64] } else { l }
+                out.push_str("- ")
+                out.push_str(s)
+                out.push_byte('\n')
+            }
+        }
+        if e.ins.len() > 0u64 {
+            let lines = e.ins.lines()
+            for l in lines {
+                let s = if l.ends_with("\r") { l[0u64..l.len() - 1u64] } else { l }
+                out.push_str("+ ")
+                out.push_str(s)
+                out.push_byte('\n')
+            }
+        }
+    }
+}
+
 /// Validate all patches in memory, then write all updated files atomically.
 fn execute_patches(patches: Vec<FilePatch>, dry_run: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    execute_patches_ex(patches, dry_run, false)
+}
+
+fn execute_patches_ex(patches: Vec<FilePatch>, dry_run: bool, show_diff: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
     if patches.is_empty() {
         std.sys.Stdio.eprintln("edit: no edits provided")
         return 2u8
@@ -329,6 +376,7 @@ fn execute_patches(patches: Vec<FilePatch>, dry_run: bool) -> u8 needs { std.sys
     let root = current_folder()
     let staged_paths: Vec<str> = []
     let staged_texts: Vec<str> = []
+    let diff_out = std.bytes.Bytes.with_capacity(if show_diff { 2048u64 } else { 0u64 })
     let total_added: u64 = 0
     let total_removed: u64 = 0
 
@@ -352,6 +400,9 @@ fn execute_patches(patches: Vec<FilePatch>, dry_run: bool) -> u8 needs { std.sys
         for r in resolved {
             total_added += r.added
             total_removed += r.removed
+        }
+        if show_diff {
+            format_edit_diff(patch.path, d, resolved, mut diff_out)
         }
         let updated = match apply_resolved(d.text, resolved) {
             .Some(t) => t
@@ -387,6 +438,7 @@ fn execute_patches(patches: Vec<FilePatch>, dry_run: bool) -> u8 needs { std.sys
         }
     }
 
+    if show_diff { cli_write(diff_out) }
     let out = std.bytes.Bytes.with_capacity(64u64)
     out.push_str(if dry_run { "dry-run ok: " } else { "ok: " })
     out.push_u64(staged_paths.len())
@@ -399,11 +451,12 @@ fn execute_patches(patches: Vec<FilePatch>, dry_run: bool) -> u8 needs { std.sys
     0u8
 }
 
-/// `hema edit --batch [--dry-run]`
-/// `hema edit <file> (--replace L:H[..L:H] | --after L:H | --before L:H | --delete L:H[..L:H] | --sym NAME) [--text STR | --stdin] [--dry-run]`
+/// `hema edit --batch [--dry-run] [--diff]`
+/// `hema edit <file> (--replace L:H[..L:H] | --after L:H | --before L:H | --delete L:H[..L:H] | --sym NAME) [--text STR | --stdin] [--dry-run] [--diff]`
 fn cli_edit(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
     let batch = false
     let dry_run = false
+    let show_diff = false
     let path = copy_str("")
     let op: Option<EditOp> = .None
     let target = copy_str("")
@@ -415,6 +468,7 @@ fn cli_edit(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
         let a = args[k]
         if a == "--batch" { batch = true }
         else if a == "--dry-run" { dry_run = true }
+        else if a == "--diff" { show_diff = true }
         else if a == "--stdin" { use_stdin = true }
         else if a == "--replace" && k + 1u64 < args.len() { k += 1u64; op = .Some(.Replace); target = copy_str(args[k]) }
         else if a == "--after" && k + 1u64 < args.len() { k += 1u64; op = .Some(.After); target = copy_str(args[k]) }
@@ -439,12 +493,12 @@ fn cli_edit(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
             std.sys.Stdio.eprintln("edit: ${err}")
             return 2u8
         }
-        return execute_patches(patches, dry_run)
+        return execute_patches_ex(patches, dry_run, show_diff)
     }
 
     if path.len() == 0u64 || op is .None {
-        std.sys.Stdio.eprintln("usage: hema edit --batch [--dry-run]")
-        std.sys.Stdio.eprintln("   or: hema edit <file> (--replace L:H[..L:H] | --after L:H | --before L:H | --delete L:H[..L:H] | --sym NAME) [--text STR | --stdin] [--dry-run]")
+        std.sys.Stdio.eprintln("usage: hema edit --batch [--dry-run] [--diff]")
+        std.sys.Stdio.eprintln("   or: hema edit <file> (--replace L:H[..L:H] | --after L:H | --before L:H | --delete L:H[..L:H] | --sym NAME) [--text STR | --stdin] [--dry-run] [--diff]")
         return 2u8
     }
 
@@ -480,5 +534,5 @@ fn cli_edit(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
     let patch = FilePatch { path: copy_str(path) }
     patch.hunks.push(EditHunk { op: kind, a: move a, b: move b, sym: move sym, body: move text })
     patches.push(move patch)
-    execute_patches(patches, dry_run)
+    execute_patches_ex(patches, dry_run, show_diff)
 }

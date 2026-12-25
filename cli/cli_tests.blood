@@ -166,3 +166,108 @@ test "batch edit is atomic across files on hash mismatch" {
         }
     }
 }
+
+test "cli extension filter and SIMD line counter" {
+    assert cli_matches_ext("src/main.blood", "")
+    assert cli_matches_ext("src/main.blood", "blood")
+    assert cli_matches_ext("src/main.BLOOD", ".go, blood")
+    assert !cli_matches_ext("src/main.blood", "go,js")
+    assert !cli_matches_ext("Makefile", "go")
+    assert cli_ext_label("src/app.TS") == "ts"
+    assert cli_ext_label("Makefile") == "(none)"
+
+    assert cli_count_lines("") == 0u64
+    assert cli_count_lines("one") == 1u64
+    assert cli_count_lines("one\n") == 1u64
+    assert cli_count_lines("one\ntwo\nthree") == 3u64
+}
+
+test "find supports regex, word boundaries, files-only, count, context, and refs" {
+    let src = "fn foo() {\n    let foobar = 1\n    let x = foo()\n    // foo\n    let y = 2\n}\n"
+
+    // Whole-word skips `foobar`.
+    let out_w = std.bytes.Bytes.with_capacity(256u64)
+    let nw = find_in_text("a.blood", src, "foo", FindOpts { word: true, no_comments: true }, 50u64, mut out_w)
+    let rw = try { out_w.to_str()? } catch { std.Malformed { .. } => copy_str("") }
+    assert nw == 2u64
+    assert !rw.contains("foobar")
+    assert !rw.contains("// foo")
+
+    // Regex mode.
+    let out_rx = std.bytes.Bytes.with_capacity(256u64)
+    let nrx = find_in_text("a.blood", src, "let [xy] = \\d+", FindOpts { regex: true }, 50u64, mut out_rx)
+    let rrx = try { out_rx.to_str()? } catch { std.Malformed { .. } => copy_str("") }
+    assert nrx == 1u64
+    assert rrx.contains("let y = 2")
+
+    // Files-only mode.
+    let out_f = std.bytes.Bytes.with_capacity(64u64)
+    let nf = find_in_text("a.blood", src, "foo", FindOpts { files_only: true }, 50u64, mut out_f)
+    let rf = try { out_f.to_str()? } catch { std.Malformed { .. } => copy_str("") }
+    assert nf == 1u64
+    assert rf == "a.blood\n"
+
+    // Count-only mode.
+    let out_c = std.bytes.Bytes.with_capacity(64u64)
+    let nc = find_in_text("a.blood", src, "foo", FindOpts { count_only: true, word: true, no_comments: true }, 50u64, mut out_c)
+    let rc = try { out_c.to_str()? } catch { std.Malformed { .. } => copy_str("") }
+    assert nc == 2u64
+    assert rc == "a.blood: 2\n"
+
+    // Refs tagging `[def]` vs `[ref]`.
+    let out_r = std.bytes.Bytes.with_capacity(256u64)
+    let nr = find_in_text("a.blood", src, "foo", FindOpts { mark_defs: true, word: true, no_comments: true, no_strings: true, force_exact: true }, 50u64, mut out_r)
+    let rr = try { out_r.to_str()? } catch { std.Malformed { .. } => copy_str("") }
+    assert nr == 2u64
+    assert rr.contains("[def] 1:")
+    assert rr.contains("[ref] 3:")
+
+    // Context lines emit neighboring hashlines.
+    let out_ctx = std.bytes.Bytes.with_capacity(256u64)
+    let _ = find_in_text("a.blood", src, "foobar", FindOpts { context: 1u64 }, 50u64, mut out_ctx)
+    let rctx = try { out_ctx.to_str()? } catch { std.Malformed { .. } => copy_str("") }
+    assert rctx.contains("1:")
+    assert rctx.contains("2:")
+    assert rctx.contains("3:")
+}
+
+test "edit diff formatter outputs removed and added lines" {
+    let d = new_doc("d.txt", "old line\nkeep\n")
+    let h0 = line_hash_str(d, 0u64)
+    let resolved: Vec<ResolvedEdit> = []
+    let h = EditHunk { op: .Replace, a: EditAnchor { line: 0u64, hash: copy_str(h0) }, b: EditAnchor { line: 0u64, hash: copy_str(h0) }, sym: copy_str(""), body: copy_str("new line") }
+    assert resolve_hunk("d.txt", d, h, mut resolved) is .None
+    let out = std.bytes.Bytes.with_capacity(128u64)
+    format_edit_diff("d.txt", d, resolved, mut out)
+    let diff = try { out.to_str()? } catch { std.Malformed { .. } => copy_str("") }
+    assert diff.contains("- old line\n")
+    assert diff.contains("+ new line\n")
+}
+
+test "cli file walker respects .gitignore and --ext" {
+    provide { std.sys.Host } {
+        try {
+            let dir = std.r#test.TempDir.with_prefix("hema-cli-walk")?
+            std.sys.write_text("${dir.path()}/.gitignore", "*.log\nignored_dir/\n")?
+            std.sys.write_text("${dir.path()}/keep.blood", "fn a() {}\n")?
+            std.sys.write_text("${dir.path()}/skip.log", "noise\n")?
+            std.sys.write_text("${dir.path()}/other.js", "let x = 1\n")?
+
+            let all: Vec<str> = []
+            cli_collect_files_ex(dir.path(), 100u64, "", true, mut all)
+            let joined = ""
+            for f in all { joined.push(f); joined.push("\n") }
+            assert joined.contains("keep.blood")
+            assert joined.contains("other.js")
+            assert !joined.contains("skip.log")
+
+            let only_blood: Vec<str> = []
+            cli_collect_files_ex(dir.path(), 100u64, "blood", true, mut only_blood)
+            assert only_blood.len() == 1u64
+            assert only_blood[0u64].ends_with("keep.blood")
+            dir.close()?
+        } catch {
+            std.sys.IoError { .. } => assert false
+        }
+    }
+}
