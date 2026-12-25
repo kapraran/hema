@@ -1,4 +1,4 @@
-# Draws hema.ico: a light "h" and a crimson caret on near-black. Only needed to change the icon.
+# Draws hema.ico: a white Greek alpha, the first letter of "aima", on crimson. Only needed to change the icon.
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Drawing
 $sizes = 16, 20, 24, 32, 48, 64, 256
@@ -6,24 +6,23 @@ $pngs = foreach ($n in $sizes) {
     $b = New-Object System.Drawing.Bitmap $n, $n
     $g = [System.Drawing.Graphics]::FromImage($b)
     $g.SmoothingMode = 'AntiAlias'
+    # Without this, GDI+ puts pixel centres on whole numbers and blurs every edge.
+    $g.PixelOffsetMode = 'Half'
     $d = [single]($n * 0.44)
     $e = [single]($n - $d)
     $p = New-Object System.Drawing.Drawing2D.GraphicsPath
     $p.AddArc(0, 0, $d, $d, 180, 90); $p.AddArc($e, 0, $d, $d, 270, 90)
     $p.AddArc($e, $e, $d, $d, 0, 90); $p.AddArc(0, $e, $d, $d, 90, 90); $p.CloseFigure()
-    $g.FillPath((New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(0x1c, 0x15, 0x17))), $p)
-    # The letter is an outline scaled to fit, so it is as sharp at 16 as at 256.
+    $g.FillPath((New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(0xe0, 0x21, 0x3f))), $p)
+    # One stroke, on a 100-unit grid: down from the top right, round the bowl, out at the bottom right.
     $a = New-Object System.Drawing.Drawing2D.GraphicsPath
-    $a.AddString('h', (New-Object System.Drawing.FontFamily 'Segoe UI Semibold'), 0, 100, (New-Object System.Drawing.PointF 0, 0), [System.Drawing.StringFormat]::GenericTypographic)
-    $r = $a.GetBounds()
-    $k = $n * 0.56 / $r.Height
-    $m = New-Object System.Drawing.Drawing2D.Matrix
-    $m.Translate([single]($n * 0.17), [single]($n * 0.22)); $m.Scale([single]$k, [single]$k); $m.Translate(-$r.X, -$r.Y)
-    $a.Transform($m)
-    $g.FillPath((New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(0xf2, 0xeb, 0xec))), $a)
-    $w = [Math]::Max(2, [Math]::Round($n * 0.09))
-    $g.SmoothingMode = 'None'
-    $g.FillRectangle((New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(0xff, 0x3b, 0x57))), [int][Math]::Round($n * 0.71), [int][Math]::Round($n * 0.2), [int]$w, [int][Math]::Round($n * 0.6))
+    [System.Drawing.PointF[]]$line = foreach ($q in (78,27),(66,52),(56,75),(38,75),(25,75),(19,63),(19,50),(19,37),(25,25),(38,25),(56,25),(64,50),(79,74)) {
+        New-Object System.Drawing.PointF ([single]($q[0] * $n / 100)), ([single]($q[1] * $n / 100))
+    }
+    $a.AddBeziers($line)
+    $pen = New-Object System.Drawing.Pen ([System.Drawing.Color]::FromArgb(0xff, 0xf5, 0xf3)), ([single]($n * 0.13))
+    $pen.StartCap = 'Round'; $pen.EndCap = 'Round'; $pen.LineJoin = 'Round'
+    $g.DrawPath($pen, $a)
     $g.Dispose()
     $s = New-Object System.IO.MemoryStream
     $b.Save($s, [System.Drawing.Imaging.ImageFormat]::Png)
@@ -40,4 +39,4 @@ for ($i = 0; $i -lt $sizes.Count; $i++) {
     $at += $pngs[$i].Length
 }
 foreach ($p in $pngs) { $w.Write($p) }
-[System.IO.File]::WriteAllBytes((Join-Path $PSScriptRoot 'hema.ico'), $out.ToArray())
+foreach ($to in 'hema.ico', '..\docs\hema.ico') { [System.IO.File]::WriteAllBytes((Join-Path $PSScriptRoot $to), $out.ToArray()) }

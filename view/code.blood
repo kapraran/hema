@@ -352,10 +352,6 @@ fn paint_welcome(mut v: ui.View<Msg>, s: State, wide: f32) {
     let th = theme(s.theme)
     let x = std.f32.max((wide - HELLO_W) / 2.0, 16.0)
     let y = std.f32.max(code_h(s) / 2.0 - 140.0, 16.0)
-    let name = ui.Font.sized(44.0, ui.FACE_LIGHT)
-    label(mut v, "hema", x, y, HELLO_W, 60.0, ink(th.fg), name)
-    // The name ends in a caret.
-    fill(mut v, x + v.measure_text("hema", name) + 6.0, y + 13.0, 3.0, 40.0, ink(th.accent))
     let does = ["Open folder", "Open file", "Open recent", "Go to file", "New file", "Commands and themes"]
     for k in 0..6u64 {
         let row = y + HELLO_HEAD + k.to_f32() * HELLO_ROW
@@ -364,6 +360,8 @@ fn paint_welcome(mut v: ui.View<Msg>, s: State, wide: f32) {
         label(mut v, does[k], x, row, 170.0, HELLO_ROW, ink(if lit { th.fg } else { soft(th) }), sans())
         label_end(mut v, menu_text(HELLO[k])[1u64], x + HELLO_W - 110.0, row, 110.0, HELLO_ROW, ink(if lit { dimmed(th) } else { faint(th) }), sans())
     }
+    // Last: nothing painted on this node after a child is added shows up.
+    paint_wordmark(mut v, s, std.f32.round(x), std.f32.round(y) + 14.0)
 }
 
 /// Shown when a tab holds a decoded raster image.

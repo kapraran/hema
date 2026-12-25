@@ -1,0 +1,64 @@
+namespace hema
+
+// "hema" for the welcome screen, set in Outfit Medium at 56 px with -0.03em spacing. Hema draws no
+// outlines and Outfit isn't on every PC, so the lettering is a picture at twice its drawn size:
+// a grayscale PNG where white is ink, coloured with the scheme's text when it is uploaded.
+
+const MARK_W: f32 = 130.0
+const MARK_H: f32 = 41.0
+
+const MARK_PNG: str = "89504e470d0a1a0a0000000d494844520000010400000052080000000097c3f5880000089f4944415478daed9c6950144714807b6161b9e4c603148d021eaca25154bcc0038da201a3969552632511235163caa4923256626269795694a8a0f1a02ac6285a8ac6ab3444c528061545594114258a728a2bbbb02cecee901fb0d23dd3dd33bb35bb52e5bc3f6c77bfd7fde69b3e5ef7cc20cbf501af65e541f0568abc9b7f5ba2c3dbc90038004924081204098204418220419020481024081204098204418220419020481024081204098204418220411041e4143e5eee1a6db3a515ba782a8c0d1ac63a6f3cbc9bea75f4265d7d4c5abd85d5bb793a6934cd9642708b1d17d1cf4f0680a9fa5efec5cc06414d3946460fe915ec0b00004cb5ead6b58bb516f8e914131bde2fd00900d0a8cabb72a61a577fd42465dfee0a0040535941f6851c41f7277c6254680f2f00005353907fe3ec0bbc5615d3260b5bb2261fab6360d11e9bc23facc6eeab6650693c3b4781530d869506030000084b7d89981a2fcd62df9d5e5b2bd1ea1faf0de273aacb8afba88dc15caf2f9c1bc38530ea2ac395ec51f4fb98789fc149d90a0f0110428e1ab9a6251fc9209bde38157d6a479a53dd7635625c2a592ce785e0b1db84bd1cd30e377273d31f3024299fc307c1e19b06bc695677b385f39a46bc8afa63f27d59594770e9767f1e08a1f7889793ff0ea9d31d636892d1910ac1e338d1f245748b41d03572ed690abc537dae936d341f52210caea65c4d7938b6b971e50c5d1e8553204cc8a558eaa70000c0006a037f617b688296ead27714089baba8a6a55d31cd7d6e60f8a4268a0ca1846a593f1c80de15f4da4f6216b885461e97d6932198784cf3b8d3dc46468068871121f04865d72e4ff97452394e2d672c121402af24b39b5b2bccae2acc4a08ccb94bfc3a33584ecd3559084156e56f4148c3c45c41d28bb709342c8cd4b541f84fe4a8f745281296455d72b2cc7e9c657b07872d4872f4cf420dfb6eb561e8efbf1c4ef91c74b2b40259650037537fb5e0b95aee1b329e3b13be77beedb7afaa33abf4e985fce2da7a779f9ee193d8e1dcd82c5a4f60726e3eae77f6ef3ea617d955fde5bc673ae78001c3385e6983a1ae903e8b6359975fa4aef7f00e537ae27b02664e78b2d0fc02972cea087b789d838cf7a3454d7f0c6b0bf264234eb2c20c27f29ca0feb193b970501a21747a9cf47a561e99c52e9c0fdd2576996ecf044773478e4ed5089a184d9b5c911ecf5ac30c6d53c814b4e402fb26c63d47ca1710211c46c2a9d09b183f0dab5c609df7595e9f6d0b148b5896bfa1fda6638a891f421d7baa0dc82540775421f93fc8b8a1e45de456ca091056b12c1569dc786112abeaa03cb413be8e981251c39733385e4daee28360e4ee17fd51b607ccf9f390ec45b8c1e6f7105649c043d8ce9d7e8fb07b6702d72bb487469a4d8bd1306320c62b65050f84b518a3817a58e38e39fb361281e1e7b20878e373020ba1c0856be6c30a947762aa8ec68eb5a968071a8cf5aa7f2d1542b133ce683312cfb74e7091c8868fb4d2c201a5de0707210167b60c0d38b13be653b0caead6cca3a4f912ddf55221603b35e88c7485d68926191e4411a465cd0b9e8d6762203c91e1ccbc9116f762ab8ec784b21d74c8de8ab8daa22b570c720b0de958930aa4b6d6b5361eaef30ea9b5dafd502206e70ef690ec550e9c3a81ad3ad3c8756a2c3cb69abf2442f89a219f365f57e36dce7321f40986b292c911ce21e8f7504cf92dbc592e9cb88d55a92f828f775bfe8c8715cedc237a5574860c218f608378d1d2de0828a7fa3219c23528965362668ea778b352389a7cc6afd32a917062172550de433e6d2e259860bc80d71ec35e4a7306085f57ee256bf056f57050dcccafd37a47e1b9499749f1eaef460509421dc10493df07fa1d385fe04625980bc184d734f1ab60f283e060f7aa9ee2497dce18d270309276d0dcac1ed66cf7fc6cfc2409899055545595188fe13a5963e46e6308483c5148552d120182ccaa2f859c6d0cc10b4ebca4aaaa458060dde5186c0c412160cac5955a09c1ba07aeaf6c0ca159e0a36600804c040806ab2894db1842239ca00f58373126c61a6b8c8a6d0c41439c2539122806844a2b6c9e6a6c0c0171aa2f553554f8c821cb2325b4e6ee1566f3ccc60c0072821b41551d2c0684026817d9711b03da855468a18960982f6591f48b1063385c87475f14682702ef00e5d3288af172312064c3cbd1b2f602e15f20d0ab45a2bcbd560d77850f94ed0402b2711c1847d48b1b22ce2b7c19702529b2f601e132b2fe24bb9222cb8d22bdc7f83bbc931df515512fc0d38e101a8fc3a99ea413aff57d4582509681543b9da0e69f79d69eff95015dac17e00f8e139789f646eb06786a7448c71fac28b3fb479df1b01f847fd0f3c8ed4b303a0b52c57bad37f708126fa4ede6f67bf9b73921008c3ced6e3f0aabd1abfb258ded954bf2af0e22bedbbc4287243f5525a10f93149f14ac73050080d1a7dcec06e14fd6a1effc7b8be06dbfc3ccbb4b81982f7897ac42d35d7794244f36bfedd06df6eeb23d21ad89e893aef682d09cd4846604a594ee98d072aee73e6e7dc9e11060d10bdebcb2252e06cde8b47429282bd53628bcc3bc9182b127e21bec44a170d34af6fa9494046a2ad55e9d0280e56fb9f39facccbd1ec8dda306e254276424e8ed4461cdf8e198bd829fcdbe77284ba813aa3a718ddd628519e5f6fde8e366bcd0fbab5a67b7b9b17c46837dbf7cb93855d84149616c0db0df362a8eb7839a44fdfce7c2a84702b4ce8fac0476944bb16aba82f10b71bf81520d3dc68b7d43dc2b6057c989a63e7a69989d2ef28760ea99f3aae99846ac30d97b3ba98adc4d2e7c343243fcafe10ef4db4a9e1f9f2d1b72e30d6caa759f4d7b4858d853decdb3c5278135cb7baec50ffa9cc4906d4d6fe66ce1b432118381393e7c8996132c657bf13f1c3166019ec74815dfff3469e6c42e485e534ee621dcdd68846bd31296b92cfee76905904e01a6dcb077dff87971bec84038b5b3087345621e09c97a452a7bfb7bbaca35b52f1f1717ddd0b583b326c74143437b047670d2beaa795078f33e5ee97f08c7cce782fcd9350000000049454e44ae426082"
+
+/// The value of a lowercase hex digit.
+fn nibble(b: u8) -> u8 { if b >= 'a' { b - 'a' + 10u8 } else { b - '0' } }
+
+/// The lettering as RGBA in the colour `rgb`; empty if it can't be decoded.
+fn mark_pixels(rgb: u32) -> Vec<u8> {
+    let png: Vec<u8> = Vec.with_capacity(MARK_PNG.len() / 2u64)
+    let i: u64 = 0
+    while i + 1u64 < MARK_PNG.len() {
+        png.push(nibble(MARK_PNG.byte(i)) * 16u8 + nibble(MARK_PNG.byte(i + 1u64)))
+        i += 2u64
+    }
+    let px: Vec<u8> = []
+    try {
+        let _ = image.decode_into(png.view_of(), image.Caps.default(), mut px)?
+    } catch {
+        image.Error.PixelLimit { .. } => { return [] }
+        image.Error.Malformed => { return [] }
+        image.Error.Unsupported => { return [] }
+    }
+    let at: u64 = 0
+    while at + 3u64 < px.len() {
+        px[at + 3u64] = px[at]
+        px[at] = (rgb / 65536u32 % 256u32).to_u8()
+        px[at + 1u64] = (rgb / 256u32 % 256u32).to_u8()
+        px[at + 2u64] = (rgb % 256u32).to_u8()
+        at += 4u64
+    }
+    px
+}
+
+/// Put the lettering on the GPU when a welcome screen first shows, and again when its colour changes.
+fn flush_mark(mut s: State, host: u64) needs { ui.WindowHost } {
+    if host == 0u64 { return }
+    let rgb = theme(s.theme).fg
+    if !s.mark_id.is_none() && s.mark_rgb == rgb { return }
+    let shown = false
+    for d in s.docs { if d.blank { shown = true } }
+    if !shown { return }
+    let px = mark_pixels(rgb)
+    if px.is_empty() { return }
+    let raw = ui.WindowHost.image(host, s.mark_id.raw.to_u64(), px.view_of(), (MARK_W * 2.0).to_u64(), (MARK_H * 2.0).to_u64()).to_u32()
+    s.mark_id = ui.ImageId { raw }
+    s.mark_rgb = rgb
+}
+
+fn paint_wordmark(mut v: ui.View<Msg>, s: State, x: f32, y: f32) {
+    if s.mark_id.is_none() { return }
+    v.col("mark_top", ui.Box { h: .Fixed(y) }) { mut _v => }
+    v.row("mark_row", ui.Box { h: .Fixed(MARK_H) }) { mut v =>
+        v.col("mark_left", ui.Box { w: .Fixed(x), h: .Fill }) { mut _v => }
+        v.image("mark", ui.Size { w: MARK_W, h: MARK_H }, s.mark_id)
+    }
+}

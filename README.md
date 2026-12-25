@@ -1,5 +1,10 @@
 # Hema
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/logo-dark.png">
+  <img src="docs/logo-light.png" alt="Hema: a white Greek alpha on crimson, and the name" height="72">
+</picture>
+
 A stupidly fast, native text editor and headless agent CLI for Windows, written in [Blood](https://github.com/anomalyco/blood).
 Zero Electron, zero LSPs, ~54 MB RAM. Named after Greek *αίμα* (*aíma*, blood).
 

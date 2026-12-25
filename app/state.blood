@@ -292,6 +292,9 @@ pub struct State {
     pane: u64 = 0
     /// GPU image handles queued for release on the next `perform` pass.
     retire_images: Vec<ui.ImageId> = []
+    /// The welcome screen's wordmark on the GPU, and the colour it was uploaded in.
+    mark_id: ui.ImageId = ui.ImageId.none()
+    mark_rgb: u32 = 0
     /// Recently opened files and folders (persisted in `%USERPROFILE%\.hema-recent`).
     recent_files: Vec<str> = []
     recent_folders: Vec<str> = []

@@ -493,6 +493,7 @@ fn perform(mut s: State, mut cmds: ui.Cmds<Msg>, host: u64) needs { std.sys.Fs, 
         .Quit => cmds.quit()
     }
     flush_images(mut s, host)
+    flush_mark(mut s, host)
     // A click on a panel or menu takes the keyboard with it; hand it back to the editor.
     if s.refocus { s.refocus = false; focus_editor(mut cmds) }
     let c = s.cur
