@@ -8,6 +8,11 @@
 <meta name="theme-color" content="#090909">
 <meta property="og:title" content="Hema: a stupidly fast text editor &amp; agent CLI">
 <meta property="og:description" content="Native Windows text editor and headless agent CLI written in Blood. Opens big files in milliseconds.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://kapraran.github.io/hema/">
+<meta property="og:image" content="https://kapraran.github.io/hema/hema.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="canonical" href="https://kapraran.github.io/hema/">
 <link rel="icon" href="hema.ico">
 <link rel="preload" href="fonts/openmono-kinky-400.woff2" as="font" type="font/woff2" crossorigin>
 <style>
@@ -79,14 +84,14 @@ footer { padding-top: 88px; padding-bottom: 48px; color: var(--dim) }
   <section id="speed">
     <h2>Really fast</h2>
     <div>
-      <p class="subhead">Editor — 5 MB (60,000-line) JS file, 5,000-file folder</p>
+      <p class="subhead">Editor — 5 MB (60,000-line) JS file</p>
       <dl>
         <dt>57 µs</dt><dd>SIMD search across all 5 MB (miss)</dd>
         <dt>49 µs</dt><dd>scroll frame in the wrapped Markdown preview</dd>
         <dt>63 µs</dt><dd>full frame with Markdown, tabs and 60-row sidebar</dd>
         <dt>0.17 ms</dt><dd>scroll frame — 40× under a 144 Hz budget (6.9 ms)</dd>
         <dt>0.18 ms</dt><dd>open command palette, find, goto, menu or switch tab</dd>
-        <dt>0.26 ms</dt><dd>fuzzy-filter 5,000 files in goto anything + draw</dd>
+        <dt>0.26 ms</dt><dd>fuzzy-filter 5,000 paths in goto anything + draw</dd>
         <dt>0.41 ms</dt><dd>frame on a minified JS bundle (3,600-byte lines)</dd>
         <dt>0.63 ms</dt><dd>scan and open goto symbol on 60,000 lines</dd>
         <dt>1.20 ms</dt><dd>type and backspace in the middle of a 5 MB file</dd>
@@ -99,7 +104,7 @@ footer { padding-top: 88px; padding-bottom: 48px; color: var(--dim) }
         <dt>0.61 ms</dt><dd>lexer-filtered <code>--code</code> hit on line 59,999 + enclosing symbol</dd>
         <dt>1.78 ms</dt><dd>outline 60,000 lines with symbol ranges (<code>hema outline</code>)</dd>
       </dl>
-      <p class="small">O(visible) rendering, checkpointed lazy lexing, SIMD byte scans, and zero idle timers. medians from <code>blood bench</code> (-O3) on one desktop PC; disk and GPU time not included.</p>
+      <p class="small">O(visible) rendering, checkpointed lazy lexing, SIMD byte scans, and no drawing while idle. medians from <code>blood bench</code> (-O3) on one desktop PC; process start, disk and GPU time not included.</p>
     </div>
   </section>
 
@@ -115,7 +120,7 @@ footer { padding-top: 88px; padding-bottom: 48px; color: var(--dim) }
       <li><strong>viewers</strong> — Markdown preview that wraps to the pane (<code>Ctrl+Shift+M</code>), CSV/TSV table with a pinned header, images (PNG, JPEG, GIF, WebP, BMP, QOI, PPM) with zoom and live reload, and a hex view of a binary's first 256 KB</li>
       <li><strong>search</strong> — find &amp; replace with regex, whole-word, case, in-selection and replace in files (confirmed before writing)</li>
       <li><strong>git</strong> — branch in the status bar, live diff gutter bars and hunk jumping (<code>Alt+F5</code>)</li>
-      <li><strong>35 languages</strong> — Blood, Rust, Go, JS/TS/JSX/TSX, Python, C/C++, Java, C#, Swift, Kotlin, Zig, Dart, PHP, Ruby, Lua, Shell, PowerShell, Batch, SQL, GraphQL, Protobuf, HTML/XML/Vue/Svelte, CSS/SCSS, JSON/YAML/TOML, Markdown, Diff, Docker, Make, CMake and HCL</li>
+      <li><strong>30+ languages</strong> — Blood, Rust, Go, JS/TS/JSX/TSX, Python, C/C++, Java, C#, Swift, Kotlin, Zig, Dart, PHP, Ruby, Lua, Shell, PowerShell, Batch, SQL, GraphQL, Protobuf, HTML/XML/Vue/Svelte, CSS/SCSS, JSON/YAML/TOML, Markdown, Diff, Docker, Make, CMake and HCL</li>
       <li><strong>stays out of your way</strong> — 16 schemes, <code>.editorconfig</code>, atomic saves, crash recovery for unsaved tabs, live disk reload (never overwrites unsaved edits), placeholders for binaries and &gt;64 MB files, and JSONC settings</li>
     </ul>
   </section>
@@ -148,7 +153,7 @@ cd hema
 .\hema [file...]        # GUI editor (hema.exe)
 .\hema help             # headless CLI (hema.com)
 .\hema --version</code></pre>
-      <p class="note" style="margin:0">Windows x64. needs <a href="https://github.com/anomalyco/blood">Blood</a>, LLVM, the Visual Studio Build Tools and NSIS for the installer. the per-user installer adds <code>hema</code> to PATH, context menus and "open with" entries, and ships an uninstaller.</p>
+      <p class="note" style="margin:0">no release to download yet. Windows x64 only. needs <a href="https://github.com/anomalyco/blood">Blood</a> 0.0.22, LLVM and the Visual Studio Build Tools with a Windows SDK, plus NSIS 3 for the installer. the per-user installer adds <code>hema</code> to PATH, context menus and "open with" entries, and ships an uninstaller.</p>
     </div>
   </section>
 </main>
