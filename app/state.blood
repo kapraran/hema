@@ -58,6 +58,8 @@ const ARMED_QUIT: u64 = 18446744073709551615
     Reload, Sync, Reveal, CopyPath, CopyRelPath
     /// Execute a sidebar file operation (`input_kind`, `input_target`, `query`).
     FileOp
+    /// Load up to `HEX_CAP` bytes into the active tab for virtualized hex peek.
+    LoadHex
     /// Open the current file externally (default app or Windows "Open With…" picker).
     OpenExternal, OpenWith
     /// Open the settings file.

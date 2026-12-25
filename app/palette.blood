@@ -402,7 +402,7 @@ fn open_save_as(mut s: State) {
 
 // ---- commands ---------------------------------------------------------------
 
-const ACTION_COUNT: u64 = 62
+const ACTION_COUNT: u64 = 65
 
 /// Entry `i` of the command palette: editor actions, then one per color scheme.
 fn command_name(i: u64) -> str {
@@ -469,7 +469,10 @@ fn command_name(i: u64) -> str {
         58u64 => "View: Toggle Line Numbers"
         59u64 => "View: Toggle Indent Guides"
         60u64 => "View: Toggle Git Gutter"
-        _ => "File: Open Recent"
+        61u64 => "File: Open Recent"
+        62u64 => "View: Toggle Markdown Preview"
+        63u64 => "View: Toggle CSV / TSV Table View"
+        _ => "View: Toggle Hex View"
     }
     copy_str(n)
 }
@@ -546,7 +549,19 @@ fn run_command(mut s: State, k: u64) {
         58u64 => toggle_line_numbers(mut s)
         59u64 => toggle_indent_guides(mut s)
         60u64 => toggle_git_gutter(mut s)
-        _ => open_palette(mut s, .Recent)
+        61u64 => open_palette(mut s, .Recent)
+        62u64 => {
+            if s.docs[i].view_mode == .Markdown { s.docs[i].view_mode = .Source }
+            else { s.docs[i].view_mode = .Markdown }
+        }
+        63u64 => {
+            if s.docs[i].view_mode == .Table { s.docs[i].view_mode = .Source }
+            else { s.docs[i].view_mode = .Table }
+        }
+        _ => {
+            if s.docs[i].view_mode == .Hex { s.docs[i].view_mode = .Source }
+            else { s.request = .LoadHex }
+        }
     }
 }
 

@@ -1,0 +1,427 @@
+namespace hema
+
+// Virtualized O(visible) rich viewers: Markdown preview, CSV/TSV aligned table, and Hex peek.
+// Every mode draws only the rows on screen through `paint_rect` / `paint_text` — zero per-line widgets.
+
+const HEX_CAP: u64 = 262144
+const HEX_COLS: u64 = 16
+const TABLE_MAX_COLS: u64 = 16
+const TABLE_MAX_CELL: u64 = 28
+const HEX_DIGITS: str = "0123456789abcdef"
+
+// ---- shared helpers ---------------------------------------------------------
+
+fn is_csv_or_tsv(path: str) -> bool {
+    let n = path.len()
+    if n < 4u64 { return false }
+    let lo = lowered(path[n - 4u64..n])
+    lo == ".csv" || lo == ".tsv"
+}
+
+fn hex_row_count(len: u64) -> u64 {
+    if len == 0u64 { 0u64 } else { (len + HEX_COLS - 1u64) / HEX_COLS }
+}
+
+fn hex_u8_pair(b: u8) -> str {
+    let hi = (b >> 4u8).to_u64()
+    let lo = (b & 15u8).to_u64()
+    "${HEX_DIGITS[hi..hi + 1u64]}${HEX_DIGITS[lo..lo + 1u64]}"
+}
+
+fn hex_offset_str(off: u64) -> str {
+    let out = std.text.with_capacity(8u64)
+    let shift: u64 = 28u64
+    loop {
+        let d = (off >> shift) & 15u64
+        out.push(HEX_DIGITS[d..d + 1u64])
+        if shift == 0u64 { break }
+        shift -= 4u64
+    }
+    out
+}
+
+/// Detect `,` or `\t` delimiter from extension and header line.
+fn csv_delim(d: Doc) -> u8 {
+    let n = d.path.len()
+    if n >= 4u64 && lowered(d.path[n - 4u64..n]) == ".tsv" { return 9u8 }
+    let end = if d.lines.is_empty() { 0u64 } else { line_end(d, 0u64) }
+    let tb: [u8] = d.text
+    let tabs: u64 = 0
+    let commas: u64 = 0
+    let i: u64 = 0
+    while i < end {
+        let c = tb[i]
+        if c == 9u8 { tabs += 1u64 }
+        else if c == ',' { commas += 1u64 }
+        i += 1u64
+    }
+    if tabs > commas { 9u8 } else { ',' }
+}
+
+/// Parse one RFC 4180 field starting at `pos` up to `end`. Returns `[field_start, field_end, next_pos]`.
+fn csv_next_field(t: str, pos: u64, end: u64, delim: u8) -> [u64; 3] {
+    let tb: [u8] = t
+    if pos >= end { return [end, end, end] }
+    if tb[pos] == '"' {
+        let i = pos + 1u64
+        let field_start = i
+        while i < end {
+            if tb[i] == '"' {
+                if i + 1u64 < end && tb[i + 1u64] == '"' { i += 2u64; continue }
+                let field_end = i
+                i += 1u64
+                if i < end && tb[i] == delim { i += 1u64 }
+                return [field_start, field_end, i]
+            }
+            i += 1u64
+        }
+        return [field_start, end, end]
+    }
+    let i = pos
+    while i < end && tb[i] != delim { i += 1u64 }
+    let next = if i < end { i + 1u64 } else { end }
+    [pos, i, next]
+}
+
+fn md_heading_level(t: str, a: u64, b: u64) -> u64 {
+    let tb: [u8] = t
+    let n: u64 = 0
+    while a + n < b && n < 6u64 && tb[a + n] == '#' { n += 1u64 }
+    if n > 0u64 && a + n < b && (tb[a + n] == 32u8 || tb[a + n] == 9u8) { n } else { 0u64 }
+}
+
+fn md_is_rule(t: str, a: u64, b: u64) -> bool {
+    let tb: [u8] = t
+    let i = a
+    while i < b && (tb[i] == 32u8 || tb[i] == 9u8) { i += 1u64 }
+    if i >= b { return false }
+    let ch = tb[i]
+    if ch != '-' && ch != '*' && ch != '_' { return false }
+    let cnt: u64 = 0
+    while i < b {
+        let c = tb[i]
+        if c == ch { cnt += 1u64 }
+        else if c != 32u8 && c != 9u8 { return false }
+        i += 1u64
+    }
+    cnt >= 3u64
+}
+
+fn md_is_fence(t: str, a: u64, b: u64) -> bool {
+    let tb: [u8] = t
+    let i = a
+    while i < b && tb[i] == 32u8 && i < a + 3u64 { i += 1u64 }
+    i + 2u64 < b && ((tb[i] == '`' && tb[i + 1u64] == '`' && tb[i + 2u64] == '`') || (tb[i] == '~' && tb[i + 1u64] == '~' && tb[i + 2u64] == '~'))
+}
+
+/// True if line `first` starts inside a fenced code block (scans at most 200 lines back).
+fn md_in_fence_at(d: Doc, first: u64) -> bool {
+    let lo = if first > 200u64 { first - 200u64 } else { 0u64 }
+    let in_code = false
+    let l = lo
+    while l < first {
+        let a = d.lines[l]
+        let b = line_end(d, l)
+        if md_is_fence(d.text, a, b) { in_code = !in_code }
+        l += 1u64
+    }
+    in_code
+}
+
+// ---- Markdown preview -------------------------------------------------------
+
+/// Paint inline Markdown spans (`**bold**`, `*italic*`, `` `code` ``, `[label](url)`).
+fn paint_md_inline(mut v: ui.View<Msg>, s: State, t: str, a: u64, b: u64, x0: f32, y: f32, h: f32, right: f32, base_size: f32, base_col: u32, th: Theme) {
+    let tb: [u8] = t
+    let x = x0
+    let reg = ui.Font.sized(base_size, ui.FACE_REGULAR)
+    let mono = ui.Font.sized(std.f32.max(base_size - 1.0, 10.0), ui.FACE_MONO)
+    let i = a
+    let run_start = a
+    while i < b && x < right {
+        let c = tb[i]
+        // Inline code: `...`
+        if c == '`' {
+            if i > run_start {
+                let seg = t[run_start..i]
+                label(mut v, seg, x, y, right - x, h, ink(base_col), reg)
+                x += v.measure_text(seg, reg)
+            }
+            let j = i + 1u64
+            while j < b && tb[j] != '`' { j += 1u64 }
+            let code_seg = t[i + 1u64..j]
+            let cw = v.measure_text(code_seg, mono)
+            round_fill(mut v, x, y + 3.0, cw + 8.0, h - 6.0, 4.0, ink(raised(th)))
+            label(mut v, code_seg, x + 4.0, y, right - x, h, ink(th.string), mono)
+            x += cw + 10.0
+            i = if j < b { j + 1u64 } else { b }
+            run_start = i
+            continue
+        }
+        // Bold: **...**
+        if c == '*' && i + 1u64 < b && tb[i + 1u64] == '*' {
+            let j = i + 2u64
+            while j + 1u64 < b && !(tb[j] == '*' && tb[j + 1u64] == '*') { j += 1u64 }
+            if j + 1u64 < b {
+                if i > run_start {
+                    let seg = t[run_start..i]
+                    label(mut v, seg, x, y, right - x, h, ink(base_col), reg)
+                    x += v.measure_text(seg, reg)
+                }
+                let bold_seg = t[i + 2u64..j]
+                let bfont = ui.Font.sized(base_size, ui.FACE_REGULAR)
+                label(mut v, bold_seg, x, y, right - x, h, ink(th.fg), bfont)
+                x += v.measure_text(bold_seg, bfont)
+                i = j + 2u64
+                run_start = i
+                continue
+            }
+        }
+        // Italic: *...*
+        if c == '*' {
+            let j = i + 1u64
+            while j < b && tb[j] != '*' { j += 1u64 }
+            if j < b && j > i + 1u64 {
+                if i > run_start {
+                    let seg = t[run_start..i]
+                    label(mut v, seg, x, y, right - x, h, ink(base_col), reg)
+                    x += v.measure_text(seg, reg)
+                }
+                let it_seg = t[i + 1u64..j]
+                label(mut v, it_seg, x, y, right - x, h, ink(th.prop), reg)
+                x += v.measure_text(it_seg, reg)
+                i = j + 1u64
+                run_start = i
+                continue
+            }
+        }
+        // Link: [label](url)
+        if c == '[' {
+            let j = i + 1u64
+            while j < b && tb[j] != ']' { j += 1u64 }
+            if j + 1u64 < b && tb[j + 1u64] == '(' {
+                let k = j + 2u64
+                while k < b && tb[k] != ')' { k += 1u64 }
+                if k < b {
+                    if i > run_start {
+                        let seg = t[run_start..i]
+                        label(mut v, seg, x, y, right - x, h, ink(base_col), reg)
+                        x += v.measure_text(seg, reg)
+                    }
+                    let link_seg = t[i + 1u64..j]
+                    label(mut v, link_seg, x, y, right - x, h, ink(th.func), reg)
+                    let lw = v.measure_text(link_seg, reg)
+                    fill(mut v, x, y + h - 4.0, lw, 1.0, ink(th.func))
+                    x += lw
+                    i = k + 1u64
+                    run_start = i
+                    continue
+                }
+            }
+        }
+        i += 1u64
+    }
+    if run_start < b && x < right {
+        label(mut v, t[run_start..b], x, y, right - x, h, ink(base_col), reg)
+    }
+}
+
+fn paint_md_preview(mut v: ui.View<Msg>, s: State, n: u64, top: f32, wide: f32, cw: f32) {
+    let th = theme(s.theme)
+    let lh = line_h(s)
+    let pad_x: f32 = 36.0
+    let max_w = std.f32.min(wide - pad_x * 2.0, 860.0)
+    let right = pad_x + std.f32.max(max_w, 120.0)
+    let nlines = s.docs[n].lines.len()
+    let first = (top / lh).to_u64()
+    let count = page(s) + 3u64
+    let in_code = md_in_fence_at(s.docs[n], first)
+    let mono = ui.Font.sized(s.size, ui.FACE_MONO)
+    let tb: [u8] = s.docs[n].text
+    let y = first.to_f32() * lh - top + 8.0
+    let l = first
+    let shown: u64 = 0
+    while l < nlines && shown < count {
+        let a = s.docs[n].lines[l]
+        let b = shown_end(s.docs[n], l)
+        if md_is_fence(s.docs[n].text, a, b) {
+            fill(mut v, pad_x - 8.0, y, max_w + 16.0, lh, ink(raised(th)))
+            label(mut v, s.docs[n].text[a..b], pad_x, y, max_w, lh, ink(faint(th)), mono)
+            in_code = !in_code
+            y += lh
+            l += 1u64
+            shown += 1u64
+            continue
+        }
+        if in_code {
+            fill(mut v, pad_x - 8.0, y, max_w + 16.0, lh, ink(raised(th)))
+            label(mut v, s.docs[n].text[a..b], pad_x, y, max_w, lh, ink(th.fg), mono)
+            y += lh
+            l += 1u64
+            shown += 1u64
+            continue
+        }
+        let lvl = md_heading_level(s.docs[n].text, a, b)
+        if lvl > 0u64 {
+            let extra: f32 = match lvl { 1u64 => 7.0, 2u64 => 4.0, 3u64 => 2.0, _ => 1.0 }
+            let hsize = s.size + extra
+            let hfont = ui.Font.sized(hsize, ui.FACE_REGULAR)
+            label(mut v, s.docs[n].text[a + lvl + 1u64..b], pad_x, y - 1.0, max_w, lh + 2.0, ink(th.fg), hfont)
+            if lvl <= 2u64 { fill(mut v, pad_x, y + lh - 1.0, max_w, 1.0, ink(seam(th))) }
+        } else if md_is_rule(s.docs[n].text, a, b) {
+            fill(mut v, pad_x, y + lh * 0.5, max_w, 1.0, ink(edge(th)))
+        } else if a < b && tb[a] == '>' {
+            fill(mut v, pad_x, y + 2.0, 3.0, lh - 4.0, ink(th.accent))
+            let qa = if a + 1u64 < b && tb[a + 1u64] == 32u8 { a + 2u64 } else { a + 1u64 }
+            paint_md_inline(mut v, s, s.docs[n].text, qa, b, pad_x + 14.0, y, lh, right, s.size, soft(th), th)
+        } else if a + 1u64 < b && (tb[a] == '-' || tb[a] == '*' || tb[a] == '+') && tb[a + 1u64] == 32u8 {
+            label(mut v, "•", pad_x + 4.0, y, 16.0, lh, ink(th.accent), sans())
+            paint_md_inline(mut v, s, s.docs[n].text, a + 2u64, b, pad_x + 20.0, y, lh, right, s.size, th.fg, th)
+        } else if a < b {
+            paint_md_inline(mut v, s, s.docs[n].text, a, b, pad_x, y, lh, right, s.size, th.fg, th)
+        }
+        y += lh
+        l += 1u64
+        shown += 1u64
+    }
+    // Thin top-right pill showing preview mode.
+    let badge = "MD PREVIEW  ·  Ctrl+Shift+M"
+    let bw = v.measure_text(badge, sans()) + 16.0
+    round_fill(mut v, wide - bw - 14.0, 10.0, bw, 22.0, 5.0, ink(raised(th)))
+    label_mid(mut v, badge, wide - bw - 14.0, 10.0, bw, 22.0, ink(dimmed(th)), sans())
+    if has_bar(s, n) {
+        let at = bar_thumb(s, n, top)
+        round_fill(mut v, wide - 7.0, at[0u64], 4.0, at[1u64], 2.0, ink(edge(th)))
+    }
+    let _ = cw
+}
+
+// ---- CSV / TSV aligned table view -------------------------------------------
+
+fn paint_table_view(mut v: ui.View<Msg>, s: State, n: u64, top: f32, wide: f32, cw: f32) {
+    let th = theme(s.theme)
+    let lh = line_h(s)
+    let nlines = s.docs[n].lines.len()
+    if nlines == 0u64 { return }
+    let delim = csv_delim(s.docs[n])
+    let first = (top / lh).to_u64()
+    if first == 0u64 { first = 1u64 }
+    let count = page(s) + 1u64
+    let widths: [u64; 16] = [4u64; 16]
+    let max_cols: u64 = 1u64
+    // Measure column widths strictly from the header row + visible rows.
+    let r = 0u64
+    let passed_header = false
+    loop {
+        if r >= nlines { break }
+        let a = s.docs[n].lines[r]
+        let b = line_end(s.docs[n], r)
+        let p = a
+        let c: u64 = 0
+        while p < b && c < TABLE_MAX_COLS {
+            let f = csv_next_field(s.docs[n].text, p, b, delim)
+            let w = std.num.min(f[1u64] - f[0u64], TABLE_MAX_CELL)
+            if w > widths[c] { widths[c] = w }
+            if c + 1u64 > max_cols { max_cols = c + 1u64 }
+            if f[2u64] <= p { break }
+            p = f[2u64]
+            c += 1u64
+        }
+        if !passed_header { passed_header = true; r = first }
+        else {
+            r += 1u64
+            if r >= first + count { break }
+        }
+    }
+    let font = ui.Font.sized(s.size, ui.FACE_MONO)
+    let gut: f32 = 52.0
+    let pad: f32 = 12.0
+    // Pinned header row (line 0).
+    fill(mut v, 0.0, 0.0, wide, lh + 4.0, ink(raised(th)))
+    fill(mut v, 0.0, lh + 3.0, wide, 1.0, ink(th.accent))
+    let ha = s.docs[n].lines[0u64]
+    let hb = line_end(s.docs[n], 0u64)
+    let hp = ha
+    let hx = gut
+    let hc: u64 = 0
+    while hp < hb && hc < max_cols && hx < wide {
+        let f = csv_next_field(s.docs[n].text, hp, hb, delim)
+        let col_w = widths[hc].to_f32() * cw + pad
+        label(mut v, s.docs[n].text[f[0u64]..f[1u64]], hx + 6.0, 2.0, col_w - 8.0, lh, ink(th.fg), font)
+        fill(mut v, hx + col_w, 0.0, 1.0, lh + 4.0, ink(seam(th)))
+        hx += col_w
+        if f[2u64] <= hp { break }
+        hp = f[2u64]
+        hc += 1u64
+    }
+    // Visible data rows.
+    let y = lh + 4.0
+    let l = first
+    let drawn: u64 = 0
+    while l < nlines && drawn < count && y < code_h(s) {
+        if drawn % 2u64 == 1u64 { fill(mut v, 0.0, y, wide, lh, ink(hovered(th))) }
+        label_end(mut v, "${l + 1u64}", 0.0, y, gut - 10.0, lh, ink(faint(th)), font)
+        let a = s.docs[n].lines[l]
+        let b = line_end(s.docs[n], l)
+        let p = a
+        let x = gut
+        let c: u64 = 0
+        while p < b && c < max_cols && x < wide {
+            let f = csv_next_field(s.docs[n].text, p, b, delim)
+            let col_w = widths[c].to_f32() * cw + pad
+            label(mut v, s.docs[n].text[f[0u64]..f[1u64]], x + 6.0, y, col_w - 8.0, lh, ink(soft(th)), font)
+            fill(mut v, x + col_w, y, 1.0, lh, ink(seam(th)))
+            x += col_w
+            if f[2u64] <= p { break }
+            p = f[2u64]
+            c += 1u64
+        }
+        y += lh
+        l += 1u64
+        drawn += 1u64
+    }
+    let badge = if delim == 9u8 { "TSV TABLE" } else { "CSV TABLE" }
+    let bw = v.measure_text(badge, sans()) + 16.0
+    round_fill(mut v, wide - bw - 14.0, 2.0, bw, lh, 4.0, ink(panel(th)))
+    label_mid(mut v, badge, wide - bw - 14.0, 2.0, bw, lh, ink(dimmed(th)), sans())
+}
+
+// ---- Virtualized Hex peek viewer --------------------------------------------
+
+fn paint_hex_view(mut v: ui.View<Msg>, s: State, n: u64, top: f32, wide: f32, cw: f32) {
+    let th = theme(s.theme)
+    let lh = line_h(s)
+    let font = ui.Font.sized(s.size, ui.FACE_MONO)
+    let data_len = s.docs[n].hex_bytes.len()
+    let rows = hex_row_count(data_len)
+    let first = (top / lh).to_u64()
+    let count = page(s) + 2u64
+    let pad_x: f32 = 16.0
+    let hex_x = pad_x + 10.0 * cw
+    let ascii_x = hex_x + (HEX_COLS * 3u64 + 2u64).to_f32() * cw
+    let y = first.to_f32() * lh - top + 6.0
+    let r = first
+    while r < rows && r < first + count {
+        let off = r * HEX_COLS
+        label(mut v, hex_offset_str(off), pad_x, y, 9.0 * cw, lh, ink(dimmed(th)), font)
+        let asc = std.text.with_capacity(HEX_COLS)
+        let c: u64 = 0
+        while c < HEX_COLS && off + c < data_len {
+            let b = s.docs[n].hex_bytes[off + c]
+            let gap: f32 = if c >= 8u64 { cw } else { 0.0 }
+            let bx = hex_x + c.to_f32() * 3.0 * cw + gap
+            let col = if b == 0u8 { faint(th) } else if b >= 32u8 && b < 127u8 { th.fg } else { th.number }
+            label(mut v, hex_u8_pair(b), bx, y, 3.0 * cw, lh, ink(col), font)
+            if b >= 32u8 && b < 127u8 { asc.push(std.text.from_scalar(b.to_u32())) }
+            else { asc.push(".") }
+            c += 1u64
+        }
+        label(mut v, asc, ascii_x, y, (HEX_COLS + 2u64).to_f32() * cw, lh, ink(soft(th)), font)
+        y += lh
+        r += 1u64
+    }
+    let total_note = if s.docs[n].size_bytes > data_len { "HEX  ·  first ${format_bytes(data_len)} of ${format_bytes(s.docs[n].size_bytes)}" } else { "HEX  ·  ${format_bytes(data_len)}" }
+    let bw = v.measure_text(total_note, sans()) + 16.0
+    round_fill(mut v, wide - bw - 14.0, 10.0, bw, 22.0, 5.0, ink(raised(th)))
+    label_mid(mut v, total_note, wide - bw - 14.0, 10.0, bw, 22.0, ink(dimmed(th)), sans())
+}

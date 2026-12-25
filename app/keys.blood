@@ -44,6 +44,9 @@ fn command(mut s: State, key: ui.KeyIn, shift: bool) {
             else if c == 104u32 && shift { open_palette(mut s, .SearchReplace) }
             else if c == 104u32 { open_palette(mut s, .Replace) }
             else if c == 114u32 && shift { open_palette(mut s, .Recent) }
+            else if c == 109u32 && shift {
+                s.docs[i].view_mode = if s.docs[i].view_mode == .Markdown { .Source } else { .Markdown }
+            }
             else if c == 114u32 { open_palette(mut s, .Symbol) }
             else if c == 102u32 && shift { open_palette(mut s, .Search) }
             else if c == 47u32 {

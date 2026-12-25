@@ -148,7 +148,7 @@ fn hello_at(x: f32, y: f32) -> u64 {
 const UNOPENED_W: f32 = 380.0
 const UNOPENED_ROW: f32 = 32.0
 const UNOPENED_HEAD: f32 = 96.0
-const UNOPENED_COUNT: u64 = 4
+const UNOPENED_COUNT: u64 = 5
 
 fn unopened_place(s: State, wide: f32) -> [f32; 2] {
     [std.f32.max((wide - UNOPENED_W) / 2.0, 24.0), std.f32.max(code_h(s) / 2.0 - 120.0, 24.0)]

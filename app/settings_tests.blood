@@ -124,5 +124,7 @@ test "unopenable files open as read-only placeholder tabs" {
     update(mut s, .UnopenedAction(2u64))
     assert s.request == .Reveal
     update(mut s, .UnopenedAction(3u64))
+    assert s.request == .LoadHex
+    update(mut s, .UnopenedAction(4u64))
     assert s.docs[0u64].blank
 }

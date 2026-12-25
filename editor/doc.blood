@@ -19,6 +19,9 @@ pub struct Change {
 /// Longest text one undo step grows to by joining.
 const JOIN_MAX: u64 = 1048576
 
+/// How a tab is rendered in the main pane.
+@derive(Copy, Eq) pub enum ViewMode { Source, Markdown, Table, Hex }
+
 pub struct Doc {
     path: str
     text: str
@@ -83,6 +86,10 @@ pub struct Doc {
     spans: Vec<TokSpan> = []
     /// Active code folds (sorted, non-overlapping).
     folds: Vec<Fold> = []
+    /// Display mode (source editor, rendered Markdown, aligned CSV/TSV, or hex dump).
+    view_mode: ViewMode = .Source
+    /// Bounded byte slice (up to `HEX_CAP`) for virtualized hex peek on binary files.
+    hex_bytes: Vec<u8> = []
     /// Git HEAD line hashes and per-line diff marks for the gutter.
     git_loaded: bool = false
     git_head: Vec<u64> = []

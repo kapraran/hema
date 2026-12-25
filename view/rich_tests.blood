@@ -1,0 +1,72 @@
+namespace hema
+
+test "hex helpers format offsets, pairs, and row counts" {
+    assert(hex_row_count(0u64) == 0u64)
+    assert(hex_row_count(1u64) == 1u64)
+    assert(hex_row_count(16u64) == 1u64)
+    assert(hex_row_count(17u64) == 2u64)
+    assert(hex_u8_pair(0u8) == "00")
+    assert(hex_u8_pair(0x4du8) == "4d")
+    assert(hex_u8_pair(0xffu8) == "ff")
+    assert(hex_offset_str(0u64) == "00000000")
+    assert(hex_offset_str(0x1a2bu64) == "00001a2b")
+}
+
+test "csv_delim and csv_next_field handle quotes and tabs" {
+    let d_csv = new_doc("data.csv", copy_str("name,city,age\n\"Doe, Jane\",Athens,31\n"))
+    assert(is_csv_or_tsv("data.csv"))
+    assert(is_csv_or_tsv("data.TSV"))
+    assert(!is_csv_or_tsv("main.blood"))
+    assert(csv_delim(d_csv) == ',')
+
+    let line = "\"Doe, Jane\",Athens,31"
+    let f0 = csv_next_field(line, 0u64, line.len(), ',')
+    assert(line[f0[0u64]..f0[1u64]] == "Doe, Jane")
+    let f1 = csv_next_field(line, f0[2u64], line.len(), ',')
+    assert(line[f1[0u64]..f1[1u64]] == "Athens")
+    let f2 = csv_next_field(line, f1[2u64], line.len(), ',')
+    assert(line[f2[0u64]..f2[1u64]] == "31")
+
+    let d_tsv = new_doc("data.tsv", copy_str("a\tb\tc\n1\t2\t3\n"))
+    assert(csv_delim(d_tsv) == 9u8)
+}
+
+test "markdown preview helpers detect headings, rules, and fences" {
+    assert(md_heading_level("# Title", 0u64, 7u64) == 1u64)
+    assert(md_heading_level("### Sub", 0u64, 7u64) == 3u64)
+    assert(md_heading_level("#tag", 0u64, 4u64) == 0u64)
+    assert(md_is_rule("---", 0u64, 3u64))
+    assert(md_is_rule("* * *", 0u64, 5u64))
+    assert(!md_is_rule("--", 0u64, 2u64))
+    assert(md_is_fence("```blood", 0u64, 8u64))
+    assert(!md_is_fence("``", 0u64, 2u64))
+
+    let d = new_doc("note.md", copy_str("intro\n```js\nconst x = 1\n```\nafter\n"))
+    assert(!md_in_fence_at(d, 0u64))
+    assert(md_in_fence_at(d, 2u64))
+    assert(!md_in_fence_at(d, 4u64))
+}
+
+test "rich view modes draw cleanly without panicking" {
+    let s = new_state()
+    update(mut s, .Window(1200.0, 760.0))
+    show_doc(mut s, "doc.md", copy_str("# Title\n\n> quote\n\n- **bold** and *italic* and `code` [link](https://x)\n\n---\n\n```js\nlet a = 1\n```\n"))
+    s.docs[s.cur].view_mode = .Markdown
+    let w = ui.Scene.open<Msg>(4096, 1200.0, 760.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+
+    show_doc(mut s, "t.csv", copy_str("name,val\nalpha,10\nbeta,20\n"))
+    s.docs[s.cur].view_mode = .Table
+    w.invalidate()
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+
+    show_doc(mut s, "bin.dat", copy_str(""))
+    s.docs[s.cur].unopened = copy_str("Binary file")
+    s.docs[s.cur].hex_bytes = [0x4du8, 0x5au8, 0x00u8, 0x90u8, 0x41u8, 0x42u8]
+    s.docs[s.cur].size_bytes = 6u64
+    s.docs[s.cur].view_mode = .Hex
+    w.invalidate()
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    assert(s.docs[s.cur].view_mode == .Hex)
+}

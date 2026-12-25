@@ -3,7 +3,33 @@ namespace hema
 // Disk, clipboard and window requests.
 
 const MAX_FILE: u64 = 67108864
+const MAX_HEX_READ: u64 = 16777216
 const MAX_INDEX: u64 = 4000
+
+/// Load up to `HEX_CAP` raw bytes into the active tab for virtualized hex peek.
+fn load_hex_bytes(mut s: State) needs { std.sys.Fs } {
+    let i = s.cur
+    let path = copy_str(s.docs[i].path)
+    if path.len() == 0u64 { return }
+    if s.docs[i].size_bytes > MAX_HEX_READ {
+        s.note = copy_str("file is over 16 MB; open in external hex editor")
+        return
+    }
+    try {
+        let raw = std.sys.Fs.read(path)?
+        let cap = std.num.min(raw.len(), HEX_CAP)
+        s.docs[i].hex_bytes.clear()
+        s.docs[i].hex_bytes.reserve(cap)
+        let k: u64 = 0
+        while k < cap { s.docs[i].hex_bytes.push(raw[k]); k += 1u64 }
+        s.docs[i].size_bytes = raw.len()
+        s.docs[i].view_mode = .Hex
+        s.docs[i].top = 0.0
+        s.note = "hex peek: ${format_bytes(cap)} of ${format_bytes(raw.len())}"
+    } catch {
+        std.sys.IoError { .. } => { s.note = copy_str("could not read file bytes") }
+    }
+}
 
 /// Human-readable file size for unopenable placeholder tabs.
 fn format_bytes(n: u64) -> str {
@@ -415,6 +441,7 @@ fn perform(mut s: State, mut cmds: ui.Cmds<Msg>, host: u64) needs { std.sys.Fs, 
                 .Delete => delete_entry_op(mut s, tgt)
             }
         }
+        .LoadHex => load_hex_bytes(mut s)
         .OpenPick => {
             let p = copy_str(s.open_next)
             let prev = s.open_preview

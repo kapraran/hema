@@ -18,7 +18,7 @@ Zero Electron, zero LSPs, ~54 MB RAM. Named after Greek *αίμα* (*aíma*, blo
 - **Search & replace**: regex (`Alt+R`), whole word (`Alt+W`), exact case (`Alt+C`), in-selection (`Alt+L`), find in files, and replace in files (`Ctrl+Shift+H`)
 - **Git**: current branch in the status bar, live diff gutter markers (added / modified / deleted), and hunk navigation (`Alt+F5`)
 - **35 languages, no LSP**: Blood, Rust, Go, JS/TS/JSX/TSX, Python, C/C++, Java, C#, Swift, Kotlin, Zig, Dart, PHP, Ruby, Lua, Shell, PowerShell, Batch, SQL, GraphQL, Protobuf, HTML/XML/SVG/Vue/Svelte/Astro, CSS/SCSS/Less, JSON/JSONC, YAML/TOML/INI, Markdown, Diff, Dockerfile, Makefile, CMake, and Terraform/HCL
-- **Built-in image viewer**: read-only raster tabs for PNG, JPEG, GIF, WebP, BMP, QOI, and PPM with fit-to-pane, zoom (`Ctrl+` / `Ctrl-` / `Ctrl+0`), and live disk reload
+- **Built-in rich viewers**: read-only raster image tabs (PNG, JPEG, GIF, WebP, BMP, QOI, PPM with fit/zoom/live reload), virtualized Markdown preview (`Ctrl+Shift+M`), CSV/TSV aligned table view, and bounded 256 KB Hex peek for binary files
 - **Safe file handling**: open files follow changes on disk without ever overwriting unsaved edits; binary, oversized (>64 MB), or unreadable files open a clean placeholder tab with Open / Open With / Reveal in Explorer actions
 - **Look & config**: 16 colour schemes, minimap with caret & match markers, `.editorconfig` support, and JSONC settings (`%USERPROFILE%\.hema.json`) that auto-persist live toggles
 
@@ -115,6 +115,7 @@ cd hema
 |---|---|
 | `Ctrl+P` / `Ctrl+R` / `Ctrl+G` | Goto anything / goto symbol / goto line |
 | `Ctrl+Shift+R` | Open recent files and folders |
+| `Ctrl+Shift+M` | Toggle Markdown preview |
 | `F12` | Go to definition (zero-LSP) |
 | `Alt+Left` / `Alt+Right` | Navigate back / forward |
 | `Ctrl+Shift+P` | Command palette |
