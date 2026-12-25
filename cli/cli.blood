@@ -3,6 +3,9 @@ namespace hema
 // Headless CLI dispatcher. Runs before GPU/window initialization so CLI calls finish in
 // milliseconds with zero D3D12 overhead.
 
+/// Kept in step with `version` in package.blood; build.ps1 checks both.
+pub const HEMA_VERSION: str = "0.1.0"
+
 pub struct OpenTarget {
     pub path: str
     pub line: u64
@@ -59,6 +62,14 @@ fn is_cli_cmd(arg: str) -> bool {
     arg == "outline" || arg == "map" || arg == "files" || arg == "stats"
         || arg == "read" || arg == "find" || arg == "refs" || arg == "edit"
         || arg == "help" || arg == "--help" || arg == "-h"
+        || arg == "version" || arg == "--version" || arg == "-V"
+}
+
+fn cli_version() -> u8 needs { std.sys.Stdio } {
+    let out = std.bytes.Bytes.with_capacity(16u64)
+    out.push_str("hema ${HEMA_VERSION}\n")
+    cli_write(out)
+    0u8
 }
 
 fn cli_help() -> u8 needs { std.sys.Stdio } {
@@ -83,6 +94,7 @@ fn cli_help() -> u8 needs { std.sys.Stdio } {
     out.push_str("  edit <file> (--replace|--after|--before|--delete L:HH[..L:HH] | --sym NAME)\n")
     out.push_str("       [--text STR | --stdin] [--dry-run] [--diff]\n")
     out.push_str("  edit --batch [--dry-run] [--diff]       Atomic multi-file patch from stdin\n")
+    out.push_str("  --version                               Print the version\n")
     cli_write(out)
     0u8
 }
@@ -90,7 +102,8 @@ fn cli_help() -> u8 needs { std.sys.Stdio } {
 fn cli_run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
     if args.is_empty() { return cli_help() }
     let cmd = args[0u64]
-    if cmd == "outline" { cli_outline(args) }
+    if cmd == "version" || cmd == "--version" || cmd == "-V" { cli_version() }
+    else if cmd == "outline" { cli_outline(args) }
     else if cmd == "map" { cli_map(args) }
     else if cmd == "files" { cli_files(args) }
     else if cmd == "stats" { cli_stats(args) }
