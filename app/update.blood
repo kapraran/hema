@@ -154,7 +154,8 @@ pub fn update(mut s: State, move msg: Msg) {
                 scroll_to(mut s, y)
             } else if p < s.panes.len() {
                 let d = pane_doc(s, p)
-                let max_t = std.f32.max(visible_line_count(s.docs[d]).to_f32() * line_h(s) - line_h(s), 0.0)
+                let rows = if s.docs[d].view_mode == .Hex { hex_row_count(s.docs[d].hex_bytes.len()) } else { visible_line_count(s.docs[d]) }
+                let max_t = std.f32.max(rows.to_f32() * line_h(s) - code_h(s), 0.0)
                 s.panes[p].top = std.f32.min(std.f32.max(s.panes[p].top + dy, 0.0), max_t)
             }
         }

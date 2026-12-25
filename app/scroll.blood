@@ -5,7 +5,7 @@ namespace hema
 fn max_top(s: State) -> f32 {
     let i = s.cur
     let rows = if s.docs[i].view_mode == .Hex { hex_row_count(s.docs[i].hex_bytes.len()) } else { visible_line_count(s.docs[i]) }
-    std.f32.max(rows.to_f32() * line_h(s) - line_h(s), 0.0)
+    std.f32.max(rows.to_f32() * line_h(s) - code_h(s), 0.0)
 }
 
 fn scroll_to(mut s: State, y: f32) {
@@ -23,7 +23,8 @@ fn has_bar(s: State, d: u64) -> bool {
 /// Top and height of its thumb for document `d` scrolled to `top`.
 fn bar_thumb(s: State, d: u64, top: f32) -> [f32; 2] {
     let h = code_h(s)
-    let most = std.f32.max((visible_line_count(s.docs[d]).to_f32() - 1.0) * line_h(s), 1.0)
+    let rows = if s.docs[d].view_mode == .Hex { hex_row_count(s.docs[d].hex_bytes.len()) } else { visible_line_count(s.docs[d]) }
+    let most = std.f32.max(rows.to_f32() * line_h(s) - h, 1.0)
     let tall = std.f32.min(std.f32.max(h * h / (most + h), 28.0), h)
     [(h - tall) * std.f32.min(top / most, 1.0), tall]
 }
