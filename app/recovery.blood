@@ -182,9 +182,11 @@ fn store_snapshot(text: str) -> bool needs { std.sys.Fs, std.sys.Env } {
     h
 }
 
-/// Put recovered tabs into `s` as unsaved tabs, replacing clean copies of the same file.
+/// Put recovered tabs into `s` as unsaved tabs, replacing matching copies of the same file.
 fn apply_recovered(mut s: State, entries: Vec<Recovered>) -> u64 needs { std.sys.Fs } {
     let count: u64 = 0
+    let used: Vec<bool> = []
+    for _ in 0..s.docs.len() { used.push(false) }
     let k: u64 = 0
     while k < entries.len() {
         let whole = entries[k].path
@@ -195,14 +197,16 @@ fn apply_recovered(mut s: State, entries: Vec<Recovered>) -> u64 needs { std.sys
         let where = s.docs.len()
         let j: u64 = 0
         while j < s.docs.len() {
-            if !is_img_doc(s.docs[j]) && s.docs[j].path == local && (local.len() > 0u64 || s.docs[j].blank) {
+            if !used[j] && !is_img_doc(s.docs[j]) && s.docs[j].path == local && (local.len() > 0u64 || s.docs[j].blank) {
                 where = j
+                used[j] = true
                 break
             }
             j += 1u64
         }
         if where == s.docs.len() {
             s.docs.push(new_doc(local, body))
+            used.push(true)
         } else {
             s.docs[where] = new_doc(local, body)
         }
@@ -219,6 +223,7 @@ fn apply_recovered(mut s: State, entries: Vec<Recovered>) -> u64 needs { std.sys
         if local.len() > 0u64 {
             s.docs[where].stamp = stamp_of(local)
             read_rules(mut s, where)
+            spread_from(mut s, where)
         } else {
             fit_indent(mut s.docs[where], s.settings)
         }

@@ -1,5 +1,9 @@
 # Requirements
 
+## 2026-12-26 — Same file in more than one tab
+
+Allow one file to be open in several tabs at once, including one tab editing the Markdown source and another in Markdown preview. Edits in one tab appear in its other tabs immediately, and saving clears all of them. See [README.md](../README.md).
+
 ## 2026-12-25 — User configuration for recent features
 
 Expose the hardcoded choices behind the latest features in `.hema.json` (see the Settings section of [README.md](../README.md)):

@@ -73,6 +73,37 @@ fn follow_disk() needs { std.sys.Env, std.sys.Fs, std.sys.Clock } fails { std.sy
     assert std.sys.Fs.read_text(path)? == "raced\n" && !s.docs[0u64].gone
 }
 
+test "two tabs of one file share edits and saving cleans both" {
+    provide { std.sys.Host } { duplicate_tabs()? }
+}
+
+fn duplicate_tabs() needs { std.sys.Env, std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, std.Malformed } {
+    let dir = std.r#test.TempDir.with_prefix("hema-dup")?
+    defer std.r#test.TempDir.close(move dir) catch {
+        std.sys.IoError { .. } => {}
+    }
+    let path = slashes("${dir.path()}/a.md")
+    std.sys.write_text(path, "one\n")?
+    let s = new_state()
+    open_path(mut s, path)
+    open_path(mut s, path)
+    assert s.docs.len() == 2u64 && s.cur == 1u64
+    assert s.docs[0u64].path == path && s.docs[1u64].path == path && !disk_changed(s)
+    s.docs[1u64].view_mode = .Markdown
+    s.cur = 0u64
+    update(mut s, .Typed("new "))
+    assert s.docs[0u64].text == "new one\n" && s.docs[1u64].text == "new one\n"
+    assert s.docs[1u64].view_mode == .Markdown
+    save(mut s)
+    assert std.sys.Fs.read_text(path)? == "new one\n"
+    assert !s.docs[0u64].dirty && !s.docs[1u64].dirty
+    assert s.docs[0u64].stamp == s.docs[1u64].stamp
+    let back = new_state()
+    open_path(mut back, path)
+    open_path_mode(mut back, path, true)
+    assert back.docs.len() == 2u64 && back.docs[1u64].path == path
+}
+
 test "the file browser walks folders, opens files and saves" {
     assert parent_of("C:/a/b") == "C:/a"
     assert parent_of("C:/a") == "C:/"

@@ -124,6 +124,30 @@ fn picks_round_trip() needs { std.sys.Env, std.sys.Fs, std.sys.Clock } fails { s
     assert lone.panes.is_empty() && lone.plan.is_empty()
 }
 
+test "the session comes back with the same file in every tab it had" {
+    provide { std.sys.Host } { duplicate_session()? }
+}
+
+fn duplicate_session() needs { std.sys.Env, std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, std.Malformed } {
+    let dir = std.r#test.TempDir.with_prefix("hema-session-dup")?
+    defer std.r#test.TempDir.close(move dir) catch {
+        std.sys.IoError { .. } => {}
+    }
+    let at = slashes("${dir.path()}/sessions")
+    let root = slashes(dir.path())
+    std.sys.write_text("${root}/a.txt", "one\n")?
+    let s = new_state()
+    s.no_folder = true
+    show_doc(mut s, "${root}/a.txt", "one\n")
+    show_doc(mut s, "${root}/a.txt", "one\n")
+    save_session_in(s, at)
+    let back = new_state()
+    back.no_folder = true
+    let _ = restore_session_in(mut back, at)
+    assert back.docs.len() == 2u64
+    assert back.docs[0u64].path == "${root}/a.txt" && back.docs[1u64].path == "${root}/a.txt"
+}
+
 test "the session signature follows picks and panes" {
     let s = doc_of("hello")
     let seen: Vec<u64> = [session_signature(s)]

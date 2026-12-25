@@ -363,6 +363,7 @@ pub fn update(mut s: State, move msg: Msg) {
     sync_active_pane(mut s)
     settle_tabs(mut s)
     fit_terms(mut s)
+    spread_edited(mut s)
     let c = s.cur
     let lh = line_h(s)
     let want = page(s) + 2u64

@@ -13,12 +13,25 @@ fn new_tab(mut s: State) {
     fit_indent(mut s.docs[c], s.settings)
 }
 
-/// Closing this tab would lose something: unsaved edits, or a file deleted under it.
+/// This tab holds something unsaved: edits, or a file deleted under it.
 fn unsaved(d: Doc) -> bool { d.dirty || d.gone }
+
+/// Closing tab `i` would lose something: another open tab of the same file keeps it safe.
+fn unsaved_at(s: State, i: u64) -> bool {
+    if !unsaved(s.docs[i]) { return false }
+    let path = s.docs[i].path
+    if path.len() == 0u64 || is_readonly_doc(s.docs[i]) { return true }
+    let k: u64 = 0
+    while k < s.docs.len() {
+        if k != i && same_text_file(s.docs[k], path) && unsaved(s.docs[k]) { return false }
+        k += 1u64
+    }
+    true
+}
 
 fn close_tab(mut s: State, i: u64) {
     if i >= s.docs.len() { return }
-    if unsaved(s.docs[i]) && s.armed != i + 1u64 {
+    if unsaved_at(s, i) && s.armed != i + 1u64 {
         s.armed = i + 1u64
         return
     }
@@ -69,23 +82,50 @@ fn close_saved(mut s: State, keep: u64) {
     let k = s.docs.len()
     while k > 0u64 {
         k -= 1u64
-        if k != keep && s.docs[k].term == 0u64 && !unsaved(s.docs[k]) { drop_tab(mut s, k) }
+        if k != keep && s.docs[k].term == 0u64 && !unsaved_at(s, k) { drop_tab(mut s, k) }
     }
     let left = unsaved_count(s)
     if left > 0u64 { s.note = "kept ${left} unsaved" }
 }
 
+/// Unsaved files, counting the tabs of one file once.
 fn unsaved_count(s: State) -> u64 {
     let n: u64 = 0
-    for d in s.docs { if unsaved(d) { n += 1u64 } }
+    let k: u64 = 0
+    while k < s.docs.len() {
+        if unsaved(s.docs[k]) {
+            let twice = false
+            let j: u64 = 0
+            while j < k {
+                if unsaved(s.docs[j]) && same_text_file(s.docs[j], s.docs[k].path) { twice = true; break }
+                j += 1u64
+            }
+            if !twice { n += 1u64 }
+        }
+        k += 1u64
+    }
     n
 }
 
-/// How many tabs quitting would lose. The session keeps untitled ones, unless that just failed.
+/// How many files quitting would lose. The session keeps untitled ones, unless that just failed.
 fn lost_on_quit(s: State) -> u64 {
     let keeps = s.settings.restore_session && !s.untitled_stuck
     let n: u64 = 0
-    for d in s.docs { if unsaved(d) && !(keeps && is_untitled(d)) { n += 1u64 } }
+    let k: u64 = 0
+    while k < s.docs.len() {
+        let d = s.docs[k]
+        if unsaved(d) && !(keeps && is_untitled(d)) {
+            let twice = false
+            let j: u64 = 0
+            while j < k {
+                let e = s.docs[j]
+                if unsaved(e) && !(keeps && is_untitled(e)) && same_text_file(e, d.path) { twice = true; break }
+                j += 1u64
+            }
+            if !twice { n += 1u64 }
+        }
+        k += 1u64
+    }
     n
 }
 
@@ -96,31 +136,23 @@ fn request_quit(mut s: State) {
     else { s.request = .Quit }
 }
 
-/// Show `path`, reusing its tab (or an untouched empty one).
+/// Show `path` in a tab of its own, or an untouched empty one. A file may be open more than once.
 pub fn show_doc(mut s: State, path: str, move text: str) {
     show_doc_mode(mut s, path, move text, false)
 }
 
 /// Show `path`, optionally as a preview tab (which reuses any clean preview tab).
 pub fn show_doc_mode(mut s: State, path: str, move text: str, preview: bool) {
-    let k: u64 = 0
-    while k < s.docs.len() {
-        if s.docs[k].path == path {
-            s.cur = k
-            if !preview { s.docs[k].preview = false }
-            return
-        }
-        k += 1u64
-    }
     if preview {
         let p: u64 = 0
         while p < s.docs.len() {
-            if s.docs[p].preview && !s.docs[p].dirty {
+            if s.docs[p].preview && !unsaved_at(s, p) {
                 retire_doc_image(mut s, s.docs[p])
                 s.docs[p] = new_doc(path, move text)
                 s.docs[p].preview = true
                 s.cur = p
                 fit_indent(mut s.docs[p], s.settings)
+                link_copy(mut s, p)
                 return
             }
             p += 1u64
@@ -136,4 +168,5 @@ pub fn show_doc_mode(mut s: State, path: str, move text: str, preview: bool) {
     let c = s.cur
     s.docs[c].preview = preview
     fit_indent(mut s.docs[c], s.settings)
+    link_copy(mut s, c)
 }

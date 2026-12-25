@@ -65,16 +65,6 @@ fn open_path(mut s: State, named: str) needs { std.sys.Fs, std.sys.Clock } {
 fn open_path_mode(mut s: State, named: str, preview: bool) needs { std.sys.Fs, std.sys.Clock } {
     let timer = std.time.Timer.start()
     let path = local_path(s.root, named)
-    // Already open: the tab is kept in step with the file, so there is nothing to read.
-    let k: u64 = 0
-    while k < s.docs.len() {
-        if s.docs[k].path == path {
-            s.cur = k
-            if !preview { s.docs[k].preview = false }
-            return
-        }
-        k += 1u64
-    }
     let st_stamp = Stamp {}
     let st_len: u64 = 0
     try {
@@ -103,6 +93,7 @@ fn open_path_mode(mut s: State, named: str, preview: bool) needs { std.sys.Fs, s
             show_doc_mode(mut s, path, move text, preview)
             let c = s.cur
             s.docs[c].stamp = st_stamp
+            spread_from(mut s, c)
             read_rules(mut s, c)
             let lh = line_h(s)
             ensure_ckpts(mut s.docs[c], lh)
@@ -206,12 +197,14 @@ fn write_doc(mut s: State, i: u64) needs { std.sys.Fs, std.sys.Env } {
     if r.trim == .Yes || r.last_newline == .Yes || r.ending != .Keep {
         let text = tidied(s.docs[i].text, r)
         swap_text(mut s, i, text)
+        spread_from(mut s, i)
     }
     if write_file_atomic(s.docs[i].path, s.docs[i].text) {
         s.docs[i].stamp = stamp_of(s.docs[i].path)
         mark_saved(mut s.docs[i])
         s.docs[i].conflict = false
         s.docs[i].gone = false
+        spread_from(mut s, i)
         s.armed = 0u64
         s.overwrite = 0u64
         s.note = copy_str("saved")
@@ -269,8 +262,14 @@ fn search_files(mut s: State) needs { std.sys.Fs, std.sys.Clock } {
     while k < s.index.len() && s.found.len() < MAX_FOUND && bytes < SEARCH_BYTES {
         let path = copy_str(s.index[k])
         let open = false
-        for d in s.docs {
-            if d.path == path { open = true; search_text_opts(path, d.text, q, opts, mut s.found) }
+        let di: u64 = 0
+        while di < s.docs.len() {
+            if s.docs[di].path == path {
+                search_text_opts(path, s.docs[di].text, q, opts, mut s.found)
+                open = true
+                break
+            }
+            di += 1u64
         }
         if !open && !is_binary(path) && !is_image(path) {
             try {
@@ -322,6 +321,7 @@ fn replace_files(mut s: State) needs { std.sys.Fs, std.sys.Clock } {
                 let n = s.docs[open_idx].text.len()
                 s.docs[open_idx].extra.clear()
                 edit(mut s.docs[open_idx], 0u64, n, rebuilt)
+                spread_from(mut s, open_idx)
                 total_hits += cnt
                 total_files += 1u64
             }

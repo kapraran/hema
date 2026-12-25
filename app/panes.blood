@@ -218,7 +218,7 @@ fn close_pane_tab(mut s: State, p: u64, tab_idx: u64) {
     }
     if !shared {
         // Protect unsaved edits via `close_tab` (first press arms, second drops).
-        if unsaved(s.docs[d]) && s.armed != d + 1u64 {
+        if unsaved_at(s, d) && s.armed != d + 1u64 {
             s.armed = d + 1u64
             return
         }

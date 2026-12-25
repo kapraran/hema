@@ -192,14 +192,45 @@ test "replace in files asks for confirmation before touching disk" {
     assert s.mode == .Edit && s.request == .Nothing
 }
 
-test "tabs open, switch and close" {
+test "tabs open, switch and close, and the same file opens twice" {
     let s = new_state()
     show_doc(mut s, "a.go", "a")
     show_doc(mut s, "b.md", "b")
     assert s.docs.len() == 2u64
     show_doc(mut s, "a.go", "a")
-    assert s.cur == 0u64
+    assert s.docs.len() == 3u64 && s.cur == 2u64 && s.docs[2u64].path == "a.go"
     update(mut s, .CloseTab(0u64,0u64))
-    assert s.docs.len() == 1u64
-    assert s.docs[0u64].path == "b.md"
+    assert s.docs.len() == 2u64
+    assert s.docs[0u64].path == "b.md" && s.docs[1u64].path == "a.go"
+}
+
+test "a source tab and a preview tab of one file stay in step, and closing one keeps the other" {
+    let s = new_state()
+    show_doc(mut s, "notes.md", "# Title\n\nold\n")
+    show_doc_mode(mut s, "notes.md", "# Title\n\nold\n", true)
+    assert s.docs.len() == 2u64 && s.cur == 1u64
+    s.docs[1u64].view_mode = .Markdown
+    s.cur = 0u64
+    update(mut s, .Key(ui.KeyIn.Char { ch: 97u32 }, ui.Mods { cmd: true }))
+    update(mut s, .Typed("# New\n"))
+    assert s.docs[0u64].text == "# New\n"
+    assert s.docs[1u64].text == s.docs[0u64].text
+    assert s.docs[1u64].view_mode == .Markdown
+    assert s.docs[0u64].dirty && s.docs[1u64].dirty
+    assert unsaved_count(s) == 1u64 && lost_on_quit(s) == 1u64
+    // The preview copy has no work of its own to lose while the source keeps it.
+    update(mut s, .CloseTab(0u64,1u64))
+    assert s.docs.len() == 1u64 && s.docs[0u64].path == "notes.md" && s.docs[0u64].view_mode == .Source
+}
+
+test "a dirty copy of a file in a preview tab is reused for another file" {
+    let s = new_state()
+    show_doc(mut s, "notes.md", "# Notes\n")
+    show_doc_mode(mut s, "notes.md", "# Notes\n", true)
+    s.cur = 0u64
+    update(mut s, .Typed("x"))
+    assert s.docs[1u64].dirty && s.docs[1u64].preview
+    show_doc_mode(mut s, "other.md", "# Other\n", true)
+    assert s.docs.len() == 2u64 && s.docs[0u64].text == "x# Notes\n"
+    assert s.docs[1u64].path == "other.md" && s.docs[1u64].preview
 }

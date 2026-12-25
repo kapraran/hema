@@ -19,7 +19,7 @@ Zero Electron, zero LSPs, ~54 MB RAM. Named after Greek *αίμα* (*aíma*, blo
 - **Session**: reopens your last folder, tabs (untitled included), panes and window. Each folder keeps its own tabs.
 - **Navigation**: Goto Anything, Goto Symbol, Open Recent, breadcrumbs, zero-LSP Jump to Definition, nav history and command palette.
 - **Sidebar**: resizable folder tree, live watch, recent folders, new file/folder, rename, delete to Recycle Bin, copy path.
-- **Editing**: multiple cursors, box selection, code folding, indent guides, join lines, auto-pairs, bracket matching. Language, indentation and line ending from the status bar.
+- **Editing**: multiple cursors, box selection, code folding, indent guides, join lines, auto-pairs, bracket matching. The same file can open in several tabs, kept in sync, so Markdown source and preview update each other live. Language, indentation and line ending from the status bar.
 - **Search**: regex, whole word, case and in-selection; find and replace in files, with counts before writing.
 - **Git**: branch in the status bar, diff gutter markers (added / modified / deleted) and hunk navigation.
 - **Languages**: 30+, no LSP. Blood, Rust, Go, JS/TS/JSX/TSX, Python, C/C++, Java, C#, Swift, Kotlin, Zig, Dart, PHP, Ruby, Lua, Shell, PowerShell, Batch, SQL, GraphQL, Protobuf, HTML/XML/SVG/Vue/Svelte/Astro, CSS/SCSS/Less, JSON/JSONC, YAML/TOML/INI, Markdown, Diff, Dockerfile, Makefile, CMake, Terraform/HCL.

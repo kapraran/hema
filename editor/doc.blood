@@ -37,6 +37,8 @@ pub struct Doc {
     /// Cursors added with Ctrl+D.
     extra: Vec<Sel> = []
     dirty: bool = false
+    /// Its text changed and tabs of the same file have not caught up yet.
+    pending_sync: bool = false
     /// The file as last read or written.
     stamp: Stamp = Stamp {}
     /// The file changed on disk while this tab had unsaved edits.
@@ -367,6 +369,7 @@ fn patch_span_line(mut d: Doc, l0: u64) {
 /// Replace `[at, at+old_len)` with `ins`. The line index is patched, not rebuilt.
 fn apply(mut d: Doc, at: u64, old_len: u64, ins: str) {
     d.preview = false
+    d.pending_sync = true
     let l0 = line_of(d, at)
     let end = at + old_len
     let need = d.text.len() - old_len + ins.len()

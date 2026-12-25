@@ -66,11 +66,91 @@ fn moved(at: u64, head: u64, old_end: u64, new_end: u64) -> Option<u64> {
 fn adopt(mut s: State, k: u64, text: str) {
     swap_text(mut s, k, text)
     mark_saved(mut s.docs[k])
+    s.docs[k].pending_sync = false
+}
+
+/// Whether `d` is a text tab of `path`.
+fn same_text_file(d: Doc, path: str) -> bool {
+    path.len() > 0u64 && d.path == path && d.term == 0u64 && d.unopened.len() == 0u64 && !is_img_doc(d)
+}
+
+/// Bring every other text tab of `src`'s file in step with it. The common case, one tab of a
+/// file, costs one check per tab and no allocation.
+fn spread_from(mut s: State, src: u64) {
+    s.docs[src].pending_sync = false
+    if is_readonly_doc(s.docs[src]) || s.docs[src].path.len() == 0u64 { return }
+    let any = false
+    let k: u64 = 0
+    while k < s.docs.len() {
+        if k != src && same_text_file(s.docs[k], s.docs[src].path) { any = true; break }
+        k += 1u64
+    }
+    if !any { return }
+    let path = copy_str(s.docs[src].path)
+    k = 0u64
+    while k < s.docs.len() {
+        if k != src && same_text_file(s.docs[k], path) {
+            if s.docs[k].text != s.docs[src].text {
+                let text = copy_str(s.docs[src].text)
+                swap_text(mut s, k, text)
+            }
+            s.docs[k].pending_sync = false
+            s.docs[k].dirty = s.docs[src].dirty
+            if !s.docs[src].dirty { mark_saved(mut s.docs[k]) }
+            s.docs[k].conflict = s.docs[src].conflict
+            s.docs[k].gone = s.docs[src].gone
+            s.docs[k].stamp = s.docs[src].stamp
+            s.docs[k].blank = false
+        }
+        k += 1u64
+    }
+}
+
+/// Catch up the copies of every tab whose text was edited this message.
+fn spread_edited(mut s: State) {
+    let k: u64 = 0
+    while k < s.docs.len() {
+        if s.docs[k].pending_sync { spread_from(mut s, k) }
+        k += 1u64
+    }
+}
+
+/// The first other text tab of tab `c`'s file, or `NONE`.
+fn copy_of(s: State, c: u64) -> u64 {
+    let path = s.docs[c].path
+    if path.len() == 0u64 || is_readonly_doc(s.docs[c]) { return NONE }
+    let k: u64 = 0
+    while k < s.docs.len() {
+        if k != c && same_text_file(s.docs[k], path) { return k }
+        k += 1u64
+    }
+    NONE
+}
+
+/// A new tab of an already open file takes that tab's text and unsaved state, or gives it newer
+/// text read from disk, so both stay in step.
+fn link_copy(mut s: State, c: u64) {
+    s.docs[c].pending_sync = false
+    let other = copy_of(s, c)
+    if other == NONE { return }
+    if s.docs[other].dirty {
+        let text = copy_str(s.docs[other].text)
+        if s.docs[c].text != text { swap_text(mut s, c, text) }
+        s.docs[c].dirty = true
+        s.docs[c].conflict = s.docs[other].conflict
+        s.docs[c].gone = s.docs[other].gone
+        s.docs[c].stamp = s.docs[other].stamp
+        spread_from(mut s, other)
+    } else {
+        spread_from(mut s, c)
+    }
+    s.docs[c].pending_sync = false
 }
 
 /// Swap tab `k`'s text for `text`, keeping the caret and the view on the same content. Only the
 /// part that differs is replaced, so it is one undo step and lexing restarts no earlier than needed.
 fn swap_text(mut s: State, k: u64, text: str) {
+    let was_preview = s.docs[k].preview
     let head = shared_head(s.docs[k].text, text)
     let tail = shared_tail(s.docs[k].text, text, head)
     let old_end = s.docs[k].text.len() - tail
@@ -109,6 +189,7 @@ fn swap_text(mut s: State, k: u64, text: str) {
     }
     let last = s.docs[k].lines.len() - 1u64
     s.docs[k].top = std.f32.min(s.docs[k].top, last.to_f32() * lh)
+    s.docs[k].preview = was_preview
 }
 
 /// Re-read tab `k`. False when the file could not be read just now (it may be mid-write).
