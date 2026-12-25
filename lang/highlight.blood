@@ -68,7 +68,7 @@ namespace aima
 
 /// Cross-line lexer state. `syntax.Lexer` is 64 bytes; the Go and Markdown flags cover their
 /// tiny state machines. Copied per checkpoint, so one checkpoint every 64 lines is cheap.
-@derive(Copy) pub struct LexState {
+@derive(Copy, Eq) pub struct LexState {
     pub syn: syntax.Lexer
     pub go_block: bool = false
     pub go_raw: bool = false

@@ -23,22 +23,23 @@ fn paint_map(mut v: ui.View<Msg>, s: State, height: f32) {
     round_fill(mut v, 0.0, box_y, MAP_W - 6.0, page(s).to_f32() * MAP_ROW, 4.0, ink(mix(th.bg, th.fg, if on { 28u32 } else { 16u32 })))
     let code = ink(mix(th.bg, th.fg, 72u32))
     let note = ink(mix(th.bg, th.fg, 38u32))
+    let tab = s.docs[n].tab
+    let bytes: [u8] = s.docs[n].text
+    let nlines = s.docs[n].lines.len()
     let l = first
-    while l < s.docs[n].lines.len() {
+    while l < nlines {
         let y = (l - first).to_f32() * MAP_ROW
         if y > height { break }
         let a = s.docs[n].lines[l]
         let e = std.num.min(line_end(s.docs[n], l), a + 68u64)
         let i = a
-        let tab = s.docs[n].tab
-        let bytes: [u8] = s.docs[n].text
         let indent: u64 = 0
         while i < e && (bytes[i] == 9u8 || bytes[i] == 32u8) {
             indent += if bytes[i] == 9u8 { tab } else { 1u64 }
             i += 1u64
         }
         if i < e {
-            let c = s.docs[n].text.byte(i)
+            let c = bytes[i]
             fill(mut v, 6.0 + indent.to_f32(), y, (e - i).to_f32(), 2.0, if c == '/' || c == '#' { note } else { code })
         }
         l += 1u64

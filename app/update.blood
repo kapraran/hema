@@ -154,5 +154,7 @@ pub fn update(mut s: State, move msg: Msg) {
     }
     let c = s.cur
     let lh = line_h(s)
+    let want = page(s) + 2u64
     ensure_ckpts(mut s.docs[c], lh)
+    ensure_spans(mut s.docs[c], lh, want)
 }

@@ -5,38 +5,78 @@ namespace aima
 fn starts(t: str, at: u64, end: u64, p: str) -> bool { at + p.len() <= end && matches_at(t, at, p) }
 
 fn declares(t: str, a: u64, end: u64) -> bool {
+    let tb: [u8] = t
     let i = a
-    loop {
-        let before = i
-        for m in ["pub ", "priv ", "export ", "default ", "async ", "static ", "public ", "private ", "protected ", "abstract ", "final ", "pure ", "local "] {
-            if starts(t, i, end, m) { i += m.len() }
+    while i < end {
+        let c = tb[i]
+        let step: u64 = if c == 'p' {
+            if starts(t, i, end, "pub ") { 4u64 }
+            else if starts(t, i, end, "priv ") { 5u64 }
+            else if starts(t, i, end, "pure ") { 5u64 }
+            else if starts(t, i, end, "public ") { 7u64 }
+            else if starts(t, i, end, "private ") { 8u64 }
+            else if starts(t, i, end, "protected ") { 10u64 }
+            else { 0u64 }
+        } else if c == 'e' {
+            if starts(t, i, end, "export ") { 7u64 } else { 0u64 }
+        } else if c == 'd' {
+            if starts(t, i, end, "default ") { 8u64 } else { 0u64 }
+        } else if c == 'a' {
+            if starts(t, i, end, "async ") { 6u64 }
+            else if starts(t, i, end, "abstract ") { 9u64 }
+            else { 0u64 }
+        } else if c == 's' {
+            if starts(t, i, end, "static ") { 7u64 } else { 0u64 }
+        } else if c == 'f' {
+            if starts(t, i, end, "final ") { 6u64 } else { 0u64 }
+        } else if c == 'l' {
+            if starts(t, i, end, "local ") { 6u64 } else { 0u64 }
+        } else {
+            0u64
         }
-        if i == before { break }
+        if step == 0u64 { break }
+        i += step
     }
-    for k in ["fn ", "func ", "function ", "def ", "class ", "struct ", "enum ", "interface ", "type ", "trait ", "impl ", "effect ", "module ", "namespace ", "test "] {
-        if starts(t, i, end, k) { return true }
-    }
-    // `const name = (args) => ...`
-    if starts(t, i, end, "const ") {
-        while i + 1u64 < end {
-            if t.byte(i) == '=' && t.byte(i + 1u64) == '>' { return true }
-            i += 1u64
+    if i >= end { return false }
+    let c = tb[i]
+    if c == 'f' { return starts(t, i, end, "fn ") || starts(t, i, end, "func ") || starts(t, i, end, "function ") }
+    if c == 'c' {
+        if starts(t, i, end, "class ") { return true }
+        // `const name = (args) => ...`
+        if starts(t, i, end, "const ") {
+            let j = i + 6u64
+            while j + 1u64 < end {
+                if tb[j] == '=' && tb[j + 1u64] == '>' { return true }
+                j += 1u64
+            }
         }
+        return false
     }
+    if c == 't' { return starts(t, i, end, "type ") || starts(t, i, end, "trait ") || starts(t, i, end, "test ") }
+    if c == 's' { return starts(t, i, end, "struct ") }
+    if c == 'e' { return starts(t, i, end, "enum ") || starts(t, i, end, "effect ") }
+    if c == 'i' { return starts(t, i, end, "interface ") || starts(t, i, end, "impl ") }
+    if c == 'd' { return starts(t, i, end, "def ") }
+    if c == 'm' { return starts(t, i, end, "module ") }
+    if c == 'n' { return starts(t, i, end, "namespace ") }
     false
 }
 
 fn scan_symbols(d: Doc, mut out: Vec<Found>) {
+    let tb: [u8] = d.text
+    let nlines = d.lines.len()
+    let md = d.lang == .Markdown
     let l: u64 = 0
-    while l < d.lines.len() && out.len() < 5000u64 {
+    while l < nlines && out.len() < 5000u64 {
         let a = d.lines[l]
         let end = shown_end(d, l)
-        let i = indent_of(d, l)
-        let hit = if d.lang == .Markdown { i == a && i < end && d.text.byte(i) == '#' } else { declares(d.text, i, end) }
+        let i = a
+        while i < end && (tb[i] == 9u8 || tb[i] == 32u8) { i += 1u64 }
+        let hit = if md { i == a && i < end && tb[i] == '#' } else { i < end && declares(d.text, i, end) }
         if hit {
             let b = std.num.min(end, i + 80u64)
-            while b > i && b < end && is_cont(d.text.byte(b)) { b -= 1u64 }
-            out.push(Found { path: copy_str(""), line: l, label: copy_str(d.text[i..b]) })
+            while b > i && b < end && is_cont(tb[b]) { b -= 1u64 }
+            out.push(Found { path: "", line: l, label: copy_str(d.text[i..b]) })
         }
         l += 1u64
     }

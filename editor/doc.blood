@@ -22,6 +22,8 @@ const JOIN_MAX: u64 = 1048576
 pub struct Doc {
     path: str
     text: str
+    /// Scratch buffer swapped with `text` on edits so large files don't re-fault pages per keystroke.
+    spare: str = ""
     lang: Lang = .Plain
     lines: Vec<u64> = []
     ckpts: Vec<LexState> = []
@@ -54,6 +56,15 @@ pub struct Doc {
     unit: u64 = 0
     /// What `.editorconfig` says about this file.
     rules: Rules = Rules {}
+    /// Cached lexed spans for lines `[span_from, span_from + span_lines)`.
+    span_from: u64 = 0
+    span_lines: u64 = 0
+    span_tab: u64 = 0
+    span_lang: Lang = .Plain
+    span_offs: Vec<u64> = []
+    span_cols: Vec<u64> = []
+    span_states: Vec<LexState> = []
+    spans: Vec<TokSpan> = []
 }
 
 fn copy_str(a: str) -> str {
@@ -198,18 +209,120 @@ fn ensure_ckpts(mut d: Doc, line_h: f32) {
     }
 }
 
+/// Padding lines cached above and below the viewport so small scrolls hit the cache.
+const SPAN_PAD: u64 = 16
+
+/// Keep lexed spans and column widths cached for the visible lines.
+fn ensure_spans(mut d: Doc, line_h: f32, want: u64) {
+    if d.blank || d.lines.is_empty() { return }
+    if d.ckpts.is_empty() { ensure_ckpts(mut d, line_h) }
+    let first = (d.top / line_h).to_u64()
+    let total = d.lines.len()
+    if first >= total { return }
+    let need_end = std.num.min(first + want, total)
+    if d.span_lines > 0u64 && d.span_tab == d.tab && d.span_lang == d.lang && first >= d.span_from && need_end <= d.span_from + d.span_lines {
+        return
+    }
+    let lo = if first > SPAN_PAD { first - SPAN_PAD } else { 0u64 }
+    let hi = std.num.min(first + want + SPAN_PAD, total)
+    let k = std.num.min(lo / STRIDE, d.ckpts.len() - 1u64)
+    let st = d.ckpts[k]
+    let out: Vec<TokSpan> = []
+    let raw: Vec<syntax.Span> = []
+    let l = k * STRIDE
+    while l < lo && l < total {
+        out.clear()
+        lex_line(mut st, d.lang, d.text[d.lines[l]..shown_end(d, l)], mut out, mut raw)
+        l += 1u64
+    }
+    d.span_offs.clear()
+    d.span_cols.clear()
+    d.span_states.clear()
+    d.spans.clear()
+    let count = hi - lo
+    d.span_offs.reserve(count + 1u64)
+    d.span_cols.reserve(count)
+    d.span_states.reserve(count + 1u64)
+    while l < hi {
+        d.span_states.push(st)
+        d.span_offs.push(d.spans.len())
+        let a = d.lines[l]
+        let b = shown_end(d, l)
+        out.clear()
+        lex_line(mut st, d.lang, d.text[a..b], mut out, mut raw)
+        for sp in out { d.spans.push(sp) }
+        d.span_cols.push(column(d.text, a, b, d.tab))
+        l += 1u64
+    }
+    d.span_states.push(st)
+    d.span_offs.push(d.spans.len())
+    d.span_from = lo
+    d.span_lines = count
+    d.span_tab = d.tab
+    d.span_lang = d.lang
+}
+
+/// Update one cached line in place after a single-line edit. Falls back to invalidating the cache
+/// if the line's ending lexer state changed (e.g. opening a block comment).
+fn patch_span_line(mut d: Doc, l0: u64) {
+    if d.span_lines == 0u64 || d.span_tab != d.tab || d.span_lang != d.lang { return }
+    if l0 >= d.span_from + d.span_lines { return }
+    if l0 < d.span_from { d.span_lines = 0u64; return }
+    let idx = l0 - d.span_from
+    let st = d.span_states[idx]
+    let out: Vec<TokSpan> = []
+    let raw: Vec<syntax.Span> = []
+    let a = d.lines[l0]
+    let b = shown_end(d, l0)
+    lex_line(mut st, d.lang, d.text[a..b], mut out, mut raw)
+    if st != d.span_states[idx + 1u64] {
+        d.span_lines = 0u64
+        return
+    }
+    d.span_cols[idx] = column(d.text, a, b, d.tab)
+    let old_a = d.span_offs[idx]
+    let old_b = d.span_offs[idx + 1u64]
+    let old_n = old_b - old_a
+    let new_n = out.len()
+    if new_n == old_n {
+        let j: u64 = 0
+        while j < new_n {
+            d.spans[old_a + j] = out[j]
+            j += 1u64
+        }
+    } else {
+        let rebuilt: Vec<TokSpan> = []
+        rebuilt.reserve(d.spans.len() - old_n + new_n)
+        let j: u64 = 0
+        while j < old_a { rebuilt.push(d.spans[j]); j += 1u64 }
+        for sp in out { rebuilt.push(sp) }
+        j = old_b
+        while j < d.spans.len() { rebuilt.push(d.spans[j]); j += 1u64 }
+        d.spans = move rebuilt
+        let k = idx + 1u64
+        while k < d.span_offs.len() {
+            d.span_offs[k] = d.span_offs[k] - old_n + new_n
+            k += 1u64
+        }
+    }
+}
+
 // ---- editing ----------------------------------------------------------------
 
 /// Replace `[at, at+old_len)` with `ins`. The line index is patched, not rebuilt.
 fn apply(mut d: Doc, at: u64, old_len: u64, ins: str) {
     let l0 = line_of(d, at)
     let end = at + old_len
-    // Sized up front: one allocation and one copy of the text, however large it is.
-    let text = std.text.with_capacity(d.text.len() - old_len + ins.len())
-    text.push(d.text[0u64..at])
-    text.push(ins)
-    text.push(d.text[end..d.text.len()])
-    d.text = move text
+    let need = d.text.len() - old_len + ins.len()
+    // Reuse the spare buffer so repeated edits on large files avoid VirtualAlloc/page-fault churn.
+    std.text.clear(mut d.spare)
+    std.text.reserve(mut d.spare, need)
+    d.spare.push(d.text[0u64..at])
+    d.spare.push(ins)
+    d.spare.push(d.text[end..d.text.len()])
+    let prev = move d.text
+    d.text = move d.spare
+    d.spare = move prev
 
     let after = l0 + 1u64
     while after < d.lines.len() && d.lines[after] <= end { after += 1u64 }
@@ -232,6 +345,8 @@ fn apply(mut d: Doc, at: u64, old_len: u64, ins: str) {
             d.lines[i] = d.lines[i] - old_len + ins.len()
             i += 1u64
         }
+        if added == 0u64 { patch_span_line(mut d, l0) }
+        else if l0 < d.span_from + d.span_lines { d.span_lines = 0u64 }
     } else {
         let tail: Vec<u64> = []
         let i = after
@@ -246,6 +361,7 @@ fn apply(mut d: Doc, at: u64, old_len: u64, ins: str) {
             j += 1u64
         }
         for p in tail { d.lines.push(p) }
+        if l0 < d.span_from + d.span_lines { d.span_lines = 0u64 }
     }
 
     let keep = l0 / STRIDE + 1u64

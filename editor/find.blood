@@ -50,13 +50,23 @@ fn exact_case(q: str) -> bool {
 }
 
 fn found_at(t: str, at: u64, q: str, exact: bool) -> bool {
-    if at + q.len() > t.len() { return false }
+    let qn = q.len()
+    if at + qn > t.len() { return false }
+    let tb: [u8] = t
+    let qb: [u8] = q
     let j: u64 = 0
-    while j < q.len() {
-        let a = t.byte(at + j)
-        let b = q.byte(j)
-        if a != b && (exact || lower(a) != lower(b)) { return false }
-        j += 1u64
+    if exact {
+        while j < qn {
+            if tb[at + j] != qb[j] { return false }
+            j += 1u64
+        }
+    } else {
+        while j < qn {
+            let a = tb[at + j]
+            let b = qb[j]
+            if a != b && lower(a) != lower(b) { return false }
+            j += 1u64
+        }
     }
     true
 }
@@ -83,17 +93,32 @@ fn pivot(q: str) -> u64 {
 /// First match of `q` starting in `[from, to)`, or `t.len()` when there is none. `k` is
 /// `pivot(q)`.
 fn scan_from(t: str, from: u64, to: u64, q: str, exact: bool, k: u64) -> u64 {
+    let n = t.len()
+    let qn = q.len()
+    if qn == 0u64 || from >= to || from + qn > n { return n }
+    if exact {
+        let lim = std.num.min(to + qn - 1u64, n)
+        let at = std.bytes.find(t, from, lim, q)
+        return if at < to { at } else { n }
+    }
     let a = q.byte(k)
-    let b = if exact { a } else if a >= 'a' && a <= 'z' { a - 32u8 } else { a }
-    let end = std.num.min(to + k, t.len())
+    let b = if a >= 'a' && a <= 'z' { a - 32u8 } else { a }
+    let k2 = if k + 1u64 < qn { qn - 1u64 } else { 0u64 }
+    let g_lo = lower(q.byte(k2))
+    let g_hi = if g_lo >= 'a' && g_lo <= 'z' { g_lo - 32u8 } else { g_lo }
+    let tb: [u8] = t
+    let max_start = std.num.min(to, n - qn + 1u64)
+    let end = max_start + k
     let i = from + k
     while i < end {
         i = std.bytes.find_byte2(t, i, end, a, b)
         if i >= end { break }
-        if found_at(t, i - k, q, exact) { return i - k }
+        let at = i - k
+        let g = tb[at + k2]
+        if (g == g_lo || g == g_hi) && found_at(t, at, q, false) { return at }
         i += 1u64
     }
-    t.len()
+    n
 }
 
 /// Select the match at or after `from` (before it when `back`), wrapping once.
@@ -126,6 +151,48 @@ fn search(mut d: Doc, q: str, from: u64, back: bool) -> bool {
 const COUNT_MAX: u64 = 1000
 
 /// How many matches `q` has, and which of them starts at `at` (from 1; 0 when it is not reached).
+/// `origin` is where forward search started to find `at`, so empty gaps already proved match-free
+/// are skipped without rescanning the file.
+fn count_matches_from(t: str, q: str, at: u64, origin: u64) -> [u64; 2] {
+    let total: u64 = 0
+    let which: u64 = 0
+    let qn = q.len()
+    let n = t.len()
+    if qn == 0u64 { return [0u64, 0u64] }
+    let exact = exact_case(q)
+    let k = pivot(q)
+    if at < origin {
+        // Forward search wrapped: `[0, at)` and `[origin, n)` have no matches.
+        let i = at
+        while total < COUNT_MAX && i < origin {
+            i = scan_from(t, i, origin, q, exact, k)
+            if i >= origin { break }
+            total += 1u64
+            if i == at { which = total }
+            i += qn
+        }
+        return [total, which]
+    }
+    // Forward search found `at >= origin`: `[origin, at)` has no matches.
+    let i: u64 = 0
+    while total < COUNT_MAX && i < origin {
+        i = scan_from(t, i, origin, q, exact, k)
+        if i >= origin { break }
+        total += 1u64
+        if i == at { which = total }
+        i += qn
+    }
+    if i < at { i = at }
+    while total < COUNT_MAX && i < n {
+        i = scan_from(t, i, n, q, exact, k)
+        if i >= n { break }
+        total += 1u64
+        if i == at { which = total }
+        i += qn
+    }
+    [total, which]
+}
+
 fn count_matches(t: str, q: str, at: u64) -> [u64; 2] {
     let total: u64 = 0
     let which: u64 = 0

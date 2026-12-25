@@ -158,10 +158,13 @@ fn unwrap(s: State, slot: u64, col: u64) -> Sel {
 fn widest(s: State) -> u64 {
     let n = s.cur
     let first = (s.docs[n].top / line_h(s)).to_u64()
+    let stop = std.num.min(s.docs[n].lines.len(), first + page(s) + 1u64)
+    let cached = s.docs[n].span_lines > 0u64 && s.docs[n].span_tab == s.docs[n].tab && first >= s.docs[n].span_from && stop <= s.docs[n].span_from + s.docs[n].span_lines
     let most: u64 = 0
     let l = first
-    while l < s.docs[n].lines.len() && l < first + page(s) + 1u64 {
-        most = std.num.max(most, column(s.docs[n].text, s.docs[n].lines[l], shown_end(s.docs[n], l), s.docs[n].tab))
+    while l < stop {
+        let w = if cached { s.docs[n].span_cols[l - s.docs[n].span_from] } else { column(s.docs[n].text, s.docs[n].lines[l], shown_end(s.docs[n], l), s.docs[n].tab) }
+        most = std.num.max(most, w)
         l += 1u64
     }
     most

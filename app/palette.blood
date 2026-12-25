@@ -2,28 +2,83 @@ namespace aima
 
 // The prompt box: goto anything, commands, symbols, find, replace, save as.
 
-/// Subsequence match, ignoring case.
-fn fuzzy(name: str, q: str) -> bool {
-    let j: u64 = 0
+/// Lowercase ASCII copy of `q` for fast case-insensitive matching.
+fn lower_str(q: str) -> str {
+    let out = std.text.with_capacity(q.len())
+    let qb: [u8] = q
     let i: u64 = 0
-    while i < name.len() && j < q.len() {
-        if lower(name.byte(i)) == lower(q.byte(j)) { j += 1u64 }
+    while i < q.len() {
+        let c = qb[i]
+        if c >= 'A' && c <= 'Z' {
+            let b = c + 32u8
+            out.push(std.text.from_scalar(b.to_u32()))
+        } else {
+            let j = i + 1u64
+            while j < q.len() && !(qb[j] >= 'A' && qb[j] <= 'Z') { j += 1u64 }
+            out.push(q[i..j])
+            i = j
+            continue
+        }
         i += 1u64
     }
-    j == q.len()
+    out
+}
+
+/// Subsequence match against already-lowercased `ql` (non-empty), with first byte `(c0, u0)`.
+fn fuzzy_lo(name: str, ql: str, c0: u8, u0: u8) -> bool {
+    let nn = name.len()
+    let qn = ql.len()
+    if qn > nn { return false }
+    let i = std.bytes.find_byte2(name, 0u64, nn, c0, u0)
+    if i >= nn { return false }
+    if qn == 1u64 { return true }
+    let nb: [u8] = name
+    let qb: [u8] = ql
+    let j: u64 = 1
+    i += 1u64
+    while i < nn && j < qn {
+        if lower(nb[i]) == qb[j] { j += 1u64 }
+        i += 1u64
+    }
+    j == qn
+}
+
+/// Whether already-lowercased `ql` (non-empty) appears unbroken in `name`.
+fn contains_lo(name: str, ql: str, c0: u8, u0: u8) -> bool {
+    let nn = name.len()
+    let qn = ql.len()
+    if qn > nn { return false }
+    let nb: [u8] = name
+    let qb: [u8] = ql
+    let lim = nn - qn + 1u64
+    let i: u64 = 0
+    while i < lim {
+        i = std.bytes.find_byte2(name, i, lim, c0, u0)
+        if i >= lim { return false }
+        let j: u64 = 1
+        while j < qn && lower(nb[i + j]) == qb[j] { j += 1u64 }
+        if j == qn { return true }
+        i += 1u64
+    }
+    false
+}
+
+/// Subsequence match, ignoring case.
+fn fuzzy(name: str, q: str) -> bool {
+    if q.len() == 0u64 { return true }
+    let ql = lower_str(q)
+    let c0 = ql.byte(0u64)
+    let u0 = if c0 >= 'a' && c0 <= 'z' { c0 - 32u8 } else { c0 }
+    fuzzy_lo(name, ql, c0, u0)
 }
 
 /// Whether `q` appears unbroken in `name`, ignoring case.
 fn contains(name: str, q: str) -> bool {
-    if q.len() > name.len() { return false }
-    let i: u64 = 0
-    while i + q.len() <= name.len() {
-        let j: u64 = 0
-        while j < q.len() && lower(name.byte(i + j)) == lower(q.byte(j)) { j += 1u64 }
-        if j == q.len() { return true }
-        i += 1u64
-    }
-    false
+    if q.len() == 0u64 { return true }
+    let ql = lower_str(q)
+    let c0 = ql.byte(0u64)
+    let u0 = if c0 >= 'a' && c0 <= 'z' { c0 - 32u8 } else { c0 }
+    contains_lo(name, ql, c0, u0)
 }
 
 /// Lists are filled in two passes: names holding the query as typed, then looser matches.
@@ -60,34 +115,71 @@ fn refilter(mut s: State) {
     if s.mode == .Browse { browse_filter(mut s); return }
     s.hits.clear()
     s.hit = 0u64
+    let empty = s.query.len() == 0u64
     if s.mode == .Command {
-        for pass in 0..2u64 {
+        let total = ACTION_COUNT + THEME_COUNT
+        if empty {
             let k: u64 = 0
-            while k < ACTION_COUNT + THEME_COUNT {
-                if ranked(command_name(k), s.query, pass) { s.hits.push(k) }
-                k += 1u64
-            }
+            while k < total { s.hits.push(k); k += 1u64 }
+            preview(mut s)
+            return
         }
+        let ql = lower_str(s.query)
+        let c0 = ql.byte(0u64)
+        let u0 = if c0 >= 'a' && c0 <= 'z' { c0 - 32u8 } else { c0 }
+        let loose: Vec<u64> = []
+        let k: u64 = 0
+        while k < total {
+            let name = command_name(k)
+            if contains_lo(name, ql, c0, u0) { s.hits.push(k) }
+            else if fuzzy_lo(name, ql, c0, u0) { loose.push(k) }
+            k += 1u64
+        }
+        for id in loose { s.hits.push(id) }
         preview(mut s)
         return
     }
     if s.mode == .Symbol {
-        for pass in 0..2u64 {
+        let cap = std.num.min(s.symbols.len(), 200u64)
+        if empty {
             let k: u64 = 0
-            while k < s.symbols.len() && s.hits.len() < 200u64 {
-                if ranked(s.symbols[k].label, s.query, pass) { s.hits.push(k) }
-                k += 1u64
-            }
+            while k < cap { s.hits.push(k); k += 1u64 }
+            return
         }
+        let ql = lower_str(s.query)
+        let c0 = ql.byte(0u64)
+        let u0 = if c0 >= 'a' && c0 <= 'z' { c0 - 32u8 } else { c0 }
+        let loose: Vec<u64> = []
+        let k: u64 = 0
+        while k < s.symbols.len() && s.hits.len() < 200u64 {
+            let label = s.symbols[k].label
+            if contains_lo(label, ql, c0, u0) { s.hits.push(k) }
+            else if loose.len() < 200u64 && fuzzy_lo(label, ql, c0, u0) { loose.push(k) }
+            k += 1u64
+        }
+        let j: u64 = 0
+        while s.hits.len() < 200u64 && j < loose.len() { s.hits.push(loose[j]); j += 1u64 }
         return
     }
-    for pass in 0..2u64 {
+    if empty {
+        let cap = std.num.min(s.index.len(), PAL_MAX)
         let i: u64 = 0
-        while i < s.index.len() && s.hits.len() < PAL_MAX {
-            if ranked(s.index[i], s.query, pass) { s.hits.push(i) }
-            i += 1u64
-        }
+        while i < cap { s.hits.push(i); i += 1u64 }
+        return
     }
+    let ql = lower_str(s.query)
+    let c0 = ql.byte(0u64)
+    let u0 = if c0 >= 'a' && c0 <= 'z' { c0 - 32u8 } else { c0 }
+    let loose: Vec<u64> = []
+    let i: u64 = 0
+    while i < s.index.len() && s.hits.len() < PAL_MAX {
+        let path = s.index[i]
+        if contains_lo(path, ql, c0, u0) { s.hits.push(i) }
+        else if loose.len() < PAL_MAX && fuzzy_lo(path, ql, c0, u0) { loose.push(i) }
+        i += 1u64
+    }
+    let j: u64 = 0
+    while s.hits.len() < PAL_MAX && j < loose.len() { s.hits.push(loose[j]); j += 1u64 }
 }
 
 fn open_palette(mut s: State, mode: Mode) {
@@ -347,7 +439,9 @@ fn live_find(mut s: State) {
         s.matches = 0u64
     } else if search(mut s.docs[i], s.query, origin, false) {
         reveal(mut s)
-        count_found(mut s)
+        let n = count_matches_from(s.docs[i].text, s.query, sel_from(s.docs[i]), origin)
+        s.matches = n[0u64]
+        s.match_at = n[1u64]
     } else {
         // Nothing to count, so no second pass over the file.
         s.matches = 0u64
@@ -361,7 +455,16 @@ fn find_step(mut s: State, back: bool) {
     s.seeded = false
     if s.fresh && !back { s.fresh = false; return }
     s.fresh = false
-    if search(mut s.docs[i], s.query, from, back) { reveal(mut s); count_found(mut s) } else { s.matches = 0u64 }
+    if search(mut s.docs[i], s.query, from, back) {
+        reveal(mut s)
+        if !back {
+            let n = count_matches_from(s.docs[i].text, s.query, sel_from(s.docs[i]), from)
+            s.matches = n[0u64]
+            s.match_at = n[1u64]
+        } else {
+            count_found(mut s)
+        }
+    } else { s.matches = 0u64 }
 }
 
 /// F3 and Shift+F3: the next match of what was last looked for, whatever box is open.
