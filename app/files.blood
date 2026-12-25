@@ -61,6 +61,10 @@ fn open_path_mode(mut s: State, named: str, preview: bool) needs { std.sys.Fs, s
             open_unopened(mut s, path, preview, "File is over 64 MB (${format_bytes(st.len)}) and cannot be opened in Hema", st.len, st_stamp)
             return
         }
+        if is_raster_image(path) {
+            open_image_mode(mut s, path, preview, st.len, st_stamp, timer)
+            return
+        }
         let text = std.sys.Fs.read_text(path)?
         if text.len() > MAX_FILE {
             open_unopened(mut s, path, preview, "File is over 64 MB (${format_bytes(text.len())}) and cannot be opened in Hema", text.len(), st_stamp)
@@ -175,7 +179,7 @@ fn write_doc(mut s: State, i: u64) needs { std.sys.Fs, std.sys.Env } {
 
 fn save(mut s: State) needs { std.sys.Fs, std.sys.Env } {
     let i = s.cur
-    if s.docs[i].unopened.len() > 0u64 { return }
+    if is_readonly_doc(s.docs[i]) { return }
     if s.docs[i].path.len() == 0u64 { open_save_as(mut s); return }
     // Someone else's change is only written over on a second press.
     let now = stamp_of(s.docs[i].path)
@@ -315,7 +319,7 @@ fn load_start(mut s: State) needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.
     if wrong.len() > 0u64 { s.note = move wrong }
     let c = s.cur
     let lh = line_h(s)
-    if s.docs[c].unopened.len() == 0u64 {
+    if !is_readonly_doc(s.docs[c]) {
         ensure_ckpts(mut s.docs[c], lh)
         if s.settings.git_gutter && s.branch.len() > 0u64 && !s.docs[c].blank && !s.docs[c].git_loaded { load_git_head(mut s.docs[c]) }
     }
@@ -390,7 +394,7 @@ fn perform(mut s: State, mut cmds: ui.Cmds<Msg>, host: u64) needs { std.sys.Fs, 
             s.open_preview = false
             open_path_mode(mut s, p, prev)
             let c = s.cur
-            if s.goto_line > 0u64 && s.docs[c].path == s.open_next && s.docs[c].unopened.len() == 0u64 { let l = s.goto_line - 1u64; jump(mut s, l) }
+            if s.goto_line > 0u64 && s.docs[c].path == s.open_next && !is_readonly_doc(s.docs[c]) { let l = s.goto_line - 1u64; jump(mut s, l) }
             s.goto_line = 0u64
         }
         .Search => search_files(mut s)
@@ -404,7 +408,7 @@ fn perform(mut s: State, mut cmds: ui.Cmds<Msg>, host: u64) needs { std.sys.Fs, 
         }
         .Settings => open_settings(mut s)
         .Copy | .Cut => {
-            if s.docs[i].unopened.len() == 0u64 {
+            if !is_readonly_doc(s.docs[i]) {
                 let rs = taken(s.docs[i])
                 if !rs.is_empty() && ui.engine.host_clipboard_write(host, taken_text(s.docs[i], rs)) && want == .Cut {
                     splice(mut s.docs[i], rs, "")
@@ -415,7 +419,7 @@ fn perform(mut s: State, mut cmds: ui.Cmds<Msg>, host: u64) needs { std.sys.Fs, 
         .Paste => {
             if ui.engine.host_clipboard_read(host) is .Some(t) {
                 if s.mode == .Edit {
-                    if s.docs[i].unopened.len() == 0u64 { paste(mut s.docs[i], t); reveal(mut s) }
+                    if !is_readonly_doc(s.docs[i]) { paste(mut s.docs[i], t); reveal(mut s) }
                 } else { type_query(mut s, t) }
                 // A pasted path ending in a slash walks into it.
                 if s.request == .ListDir { s.request = .Nothing; read_entries(mut s); refilter(mut s) }
@@ -423,11 +427,12 @@ fn perform(mut s: State, mut cmds: ui.Cmds<Msg>, host: u64) needs { std.sys.Fs, 
         }
         .Quit => cmds.quit()
     }
+    flush_images(mut s, host)
     // A click on a panel or menu takes the keyboard with it; hand it back to the editor.
     if s.refocus { s.refocus = false; focus_editor(mut cmds) }
     let c = s.cur
     let lh = line_h(s)
-    if s.docs[c].unopened.len() == 0u64 {
+    if !is_readonly_doc(s.docs[c]) {
         ensure_ckpts(mut s.docs[c], lh)
         if s.settings.git_gutter && s.branch.len() > 0u64 && !s.docs[c].blank && !s.docs[c].git_loaded { load_git_head(mut s.docs[c]) }
     }

@@ -64,11 +64,14 @@ pub fn update(mut s: State, move msg: Msg) {
         .Typed(t) => {
             close_menu(mut s)
             if s.mode != .Edit { type_query(mut s, t) }
-            else if s.docs[i].unopened.len() == 0u64 { s.armed = 0u64; type_text_paired(mut s.docs[i], t, s.settings.auto_pairs); reveal(mut s) }
+            else if !is_readonly_doc(s.docs[i]) { s.armed = 0u64; type_text_paired(mut s.docs[i], t, s.settings.auto_pairs); reveal(mut s) }
         }
         .Key(k, m) => key_press(mut s, k, m)
         .Wheel(dy) => { let y = s.docs[i].top + dy; scroll_to(mut s, y) }
-        .Zoom(step) => { let to = s.size + step; zoom_to(mut s, to) }
+        .Zoom(step) => {
+            if is_img_doc(s.docs[i]) { zoom_image(mut s, step) }
+            else { let to = s.size + step; zoom_to(mut s, to) }
+        }
         .HScroll(dx) => scroll_sideways(mut s, dx)
         .Click(l, col, shift, clicks) => {
             close_palette(mut s)

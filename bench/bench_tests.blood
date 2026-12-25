@@ -231,6 +231,50 @@ pub fn bench_open_tab(mut b: std.perf.Bencher) -> u64 {
     acc
 }
 
+/// Full frame drawing an open raster image tab.
+pub fn bench_frame_image(mut b: std.perf.Bencher) -> u64 {
+    let s = new_state()
+    s.docs[0u64] = new_doc("photo.png", copy_str(""))
+    s.docs[0u64].img_w = 1920u32
+    s.docs[0u64].img_h = 1080u32
+    s.docs[0u64].img_fmt = .Png
+    s.docs[0u64].img_id = ui.ImageId { raw: 1u32 }
+    s.docs[0u64].size_bytes = 245760u64
+    let w = ui.Scene.open<Msg>(8192, 1200.0, 760.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let acc: u64 = 0
+    while b.step() {
+        w.invalidate()
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+        acc += 1u64
+    }
+    acc
+}
+
+/// Single-pass PNG decode of a 512×512 RGBA image via `load_image_bytes`.
+pub fn bench_decode_png_512(mut b: std.perf.Bencher) -> u64 {
+    let px: Vec<u8> = []
+    px.reserve(512u64 * 512u64 * 4u64)
+    let i: u64 = 0
+    while i < 512u64 * 512u64 {
+        px.push((i & 255u64).to_u8())
+        px.push(((i >> 8u64) & 255u64).to_u8())
+        px.push(64u8)
+        px.push(255u8)
+        i += 1u64
+    }
+    let png = try { image.png_encode(image.Image { w: 512u32, h: 512u32, pixels: move px })? } catch { image.Error.Malformed | image.Error.Unsupported | image.Error.PixelLimit { .. } => [] }
+    let d = new_doc("bench.png", copy_str(""))
+    let acc: u64 = 0
+    while b.step() {
+        let _ = load_image_bytes(mut d, png.view_of(), png.len(), Stamp {})
+        acc += d.img_rgba.len()
+        d.img_rgba = []
+    }
+    acc
+}
+
 // ---- agentic CLI benchmarks -------------------------------------------------
 
 pub fn bench_cli_outline_5mb(mut b: std.perf.Bencher) -> u64 {

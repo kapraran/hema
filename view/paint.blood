@@ -14,6 +14,18 @@ const GLYPH_MENU: str = "\u{E700}"
 const GLYPH_CLOSE: str = "\u{E8BB}"
 const GLYPH_RIGHT: str = "\u{E76C}"
 const GLYPH_DOWN: str = "\u{E70D}"
+const GLYPH_FOLDER: str = "\u{E8B7}"
+const GLYPH_FOLDER_OPEN: str = "\u{E838}"
+const GLYPH_CODE: str = "\u{E943}"
+const GLYPH_DOC: str = "\u{E8A5}"
+const GLYPH_PAGE: str = "\u{E7C3}"
+const GLYPH_CONFIG: str = "\u{E713}"
+const GLYPH_TERM: str = "\u{E756}"
+const GLYPH_IMAGE: str = "\u{EB9F}"
+const GLYPH_PKG: str = "\u{E7B8}"
+const GLYPH_WEB: str = "\u{E774}"
+const GLYPH_STYLE: str = "\u{E790}"
+const GLYPH_LOCK: str = "\u{E72E}"
 
 fn ink(rgb: u32) -> ui.Color { ui.Color.from_rgb(rgb, 1.0) }
 fn tint(rgb: u32, alpha: f32) -> ui.Color { ui.Color.from_rgb(rgb, alpha) }
@@ -78,7 +90,7 @@ fn is_binary(name: str) -> bool {
 }
 
 fn is_image(name: str) -> bool {
-    for e in [".png", ".jpg", ".jpeg", ".gif", ".bmp", ".ico", ".webp"] {
+    for e in [".png", ".jpg", ".jpeg", ".gif", ".bmp", ".ico", ".webp", ".qoi", ".ppm"] {
         if has_ext(name, e) { return true }
     }
     false

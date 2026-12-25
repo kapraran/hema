@@ -1,0 +1,94 @@
+namespace hema
+
+fn test_sample_image(w: u32, h: u32) -> image.Image {
+    let pixels: Vec<u8> = []
+    let n = w.to_u64() * h.to_u64()
+    let i: u64 = 0
+    while i < n {
+        pixels.push(200u8)
+        pixels.push(40u8)
+        pixels.push(60u8)
+        pixels.push(255u8)
+        i += 1u64
+    }
+    image.Image { w, h, pixels: move pixels }
+}
+
+test "is_raster_image matches supported image extensions" {
+    assert(is_raster_image("photo.png"))
+    assert(is_raster_image("dir/PHOTO.JPG"))
+    assert(is_raster_image("a.jpeg"))
+    assert(is_raster_image("anim.gif"))
+    assert(is_raster_image("sprite.webp"))
+    assert(is_raster_image("icon.bmp"))
+    assert(is_raster_image("tex.qoi"))
+    assert(is_raster_image("raw.ppm"))
+    assert(!is_raster_image("assets/hema.ico"))
+    assert(!is_raster_image("main.blood"))
+    assert(!is_raster_image("README.md"))
+}
+
+test "load_image_bytes decodes PNG, QOI, and PPM" {
+    let src = test_sample_image(4u32, 3u32)
+    let png = try { image.png_encode(src)? } catch { image.Error.Malformed | image.Error.Unsupported | image.Error.PixelLimit { .. } => [] }
+    assert(png.len() > 0u64)
+    let d = new_doc("a.png", copy_str(""))
+    let err = load_image_bytes(mut d, png.view_of(), png.len(), Stamp { len: png.len(), ns: 1 })
+    assert(err == "")
+    assert(is_img_doc(d))
+    assert(is_readonly_doc(d))
+    assert(d.img_w == 4u32 && d.img_h == 3u32)
+    assert(d.img_fmt == .Png)
+    assert(d.img_rgba.len() == 48u64)
+
+    let qoi = try { image.qoi_encode(test_sample_image(2u32, 2u32))? } catch { image.Error.Malformed | image.Error.Unsupported | image.Error.PixelLimit { .. } => [] }
+    assert(qoi.len() > 0u64)
+    let dq = new_doc("a.qoi", copy_str(""))
+    assert(load_image_bytes(mut dq, qoi.view_of(), qoi.len(), Stamp {}) == "")
+    assert(dq.img_fmt == .Qoi)
+    assert(dq.img_w == 2u32 && dq.img_h == 2u32)
+
+    let ppm = try { image.ppm_encode(test_sample_image(3u32, 2u32))? } catch { image.Error.Malformed | image.Error.Unsupported | image.Error.PixelLimit { .. } => [] }
+    assert(ppm.len() > 0u64)
+    let dp = new_doc("a.ppm", copy_str(""))
+    assert(load_image_bytes(mut dp, ppm.view_of(), ppm.len(), Stamp {}) == "")
+    assert(dp.img_fmt == .Ppm)
+    assert(dp.img_w == 3u32 && dp.img_h == 2u32)
+}
+
+test "load_image_bytes rejects malformed image data" {
+    let bad: Vec<u8> = [0x89u8, 0x50u8, 0x4eu8, 0x47u8, 0u8, 0u8]
+    let d = new_doc("broken.png", copy_str(""))
+    let err = load_image_bytes(mut d, bad.view_of(), bad.len(), Stamp {})
+    assert(err.len() > 0u64)
+    assert(!is_img_doc(d))
+}
+
+test "image tab zoom, read-only guard, and GPU texture retirement" {
+    // Small image does not upscale past 100%; large image scales down to fit.
+    assert(image_fit_scale(64u32, 64u32, 800.0, 600.0) == 1.0)
+    let big = image_fit_scale(4000u32, 2000u32, 848.0, 648.0)
+    assert(big > 0.19 && big < 0.21)
+
+    let s = new_state()
+    s.docs[0u64] = new_doc("pic.png", copy_str(""))
+    s.docs[0u64].img_w = 100u32
+    s.docs[0u64].img_h = 100u32
+    s.docs[0u64].img_id = ui.ImageId { raw: 7u32 }
+
+    // Typing into an image tab is ignored.
+    update(mut s, .Typed(copy_str("hello")))
+    assert(s.docs[0u64].text == "")
+    assert(!s.docs[0u64].dirty)
+
+    // Zoom in and reset.
+    update(mut s, .Zoom(1.0))
+    assert(s.docs[0u64].img_zoom > 1.0)
+    reset_image_zoom(mut s)
+    assert(s.docs[0u64].img_zoom == 0.0)
+
+    // Closing retires the GPU texture handle.
+    close_tab(mut s, 0u64)
+    assert(s.retire_images.len() == 1u64)
+    assert(s.retire_images[0u64].raw == 7u32)
+}

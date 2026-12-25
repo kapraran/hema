@@ -273,6 +273,8 @@ pub struct State {
     /// Split panes (empty = single-pane mode; 2-3 entries when split).
     panes: Vec<Pane> = []
     pane: u64 = 0
+    /// GPU image handles queued for release on the next `perform` pass.
+    retire_images: Vec<ui.ImageId> = []
 }
 
 pub fn new_state() -> State {

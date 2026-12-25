@@ -113,6 +113,7 @@ fn swap_text(mut s: State, k: u64, text: str) {
 
 /// Re-read tab `k`. False when the file could not be read just now (it may be mid-write).
 fn read_again(mut s: State, k: u64, now: Stamp) -> bool needs { std.sys.Fs } {
+    if is_img_doc(s.docs[k]) { return reload_image(mut s, k, now) }
     if now.len > MAX_FILE { s.note = copy_str("file on disk is over 64 MB"); s.docs[k].stamp = now; return false }
     let path = copy_str(s.docs[k].path)
     try {

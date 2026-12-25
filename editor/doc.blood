@@ -44,8 +44,18 @@ pub struct Doc {
     blank: bool = false
     /// Non-empty when the file could not be opened as text (binary, too large, IO error).
     unopened: str = ""
-    /// File size in bytes when known (shown on unopenable placeholder tabs).
+    /// File size in bytes when known (shown on unopenable and image tabs).
     size_bytes: u64 = 0
+    /// Read-only raster image state (`img_w > 0 && img_h > 0` when this tab shows an image).
+    img_id: ui.ImageId = ui.ImageId.none()
+    img_w: u32 = 0
+    img_h: u32 = 0
+    img_fmt: image.Format = .Png
+    img_alpha: bool = false
+    /// Decoded RGBA8 pixels waiting to be uploaded to the GPU; freed immediately after upload.
+    img_rgba: Vec<u8> = []
+    /// Explicit display scale (`0.0` = auto-fit to pane, `> 0.0` = zoom multiplier).
+    img_zoom: f32 = 0.0
     /// Opened by a single click in the sidebar; replaced on the next preview click, pinned on edit.
     preview: bool = false
     undo: Vec<Change> = []
@@ -107,6 +117,10 @@ fn blank_doc() -> Doc {
     d.blank = true
     d
 }
+
+fn is_img_doc(d: Doc) -> bool { d.img_w > 0u32 && d.img_h > 0u32 }
+
+fn is_readonly_doc(d: Doc) -> bool { d.unopened.len() > 0u64 || is_img_doc(d) }
 
 // ---- characters -------------------------------------------------------------
 

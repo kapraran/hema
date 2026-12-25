@@ -15,7 +15,7 @@ fn map_first(s: State, height: f32) -> u64 {
 fn paint_map(mut v: ui.View<Msg>, s: State, height: f32) {
     let th = theme(s.theme)
     let n = s.cur
-    if s.docs[n].blank || s.docs[n].unopened.len() > 0u64 { return }
+    if s.docs[n].blank || is_readonly_doc(s.docs[n]) { return }
     let first = map_first(s, height)
     let view_first = (s.docs[n].top / line_h(s)).to_u64()
     let box_y = view_first.to_f32() * MAP_ROW - first.to_f32() * MAP_ROW

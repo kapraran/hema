@@ -1,0 +1,165 @@
+namespace hema
+
+// Read-only raster image tabs: pure glue over Blood's `image` package and `ui.WindowHost`.
+
+/// Formats decoded natively by `pkg/image`.
+fn is_raster_image(name: str) -> bool {
+    for e in [".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp", ".qoi", ".ppm"] {
+        if has_ext(name, e) { return true }
+    }
+    false
+}
+
+fn image_format_name(f: image.Format) -> str {
+    match f {
+        .Png => "PNG"
+        .Jpeg => "JPEG"
+        .Gif => "GIF"
+        .Webp => "WebP"
+        .Bmp => "BMP"
+        .Qoi => "QOI"
+        .Ppm => "PPM"
+    }
+}
+
+/// Queue a tab's GPU texture for release on the next `perform` pass.
+fn retire_doc_image(mut s: State, d: Doc) {
+    if !d.img_id.is_none() { s.retire_images.push(d.img_id) }
+}
+
+/// Single-pass decode of `bytes` directly into `d` (`image.decode_into` parses headers once and
+/// exact-sizes the RGBA8 buffer). Returns an empty string on success or an error reason.
+fn load_image_bytes(mut d: Doc, bytes: [u8], size: u64, stamp: Stamp) -> str {
+    let caps = image.Caps.default()
+    let pixels: Vec<u8> = []
+    try {
+        let hdr = image.decode_into(bytes, caps, mut pixels)?
+        d.unopened = copy_str("")
+        d.img_w = hdr.w
+        d.img_h = hdr.h
+        d.img_fmt = hdr.format
+        d.img_alpha = hdr.has_alpha
+        d.img_rgba = move pixels
+        d.size_bytes = size
+        d.stamp = stamp
+        copy_str("")
+    } catch {
+        image.Error.PixelLimit { w, h } => "Image is too large (${w}×${h}, max 32 MP)"
+        image.Error.Malformed => copy_str("Image file is malformed and cannot be decoded")
+        image.Error.Unsupported => copy_str("Image variant is not supported")
+    }
+}
+
+/// Open a raster image file as a read-only image tab; falls back to an unopened tab on error.
+fn open_image_mode(mut s: State, path: str, preview: bool, size: u64, stamp: Stamp, timer: std.time.Timer) needs { std.sys.Fs, std.sys.Clock } {
+    try {
+        let bytes = std.sys.Fs.read(path)?
+        let caps = image.Caps.default()
+        let pixels: Vec<u8> = []
+        let hdr = try {
+            image.decode_into(bytes.view_of(), caps, mut pixels)?
+        } catch {
+            image.Error.PixelLimit { w, h } => {
+                open_unopened(mut s, path, preview, "Image is too large (${w}×${h}, max 32 MP)", size, stamp)
+                return
+            }
+            image.Error.Malformed => {
+                open_unopened(mut s, path, preview, "Image file is malformed and cannot be decoded", size, stamp)
+                return
+            }
+            image.Error.Unsupported => {
+                open_unopened(mut s, path, preview, "Image variant is not supported", size, stamp)
+                return
+            }
+        }
+        show_doc_mode(mut s, path, copy_str(""), preview)
+        let c = s.cur
+        s.docs[c].img_w = hdr.w
+        s.docs[c].img_h = hdr.h
+        s.docs[c].img_fmt = hdr.format
+        s.docs[c].img_alpha = hdr.has_alpha
+        s.docs[c].img_rgba = move pixels
+        s.docs[c].img_zoom = 0.0
+        s.docs[c].size_bytes = size
+        s.docs[c].stamp = stamp
+        let us = timer.elapsed_ns() / 1000u64
+        s.note = "opened in ${us / 1000u64}.${us % 1000u64 / 100u64} ms"
+    } catch {
+        std.sys.IoError { .. } => {
+            open_unopened(mut s, path, preview, "Cannot read file (missing or permission denied)", size, stamp)
+        }
+    }
+}
+
+/// Re-decode an open image tab from disk, preserving its GPU slot so `flush_images` updates it in place.
+fn reload_image(mut s: State, k: u64, now: Stamp) -> bool needs { std.sys.Fs } {
+    if now.len > MAX_FILE { s.note = copy_str("file on disk is over 64 MB"); s.docs[k].stamp = now; return false }
+    let path = copy_str(s.docs[k].path)
+    try {
+        let bytes = std.sys.Fs.read(path)?
+        let err = load_image_bytes(mut s.docs[k], bytes.view_of(), now.len, now)
+        if err.len() > 0u64 {
+            s.docs[k].stamp = now
+            s.note = err
+            return false
+        }
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+}
+
+/// Release retired GPU textures and upload any newly decoded image tabs, freeing CPU pixels right away.
+fn flush_images(mut s: State, host: u64) needs { ui.WindowHost } {
+    if host == 0u64 { return }
+    let r: u64 = 0
+    while r < s.retire_images.len() {
+        let id = s.retire_images[r]
+        if !id.is_none() && !id.is_external() {
+            let _ = ui.WindowHost.release_image(host, id.raw.to_u64())
+        }
+        r += 1u64
+    }
+    s.retire_images.clear()
+    let k: u64 = 0
+    while k < s.docs.len() {
+        if is_img_doc(s.docs[k]) && !s.docs[k].img_rgba.is_empty() {
+            let raw = ui.WindowHost.image(
+                host,
+                s.docs[k].img_id.raw.to_u64(),
+                s.docs[k].img_rgba.view_of(),
+                s.docs[k].img_w.to_u64(),
+                s.docs[k].img_h.to_u64(),
+            ).to_u32()
+            s.docs[k].img_id = ui.ImageId { raw }
+            // Drop the buffer (not `.clear()`) so decoded RGBA8 RAM is released immediately.
+            s.docs[k].img_rgba = []
+        }
+        k += 1u64
+    }
+}
+
+/// Fit-to-pane scale, never upscaling past 100% by default.
+fn image_fit_scale(iw: u32, ih: u32, wide: f32, tall: f32) -> f32 {
+    if iw == 0u32 || ih == 0u32 { return 1.0 }
+    let avail_w = std.f32.max(wide - 48.0, 32.0)
+    let avail_h = std.f32.max(tall - 48.0, 32.0)
+    let sx = avail_w / iw.to_f32()
+    let sy = avail_h / ih.to_f32()
+    std.f32.min(1.0, std.f32.min(sx, sy))
+}
+
+fn image_scale(d: Doc, wide: f32, tall: f32) -> f32 {
+    if d.img_zoom > 0.0 { d.img_zoom } else { image_fit_scale(d.img_w, d.img_h, wide, tall) }
+}
+
+fn zoom_image(mut s: State, step: f32) {
+    let i = s.cur
+    let cur = image_scale(s.docs[i], pane_w(s), code_h(s))
+    let next = if step > 0.0 { cur * 1.25 } else { cur / 1.25 }
+    s.docs[i].img_zoom = std.f32.min(std.f32.max(next, 0.05), 16.0)
+}
+
+fn reset_image_zoom(mut s: State) {
+    s.docs[s.cur].img_zoom = 0.0
+}

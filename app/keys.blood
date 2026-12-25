@@ -15,15 +15,24 @@ fn command(mut s: State, key: ui.KeyIn, shift: bool) {
             // a97 b98 c99 d100 f102 g103 l108 n110 o111 p112 q113 s115 v118 w119 x120 y121 z122
             if c == 97u32 { s.docs[i].anchor = 0u64; let n = s.docs[i].text.len(); s.docs[i].caret = n }
             else if c == 98u32 { toggle_sidebar(mut s) }
-            else if c == 61u32 || c == 43u32 { let to = s.size + 1.0; zoom_to(mut s, to) }
-            else if c == 45u32 { let to = s.size - 1.0; zoom_to(mut s, to) }
-            else if c == 48u32 { zoom_to(mut s, 13.0) }
+            else if c == 61u32 || c == 43u32 {
+                if is_img_doc(s.docs[i]) { zoom_image(mut s, 1.0) }
+                else { let to = s.size + 1.0; zoom_to(mut s, to) }
+            }
+            else if c == 45u32 {
+                if is_img_doc(s.docs[i]) { zoom_image(mut s, -1.0) }
+                else { let to = s.size - 1.0; zoom_to(mut s, to) }
+            }
+            else if c == 48u32 {
+                if is_img_doc(s.docs[i]) { reset_image_zoom(mut s) }
+                else { zoom_to(mut s, 13.0) }
+            }
             else if c == 99u32 { s.request = .Copy }
             else if c == 120u32 { s.request = .Cut }
             else if c == 118u32 { s.request = .Paste }
-            else if c == 100u32 && shift { duplicate(mut s.docs[i]); reveal(mut s) }
-            else if c == 100u32 { add_next(mut s.docs[i]); reveal(mut s) }
-            else if c == 106u32 { join_lines(mut s.docs[i]); reveal(mut s) }
+            else if c == 100u32 && shift { if !is_readonly_doc(s.docs[i]) { duplicate(mut s.docs[i]); reveal(mut s) } }
+            else if c == 100u32 { if !is_readonly_doc(s.docs[i]) { add_next(mut s.docs[i]); reveal(mut s) } }
+            else if c == 106u32 { if !is_readonly_doc(s.docs[i]) { join_lines(mut s.docs[i]); reveal(mut s) } }
             else if c == 116u32 && shift { reopen_closed(mut s) }
             else if (c == 91u32 || c == 123u32) && shift { let cl = line_of(s.docs[i], s.docs[i].caret); let _ = fold_line(mut s.docs[i], cl); reveal(mut s) }
             else if (c == 93u32 || c == 125u32) && shift { let cl = line_of(s.docs[i], s.docs[i].caret); let _ = unfold_line(mut s.docs[i], cl); reveal(mut s) }
@@ -37,10 +46,11 @@ fn command(mut s: State, key: ui.KeyIn, shift: bool) {
             else if c == 114u32 { open_palette(mut s, .Symbol) }
             else if c == 102u32 && shift { open_palette(mut s, .Search) }
             else if c == 47u32 {
+                if is_readonly_doc(s.docs[i]) { return }
                 if toggle_comment(mut s.docs[i]) { reveal(mut s) }
                 else { s.note = copy_str("no line comments for this file type") }
             }
-            else if c == 115u32 && shift { open_save_as(mut s) }
+            else if c == 115u32 && shift { if !is_readonly_doc(s.docs[i]) { open_save_as(mut s) } }
             else if c == 108u32 { select_line(mut s.docs[i]) }
             else if c == 102u32 { open_palette(mut s, .Find) }
             else if c == 112u32 && shift { open_palette(mut s, .Command) }
@@ -56,8 +66,8 @@ fn command(mut s: State, key: ui.KeyIn, shift: bool) {
                 } else { close_tab(mut s, i) }
             }
             else if c == 115u32 { s.request = .Save }
-            else if c == 122u32 && !shift { undo(mut s.docs[i]); reveal(mut s) }
-            else if c == 122u32 || c == 121u32 { redo(mut s.docs[i]); reveal(mut s) }
+            else if c == 122u32 && !shift { if !is_readonly_doc(s.docs[i]) { undo(mut s.docs[i]); reveal(mut s) } }
+            else if c == 122u32 || c == 121u32 { if !is_readonly_doc(s.docs[i]) { redo(mut s.docs[i]); reveal(mut s) } }
             else if c == 113u32 { request_quit(mut s) }
         }
         .Tab => {
@@ -77,15 +87,15 @@ fn command(mut s: State, key: ui.KeyIn, shift: bool) {
         .Left => move_all(mut s, .WordLeft, shift)
         .Right => move_all(mut s, .WordRight, shift)
         .Up => {
-            if shift { move_lines(mut s.docs[i], false); reveal(mut s) }
+            if shift { if !is_readonly_doc(s.docs[i]) { move_lines(mut s.docs[i], false); reveal(mut s) } }
             else { let y = s.docs[i].top - line_h(s); scroll_to(mut s, y) }
         }
         .Down => {
-            if shift { move_lines(mut s.docs[i], true); reveal(mut s) }
+            if shift { if !is_readonly_doc(s.docs[i]) { move_lines(mut s.docs[i], true); reveal(mut s) } }
             else { let y = s.docs[i].top + line_h(s); scroll_to(mut s, y) }
         }
-        .Backspace => { delete_word(mut s.docs[i], true); reveal(mut s) }
-        .Delete => { delete_word(mut s.docs[i], false); reveal(mut s) }
+        .Backspace => { if !is_readonly_doc(s.docs[i]) { delete_word(mut s.docs[i], true); reveal(mut s) } }
+        .Delete => { if !is_readonly_doc(s.docs[i]) { delete_word(mut s.docs[i], false); reveal(mut s) } }
         .Home => move_all(mut s, .Top, shift)
         .End => move_all(mut s, .Bottom, shift)
         _ => return
@@ -213,7 +223,7 @@ fn key_press(mut s: State, key: ui.KeyIn, mods: ui.Mods) {
     // Carrying on with the text withdraws a pending "discard?".
     s.armed = 0u64
     let i = s.cur
-    if s.docs[i].unopened.len() > 0u64 { return }
+    if is_readonly_doc(s.docs[i]) { return }
     let at = s.docs[i].caret
     let shift = mods.shift
     match key {

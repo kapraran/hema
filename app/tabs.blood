@@ -28,6 +28,7 @@ fn close_tab(mut s: State, i: u64) {
 
 fn drop_tab(mut s: State, i: u64) {
     s.overwrite = 0u64
+    retire_doc_image(mut s, s.docs[i])
     if s.docs[i].path.len() > 0u64 {
         if s.closed.len() >= 32u64 {
             let k: u64 = 0
@@ -102,6 +103,7 @@ pub fn show_doc_mode(mut s: State, path: str, move text: str, preview: bool) {
         let p: u64 = 0
         while p < s.docs.len() {
             if s.docs[p].preview && !s.docs[p].dirty {
+                retire_doc_image(mut s, s.docs[p])
                 s.docs[p] = new_doc(path, move text)
                 s.docs[p].preview = true
                 s.cur = p

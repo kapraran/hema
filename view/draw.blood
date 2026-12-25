@@ -22,6 +22,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
     let tab_first = tabs.first
     let blank = s.docs[n].blank
     let unopened = s.docs[n].unopened.len() > 0u64
+    let readonly = is_readonly_doc(s.docs[n])
     let scroll_speed = s.settings.scroll_speed
     let bare = s.panes.len() > 1u64 || (blank && s.docs.len() == 1u64)
     let open_tabs: u64 = if bare { 0u64 } else { tabs.shown }
@@ -186,7 +187,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                         else if on_bar { .Send(.BarDown(hit_pane, py)) }
                         else if greet != NONE { .Send(.Run(HELLO[greet])) }
                         else if unop_hit != NONE { .Send(.UnopenedAction(unop_hit)) }
-                        else if unopened && (split_n <= 1u64 || hit_pane == active_pane) { .Take }
+                        else if readonly && (split_n <= 1u64 || hit_pane == active_pane) { .Take }
                         else if split_n > 1u64 && hit_pane != active_pane { .Send(.PaneClick(hit_pane, line, col, ev.mods.shift, clicks)) }
                         else if px < gut && !ev.mods.cmd && !ev.mods.shift && !ev.mods.opt { .Send(.FoldClick(line)) }
                         else if ev.mods.cmd { .Send(.AddCursor(line, col)) }
@@ -199,7 +200,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                         else {
                             let z: Zone = if on_row { .Row } else if flag != NONE { .Flag(flag) } else if on_panel { .Panel }
                                 else if greet != NONE { .Hello(greet) } else if unop_hit != NONE { .Unopened(unop_hit) }
-                                else if on_bar || on_ptab || blank || unopened { .Nowhere } else { .Code }
+                                else if on_bar || on_ptab || blank || readonly { .Nowhere } else { .Code }
                             if z != zone { .Send(.Over(z)) }
                             else if on_row && row != hit { .Send(.Hover(row)) }
                             else { .Pass }
