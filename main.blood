@@ -7,8 +7,8 @@ fn window_title(s: State) -> str {
     let i = s.cur
     if s.docs[i].blank { return copy_str("Hema") }
     let mark = if s.docs[i].dirty { "• " } else { "" }
-    if s.no_folder { return "${mark}${base_name(s.docs[i].path)} — Hema" }
-    "${mark}${base_name(s.docs[i].path)} — ${base_name(s.root)} — Hema"
+    if s.no_folder { return "${mark}${tab_name(s.docs[i])} — Hema" }
+    "${mark}${tab_name(s.docs[i])} — ${base_name(s.root)} — Hema"
 }
 
 /// How often open files and the folder are compared with disk.
@@ -28,7 +28,7 @@ pub fn main() -> u8 {
             return cli_run(cli_args)
         }
     }
-    provide { std.sys.Host, ui.WindowHost, Dwm, Win32, Shell } {
+    provide { std.sys.Host, ui.WindowHost, Dwm, Win32, Shell, Con, std.tasks.PoolTasks } {
         let args = std.os.args()
         let targets = gui_args(args)
         let inst = acquire_instance()
@@ -75,6 +75,12 @@ pub fn main() -> u8 {
         let place_saved = place
         // Turns left to paint at the restored size before the window is seen.
         let cloaked: u64 = 0
+        // The running terminals. Each has a thread of its own in this scope.
+        let live: Vec<Live> = []
+        let waiting: Vec<Start> = []
+        let starts = std.sync.Shared.new_mutex(move waiting)
+        scope {
+        let jobs: Vec<std.tasks.Task<(), std.tasks.NoError>> = []
         while r.next(
             mut state,
             |s, mut sh| {
@@ -110,9 +116,41 @@ pub fn main() -> u8 {
             if inited && right_press(mut state, Dwm.hwnd(host)) is .Some(at) {
                 let _ = r.send(mut state, ui.app.MAIN, .RightClick(at[0u64], at[1u64]), |mut s, move msg, mut cmds| { update(mut s, move msg); perform(mut s, mut cmds, host) })
             }
+            if state.terms.len() + live.len() > 0u64 && inited {
+                // Tabs that are gone: end their shells, off this thread.
+                let k = live.len()
+                while k > 0u64 {
+                    k -= 1u64
+                    if term_tab(state, live[k].id) != NONE { continue }
+                    let p = end_live(take_live(mut live, k))
+                    let console = p.console
+                    let input = p.input
+                    let job = p.job
+                    let process = p.process
+                    jobs.push(fork { stop_thread(console, input, job, process) })
+                }
+                for t in 0..state.terms.len() {
+                    if live_at(live, state.terms[t].id) != NONE { continue }
+                    let l = new_live(state, t)
+                    let id = l.id
+                    let st = Start { id, core: l.core.share(), flags: l.flags.share(), line: "\"${shell_path()}\" -NoLogo", dir: term_dir(state), rows: l.rows, cols: l.cols }
+                    std.sync.Shared.with_mutex(starts, |mut all| all.push(move st))
+                    jobs.push(fork { term_thread(move starts.share(), id, host) })
+                    live.push(move l)
+                }
+                let fresh = false
+                for k2 in 0..live.len() {
+                    let t = term_view(state, live[k2].id)
+                    if t != NONE && look(mut state, t, mut live[k2], host) { fresh = true }
+                }
+                if fresh { let _ = r.send(mut state, ui.app.MAIN, .TermShown, |mut s, move msg, mut cmds| { update(mut s, move msg); perform(mut s, mut cmds, host) }) }
+            }
             let now = clock.elapsed_ns()
             if inited && now - checked >= CHECK_NS {
                 checked = now
+                if live.len() > 0u64 && reap(mut state, live) {
+                    let _ = r.send(mut state, ui.app.MAIN, .TermShown, |mut s, move msg, mut cmds| { update(mut s, move msg); perform(mut s, mut cmds, host) })
+                }
                 let tree = names_changed(state) && refresh_tree(mut state)
                 if tree || disk_changed(state) {
                     let _ = r.send(mut state, ui.app.MAIN, .DiskChanged, |mut s, move msg, mut cmds| { update(mut s, move msg); perform(mut s, mut cmds, host) })
@@ -167,6 +205,19 @@ pub fn main() -> u8 {
                 }
             }
         }
+        while live.len() > 0u64 {
+            let last = live.len() - 1u64
+            let p = end_live(take_live(mut live, last))
+            let console = p.console
+            let input = p.input
+            let job = p.job
+            let process = p.process
+            jobs.push(fork { stop_thread(console, input, job, process) })
+        }
+        std.Vec.drain_with<std.tasks.Task<(), std.tasks.NoError>>(move jobs, |move j: std.tasks.Task<(), std.tasks.NoError>| -> () { std.tasks.Task.join_ok(move j) })
+        }
+        std.Vec.drain_with<Live>(move live, |move l: Live| -> () { let _ = end_live(move l) })
+        release_starts(move starts)
         // The window is closed: unsaved changes to files were discarded on purpose, so the
         // snapshot keeps only the untitled tabs.
         let _ = save_untitled(state)

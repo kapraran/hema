@@ -27,6 +27,7 @@ const NONE: u64 = 18446744073709551615
     Closed
     Bar(u64)
     Text
+    Term
     TabTitle
     SideFile
     SideFolder
@@ -70,9 +71,10 @@ fn menu_items(m: Menu) -> Vec<u64> {
             1u64 => [8u64, 9u64, SEP, 10u64, 11u64, 12u64, SEP, 23u64, 24u64, 25u64, 26u64, 44u64]
             2u64 => [13u64, 14u64, 15u64, SEP, 27u64, 45u64, 41u64, 42u64]
             3u64 => [6u64, 39u64, 40u64, 20u64, 22u64, 46u64, SEP, 4u64, 5u64, 28u64, 51u64, 52u64, 53u64, SEP, 54u64, 55u64]
-            _ => [36u64, SEP, 0u64, 38u64, 19u64, 58u64, 59u64, 60u64, SEP, 62u64, 63u64, 64u64, SEP, 56u64, 57u64, SEP, 47u64, 48u64, 49u64, 50u64, SEP, 16u64, 17u64, 18u64]
+            _ => [36u64, 71u64, SEP, 0u64, 38u64, 19u64, 58u64, 59u64, 60u64, SEP, 62u64, 63u64, 64u64, SEP, 56u64, 57u64, SEP, 47u64, 48u64, 49u64, 50u64, SEP, 16u64, 17u64, 18u64]
         }
         .Text => [10u64, 11u64, 12u64, SEP, 13u64, SEP, 28u64, 23u64, SEP, 32u64, 33u64]
+        .Term => [11u64, 12u64, SEP, 71u64, 3u64]
         .TabTitle => [3u64, 34u64, 35u64, SEP, 65u64, 66u64, 67u64, SEP, 33u64, SIDE_COPY_REL, 32u64, 31u64]
         .SideFile => [SIDE_OPEN, SEP, SIDE_NEW_FILE, SIDE_NEW_FOLDER, SIDE_RENAME, SIDE_DELETE, SEP, 33u64, SIDE_COPY_REL, 32u64]
         .SideFolder => [SIDE_OPEN_FOLDER, SEP, SIDE_NEW_FILE, SIDE_NEW_FOLDER, SIDE_RENAME, SIDE_DELETE, SEP, 33u64, SIDE_COPY_REL, 32u64]
@@ -151,6 +153,7 @@ fn menu_text(id: u64) -> [str; 2] {
         65u64 => ["Move Tab Left", ""]
         66u64 => ["Move Tab Right", ""]
         67u64 => ["Move Tab to Other Pane", ""]
+        71u64 => ["New Terminal", "Ctrl+`"]
         SIDE_OPEN => ["Open", ""]
         SIDE_OPEN_FOLDER => ["Open as Folder", ""]
         SIDE_NEW_FILE => ["New File…", ""]

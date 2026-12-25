@@ -23,6 +23,7 @@ Zero Electron, zero LSPs, ~54 MB RAM. Named after Greek *αίμα* (*aíma*, blo
 - **Search & replace**: regex (`Alt+R`), whole word (`Alt+W`), exact case (`Alt+C`), in-selection (`Alt+L`), find in files, and replace in files (`Ctrl+Shift+H`, confirmed with match and file counts before writing)
 - **Git**: current branch in the status bar, live diff gutter markers (added / modified / deleted), and hunk navigation (`Alt+F5`)
 - **30+ languages, no LSP**: Blood, Rust, Go, JS/TS/JSX/TSX, Python, C/C++, Java, C#, Swift, Kotlin, Zig, Dart, PHP, Ruby, Lua, Shell, PowerShell, Batch, SQL, GraphQL, Protobuf, HTML/XML/SVG/Vue/Svelte/Astro, CSS/SCSS/Less, JSON/JSONC, YAML/TOML/INI, Markdown, Diff, Dockerfile, Makefile, CMake, and Terraform/HCL
+- **Terminal tabs**: `` Ctrl+` `` opens PowerShell in the open folder as a tab like any other. Each shell runs on its own thread, so a flood of output does not hold up typing or switching tabs. Closing the tab ends the shell and what it started
 - **Built-in viewers**: Markdown preview that wraps to the pane (`Ctrl+Shift+M`), CSV/TSV table with a pinned header, images (PNG, JPEG, GIF, WebP, BMP, QOI, PPM) with zoom and live reload, and a hex view of a binary file's first 256 KB
 - **Safe file handling**: atomic saves (temp file + rename), crash recovery that brings back unsaved tabs after an unclean exit, open files follow changes on disk without ever overwriting unsaved edits, and binary, oversized (>64 MB), or unreadable files open a clean placeholder tab with Open / Open With / Reveal in Explorer actions
 - **Look & config**: 16 colour schemes, minimap with caret & match markers, `.editorconfig` support, and JSONC settings (`%USERPROFILE%\.hema.json`) that auto-persist live toggles
@@ -87,6 +88,7 @@ Medians from `blood bench` (`-O3`) on one desktop PC, tested on a **5 MB (60,000
 |---|---|---|
 | SIMD search across 5 MB (miss) | **57 µs** | ~87 GB/s effective scan |
 | Scroll frame in the Markdown preview | **49 µs** | 22,000 lines, long paragraphs wrapped |
+| Full frame of a terminal of coloured text | **76 µs** | |
 | Full frame (Markdown + tabs + 60-row sidebar) | **63 µs** | |
 | Scroll frame on 5 MB file | **0.17 ms** | 40× under 144 Hz budget |
 | Open command palette / find / goto / menu / tab | **0.18 ms** | key press to full frame |
@@ -136,6 +138,7 @@ cd hema
 | `F12`, `Ctrl+click` | Go to definition (zero-LSP) |
 | `Alt+Left` / `Alt+Right` | Navigate back / forward |
 | `Ctrl+Shift+P` | Command palette |
+| `` Ctrl+` `` | New terminal tab |
 | `Ctrl+\` / `Ctrl+Shift+\` | Split right (up to 3 panes) / close split pane |
 | `Ctrl+1` / `2` / `3` | Focus split pane 1 / 2 / 3 |
 | `Ctrl+Shift+[` / `]` | Fold / unfold block (or click gutter) |

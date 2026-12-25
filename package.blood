@@ -12,6 +12,12 @@ Package {
             "CreateMutexW", "SetLastError", "GetLastError", "SetForegroundWindow"
             "AllowSetForegroundWindow", "IsIconic", "ShowWindow"
             "GetWindowLongPtrW", "GetWindowPlacement", "SetWindowPlacement"
+            "CreateNamedPipeW", "GetCurrentProcessId", "WriteFile", "CloseHandle", "CreatePipe", "CreatePseudoConsole"
+            "ResizePseudoConsole", "ClosePseudoConsole", "GetProcessHeap", "HeapAlloc", "HeapFree"
+            "InitializeProcThreadAttributeList", "UpdateProcThreadAttribute"
+            "DeleteProcThreadAttributeList", "CreateJobObjectW", "SetInformationJobObject"
+            "AssignProcessToJobObject", "CreateProcessW", "ResumeThread", "TerminateProcess", "Sleep"
+            "blood_ui_post_event"
         ]
         windows: Link { libs: ["shell32", "user32"] }
     }
@@ -20,5 +26,6 @@ Package {
         Dep { name: "syntax", source: .Blood }
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
         Dep { name: "ui.app", source: .Blood, allow_ffi: true }
+        Dep { name: "vt", source: .Blood }
     ]
 }

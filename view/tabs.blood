@@ -29,7 +29,9 @@ fn paint_top(mut v: ui.View<Msg>, s: State) {
             round_fill(mut v, x + 2.0, 5.0, width - 4.0, TAB_H - 10.0, 7.0, ink(hovered(th)))
         }
         let label_col = if on || hover { th.fg } else { soft(th) }
-        label(mut v, base_name(s.docs[k].path), x + 14.0, 0.0, width - 44.0, TAB_H, ink(label_col), sans())
+        let icon: f32 = if s.docs[k].term != 0u64 { 18.0 } else { 0.0 }
+        if icon > 0.0 { label(mut v, GLYPH_TERM, x + 13.0, 0.0, 14.0, TAB_H, ink(label_col), glyph(12.0)) }
+        label(mut v, tab_name(s.docs[k]), x + 14.0 + icon, 0.0, width - 44.0 - icon, TAB_H, ink(label_col), sans())
         if s.docs[k].preview && on {
             fill(mut v, x + 14.0, TAB_H - 7.0, width - 46.0, 1.0, ink(faint(th)))
         }
@@ -84,7 +86,9 @@ fn paint_pane_tabs(mut v: ui.View<Msg>, s: State, p: u64, wide: f32, active_pane
             round_fill(mut v, x + 2.0, 3.0, tw - 4.0, PANE_TAB_H - 6.0, 6.0, ink(hovered(th)))
         }
         let label_col = if on && active_pane { th.fg } else if on { soft(th) } else if hover { th.fg } else { dimmed(th) }
-        label(mut v, base_name(s.docs[d].path), x + 10.0, 0.0, std.f32.max(tw - 34.0, 12.0), PANE_TAB_H, ink(label_col), sans())
+        let icon: f32 = if s.docs[d].term != 0u64 { 17.0 } else { 0.0 }
+        if icon > 0.0 { label(mut v, GLYPH_TERM, x + 9.0, 0.0, 13.0, PANE_TAB_H, ink(label_col), glyph(11.0)) }
+        label(mut v, tab_name(s.docs[d]), x + 10.0 + icon, 0.0, std.f32.max(tw - 34.0 - icon, 12.0), PANE_TAB_H, ink(label_col), sans())
         if s.docs[d].preview && on {
             fill(mut v, x + 10.0, PANE_TAB_H - 5.0, std.f32.max(tw - 38.0, 12.0), 1.0, ink(faint(th)))
         }

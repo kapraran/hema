@@ -1,0 +1,472 @@
+namespace hema
+
+// Terminal tabs. `update` only edits a plain copy: what is on screen, and a list of things to do.
+// The window loop in `main`, once per turn, hands that list to the shells (`look`) and copies back
+// the rows that changed. Without a terminal that is one comparison.
+
+/// Room around the text.
+const TERM_PAD: f32 = 10.0
+/// Lines of history each terminal keeps.
+const TERM_HISTORY: u64 = 10000
+const MAX_TERMS: u64 = 32
+
+/// Something a shell or its screen has yet to be told.
+pub enum TermOp {
+    /// Bytes for the shell as they are.
+    Raw(str)
+    Paste(str)
+    Key(ui.KeyIn, ui.Mods)
+    Mouse(vt.MouseEvent)
+    /// Lines into the history, negative back out.
+    Scroll(i64)
+    /// Bring this line of the history to the top.
+    ScrollTo(u64)
+    Copy
+}
+
+/// A terminal as the window sees it.
+pub struct TermView {
+    id: u64
+    snap: vt.Snapshot
+    /// The size it should have.
+    rows: u64 = 24
+    cols: u64 = 80
+    ops: Vec<TermOp> = []
+    /// Selected text, both ends included, rows counted from the start of the history.
+    sel: Option<vt.Selection> = .None
+    /// Where the pointer went down, and the cell it was in last.
+    from: vt.AbsPoint
+    at_row: u64 = 0
+    at_col: u64 = 0
+    /// The program asked for the mouse, and has it while a button is down.
+    mouse: bool = false
+    held: bool = false
+    /// Part of a line the wheel has moved.
+    rest: f32 = 0.0
+}
+
+/// A terminal's row height. Tighter than the editor's, so drawn boxes join up.
+fn term_h(s: State) -> f32 { std.f32.round(s.size * 1.2) }
+
+/// The terminal shown by tab `d`: its place in `State.terms`, or `NONE`.
+fn term_at(s: State, d: u64) -> u64 {
+    if d >= s.docs.len() || s.docs[d].term == 0u64 { return NONE }
+    for k in 0..s.terms.len() { if s.terms[k].id == s.docs[d].term { return k } }
+    NONE
+}
+
+/// What a tab is called.
+fn tab_name(d: Doc) -> str { if d.term != 0u64 { copy_str(d.title) } else { base_name(d.path) } }
+
+/// A shell names itself by its path at first; its name says enough.
+fn term_title(raw: str) -> str {
+    let t = if has_ext(raw, ".exe") { let b = base_name(raw); copy_str(b[0u64..b.len() - 4u64]) } else { copy_str(raw) }
+    if t.trim().len() == 0u64 { copy_str("Terminal") } else { t }
+}
+
+/// Ctrl+`: a tab with a shell in it.
+fn new_term(mut s: State) {
+    close_palette(mut s)
+    if s.terms.len() >= MAX_TERMS { s.note = copy_str("close a terminal first"); return }
+    s.armed = 0u64
+    s.term_ids += 1u64
+    let id = s.term_ids
+    s.terms.push(TermView { id, snap: vt.Snapshot.empty(), from: vt.AbsPoint.new(0u64, 0u64) })
+    let d = new_doc("", "")
+    d.term = id
+    d.title = copy_str("Terminal")
+    d.view_mode = .Term
+    let c = s.cur
+    if s.docs[c].blank { s.docs[c] = move d }
+    else {
+        s.docs.push(move d)
+        s.cur = s.docs.len() - 1u64
+    }
+}
+
+/// Forget the terminal of a tab that is closing; the window loop ends its shell.
+fn drop_term(mut s: State, id: u64) {
+    if id == 0u64 { return }
+    for k in 0..s.terms.len() {
+        if s.terms[k].id == id {
+            let last = s.terms.len() - 1u64
+            if k != last { s.terms.swap(k, last) }
+            s.terms.truncate(last)
+            return
+        }
+    }
+}
+
+/// Give the terminals on screen the size of the pane they are in.
+fn fit_terms(mut s: State) {
+    if s.terms.is_empty() { return }
+    let rows = std.num.max((std.f32.max(code_h(s) - TERM_PAD, 0.0) / term_h(s)).to_u64(), 2u64)
+    for p in 0..pane_count(s) {
+        let t = term_at(s, pane_doc(s, p))
+        if t == NONE { continue }
+        // The mono face's width, a hair over: only drawing can measure it.
+        let cols = (std.f32.max(pane_w(s) - TERM_PAD * 2.0, 0.0) / (s.size * 0.5862)).to_u64()
+        s.terms[t].rows = rows
+        s.terms[t].cols = std.num.max(cols, 8u64)
+    }
+}
+
+// ---- keys -------------------------------------------------------------------
+
+/// Ctrl chords the editor keeps while a terminal has the keyboard: those about tabs, panes, the
+/// window and opening things, and everything with Shift, which shells have no use for.
+fn editor_chord(key: ui.KeyIn, mods: ui.Mods) -> bool {
+    if !mods.cmd || mods.opt { return false }
+    match key {
+        .Tab => true
+        .Char { ch } => {
+            let c = if ch >= 65u32 && ch <= 90u32 { ch + 32u32 } else { ch }
+            if mods.shift { return true }
+            // ` 0-3 = + - \ b n o p q v w
+            c == 96u32 || (c >= 48u32 && c <= 51u32) || c == 61u32 || c == 43u32 || c == 45u32 || c == 92u32
+                || c == 98u32 || (c >= 110u32 && c <= 113u32) || c == 118u32 || c == 119u32
+        }
+        _ => false
+    }
+}
+
+/// A key for terminal `t`.
+fn term_key(mut s: State, t: u64, key: ui.KeyIn, mods: ui.Mods) {
+    s.armed = 0u64
+    let page = s.terms[t].rows.to_i64() - 1i64
+    if mods.shift && !mods.cmd && key is .PageUp { s.terms[t].ops.push(.Scroll(page)); return }
+    if mods.shift && !mods.cmd && key is .PageDown { s.terms[t].ops.push(.Scroll(0i64 - page)); return }
+    if s.terms[t].sel is .Some(_) {
+        // With text selected Ctrl+C copies it, and lets go so that the next one interrupts.
+        if mods.cmd && key is .Char { ch } && (ch == 99u32 || ch == 67u32) { s.request = .Copy; return }
+        s.terms[t].sel = .None
+    }
+    s.terms[t].ops.push(.Key(key, mods))
+}
+
+fn term_text(mut s: State, t: u64, text: str) {
+    s.armed = 0u64
+    s.terms[t].sel = .None
+    s.terms[t].ops.push(.Raw(copy_str(text)))
+}
+
+/// The key as the emulator names it.
+fn vt_key(key: ui.KeyIn) -> Option<vt.Key> {
+    match key {
+        .Char { ch } => .Some(.Char(ch))
+        .Space => .Some(.Char(32u32))
+        .Enter => .Some(.Enter)
+        .Tab => .Some(.Tab)
+        .Backspace => .Some(.Backspace)
+        .Escape => .Some(.Escape)
+        .Delete => .Some(.Delete)
+        .Left => .Some(.Left)
+        .Right => .Some(.Right)
+        .Up => .Some(.Up)
+        .Down => .Some(.Down)
+        .Home => .Some(.Home)
+        .End => .Some(.End)
+        .PageUp => .Some(.PageUp)
+        .PageDown => .Some(.PageDown)
+        .F { n } => .Some(.F(n))
+        _ => .None
+    }
+}
+
+fn vt_mods(m: ui.Mods) -> vt.KeyMods { vt.KeyMods { shift: m.shift, alt: m.opt, ctrl: m.cmd } }
+
+// ---- mouse ------------------------------------------------------------------
+
+/// Row `row` of the screen, counted from the start of the history.
+fn term_row(v: TermView, row: u64) -> u64 { v.snap.scroll.scrollback_len - v.snap.scroll.viewport_offset + row }
+
+fn term_down(mut s: State, row: u64, col: u64, shift: bool, clicks: u32) {
+    close_palette(mut s)
+    s.armed = 0u64
+    s.refocus = true
+    let t = term_at(s, s.cur)
+    if t == NONE || s.terms[t].snap.rows.is_empty() { return }
+    let y = std.num.min(row, s.terms[t].snap.size.rows - 1u64)
+    let x = std.num.min(col, s.terms[t].snap.size.cols - 1u64)
+    s.dragging = true
+    s.terms[t].at_row = y
+    s.terms[t].at_col = x
+    // Shift selects even when the program wants the mouse.
+    if s.terms[t].mouse && !shift {
+        s.terms[t].held = true
+        s.terms[t].sel = .None
+        s.terms[t].ops.push(.Mouse(vt.MouseEvent { button: .Left, col: x, row: y }))
+        return
+    }
+    let abs = term_row(s.terms[t], y)
+    s.terms[t].from = vt.AbsPoint.new(abs, x)
+    s.terms[t].sel = .None
+    if clicks == 2u32 {
+        let w = term_word(s.terms[t].snap, y, x)
+        if w[0u64] < w[1u64] { s.terms[t].sel = .Some(vt.Selection { anchor: vt.AbsPoint.new(abs, w[0u64]), focus: vt.AbsPoint.new(abs, w[1u64] - 1u64), kind: .Char }) }
+    } else if clicks > 2u32 {
+        let last = s.terms[t].snap.size.cols - 1u64
+        s.terms[t].sel = .Some(vt.Selection { anchor: vt.AbsPoint.new(abs, 0u64), focus: vt.AbsPoint.new(abs, last), kind: .Char })
+    }
+}
+
+fn term_drag(mut s: State, row: u64, col: u64) {
+    let t = term_at(s, s.cur)
+    if t == NONE || !s.dragging || s.terms[t].snap.rows.is_empty() { return }
+    let y = std.num.min(row, s.terms[t].snap.size.rows - 1u64)
+    let x = std.num.min(col, s.terms[t].snap.size.cols - 1u64)
+    if y == s.terms[t].at_row && x == s.terms[t].at_col { return }
+    s.terms[t].at_row = y
+    s.terms[t].at_col = x
+    if s.terms[t].held {
+        s.terms[t].ops.push(.Mouse(vt.MouseEvent { button: .Left, action: .Move, col: x, row: y }))
+        return
+    }
+    let to = vt.AbsPoint.new(term_row(s.terms[t], y), x)
+    let from = s.terms[t].from
+    s.terms[t].sel = .Some(vt.Selection { anchor: from, focus: to, kind: .Char })
+}
+
+fn term_release(mut s: State) {
+    for t in 0..s.terms.len() {
+        if !s.terms[t].held { continue }
+        s.terms[t].held = false
+        let up = vt.MouseEvent { button: .Left, action: .Release, col: s.terms[t].at_col, row: s.terms[t].at_row }
+        s.terms[t].ops.push(.Mouse(up))
+    }
+}
+
+/// The wheel over pane `p`: the program's when it asked for the mouse, arrow keys on a full-screen
+/// one that didn't, and the history otherwise.
+fn term_wheel(mut s: State, p: u64, dy: f32, row: u64, col: u64) {
+    let t = term_at(s, pane_doc(s, p))
+    if t == NONE { return }
+    let moved = s.terms[t].rest + dy / term_h(s)
+    let whole = std.f32.abs(moved).to_i64()
+    let down = moved > 0.0
+    s.terms[t].rest = if down { moved - whole.to_f32() } else { moved + whole.to_f32() }
+    if whole == 0i64 { return }
+    if s.terms[t].mouse {
+        // Programs move a few lines for each of these.
+        for _ in 0i64..(whole + 2i64) / 3i64 { s.terms[t].ops.push(.Mouse(vt.MouseEvent { button: if down { .WheelDown } else { .WheelUp }, col, row })) }
+    } else if s.terms[t].snap.screen is .Alternate {
+        for _ in 0i64..whole { s.terms[t].ops.push(.Key(if down { .Down } else { .Up }, ui.Mods {})) }
+    } else { s.terms[t].ops.push(.Scroll(if down { 0i64 - whole } else { whole })) }
+}
+
+/// The columns `[from, to)` of the word at a cell of row `row`; none over a space.
+fn term_word(snap: vt.Snapshot, row: u64, col: u64) -> [u64; 2] {
+    let ink = Vec.filled<bool>(snap.size.cols + 1u64, false)
+    for run in snap.rows[row].runs {
+        for c in run.start_col..std.num.min(run.end_col, snap.size.cols) {
+            let i = c - run.start_col
+            ink[c] = run.pinned || (i < run.text.len() && run.text.byte(i) != ' ')
+        }
+    }
+    if !ink[col] { return [col, col] }
+    let a = col
+    let b = col
+    while a > 0u64 && ink[a - 1u64] { a -= 1u64 }
+    while ink[b] { b += 1u64 }
+    [a, b]
+}
+
+/// The selected columns `[from, to)` of row `row` of the screen.
+fn term_picked(v: TermView, row: u64) -> [u64; 2] {
+    if v.sel is .Some(sel) {
+        let (a, b) = sel.ordered()
+        let abs = term_row(v, row)
+        if abs < a.abs_row || abs > b.abs_row { return [0u64, 0u64] }
+        return [if abs == a.abs_row { a.col } else { 0u64 }, if abs == b.abs_row { b.col + 1u64 } else { v.snap.size.cols }]
+    }
+    [0u64, 0u64]
+}
+
+// ---- the window's side of the threads ---------------------------------------
+
+/// A running terminal: what `State` can't hold.
+struct Live {
+    id: u64
+    core: std.sync.Shared<std.sync.Mutex<Vec<TermCore>>>
+    flags: std.sync.Shared<std.sync.Atomic<u64>>
+    /// The size it has now.
+    rows: u64
+    cols: u64
+    /// Its shell's process, once known.
+    process: u64 = 0
+}
+
+/// What one look at a terminal brought back.
+struct Look {
+    out: std.bytes.Bytes
+    copied: str = ""
+    title: str = ""
+    failed: bool = false
+    /// It has a shell to type into.
+    ready: bool = false
+    shell: Shellproc = Shellproc {}
+}
+
+/// Under the lock: carry out `v.ops`, and copy the screen when it is `seen`.
+fn core_look(mut c: TermCore, mut v: TermView, resize: bool, seen: bool) -> Look {
+    let r = Look { out: std.bytes.Bytes.new(), failed: c.failed, shell: c.shell }
+    r.ready = c.shell.console != 0u64
+    // Typed before the shell was up: kept until it is.
+    if !r.ready { return r }
+    if resize { c.term.resize(v.rows, v.cols); v.sel = .None }
+    for op in v.ops {
+        let was = r.out.len()
+        match op {
+            .Raw(t) => r.out.push_str(t)
+            .Paste(t) => r.out.push_bytes(c.term.encode_paste(t).view_of())
+            .Key(k, m) => {
+                if vt_key(k) is .Some(key) {
+                    let ev = vt.KeyEvent { key, mods: vt_mods(m) }
+                    // The emulator needs the character of a key that types one.
+                    if k is .Space { ev.text = copy_str(" ") }
+                    r.out.push_bytes(c.term.encode_key(ev, .Both).view_of())
+                }
+            }
+            .Mouse(e) => { r.out.push_bytes(c.term.encode_mouse(e).view_of()); continue }
+            .Scroll(by) => c.term.scroll(.Delta(by))
+            .ScrollTo(line) => {
+                let deep = c.term.scrollback_len()
+                c.term.scroll(.Bottom)
+                if line < deep { c.term.scroll(.Delta((deep - line).to_i64())) }
+            }
+            .Copy => if v.sel is .Some(sel) {
+                c.term.set_selection(sel)
+                r.copied = c.term.selected_text()
+                c.term.clear_selection()
+            }
+        }
+        // Typing brings the end back into view.
+        if r.out.len() > was { c.term.scroll(.Bottom) }
+    }
+    v.ops.clear()
+    if c.titled { c.titled = false; r.title = c.term.title() }
+    if seen {
+        c.term.snapshot_into(mut v.snap)
+        v.mouse = !(c.term.modes.mouse_tracking is .None)
+    }
+    r
+}
+
+/// Is terminal `id` in a pane now?
+fn term_seen(s: State, id: u64) -> bool {
+    for p in 0..pane_count(s) { if s.docs[pane_doc(s, p)].term == id { return true } }
+    false
+}
+
+/// The tab of terminal `id`.
+fn term_tab(s: State, id: u64) -> u64 {
+    for k in 0..s.docs.len() { if s.docs[k].term == id { return k } }
+    NONE
+}
+
+/// Look at terminal `t`, if there is a reason to. True when the window has to be drawn again.
+fn look(mut s: State, t: u64, mut l: Live, host: u64) -> bool needs { Con, ui.WindowHost } {
+    let seen = term_seen(s, l.id)
+    // In this order, or output arriving in between would wake nobody.
+    let had = if seen { flag_off(l.flags, TF_HIDDEN) } else { flag_on(l.flags, TF_HIDDEN) }
+    let news = seen && flags_now(l.flags) & TF_WOKEN != 0u64
+    let resize = l.rows != s.terms[t].rows || l.cols != s.terms[t].cols
+    if !news && !resize && s.terms[t].ops.is_empty() && !(seen && had & TF_HIDDEN != 0u64) { return false }
+    // Before the lock: whatever is parsed after it wakes the window again.
+    if seen { let _ = flag_off(l.flags, TF_WOKEN) }
+    let _ = flag_on(l.flags, TF_WANTED)
+    let r = std.sync.Shared.with_mutex(l.core, |mut c| core_look(mut c[0u64], mut s.terms[t], resize, seen))
+    let _ = flag_off(l.flags, TF_WANTED)
+    if r.failed {
+        s.note = copy_str("could not start a shell")
+        let d = term_tab(s, l.id)
+        if d != NONE { drop_tab(mut s, d) }
+        return true
+    }
+    if !r.ready { return false }
+    l.process = r.shell.process
+    if resize {
+        l.rows = s.terms[t].rows
+        l.cols = s.terms[t].cols
+        let _ = Con.resize_console(r.shell.console, grid(l.rows, l.cols))
+    }
+    con_write(r.shell.input, r.out.view_of())
+    if r.copied.len() > 0u64 {
+        let _ = ui.engine.host_clipboard_write(host, r.copied)
+        s.terms[t].sel = .None
+    }
+    let d = term_tab(s, l.id)
+    if d != NONE {
+        if r.title.len() > 0u64 { s.docs[d].title = term_title(r.title) }
+        if seen {
+            // For the scroll bar.
+            let at = s.terms[t].snap.scroll
+            let top = (at.scrollback_len - at.viewport_offset).to_f32() * term_h(s)
+            s.docs[d].top = top
+            for p in 0..s.panes.len() { if pane_doc(s, p) == d { s.panes[p].top = top } }
+        }
+    }
+    seen
+}
+
+fn new_live(s: State, t: u64) -> Live {
+    let v = s.terms[t]
+    let th = theme(s.kept)
+    let term = vt.Terminal.with_config(vt.Config {
+        size: vt.GridSize { rows: v.rows, cols: v.cols }
+        scrollback: .Lines(TERM_HISTORY)
+        color_scheme: if is_light(th) { .Light } else { .Dark }
+    })
+    let core: Vec<TermCore> = []
+    core.push(TermCore { term: move term })
+    Live { id: v.id, core: std.sync.Shared.new_mutex(move core), flags: std.sync.Shared.new_atomic(0u64), rows: v.rows, cols: v.cols }
+}
+
+/// Where a new shell starts.
+fn term_dir(s: State) -> str needs { std.sys.Env } {
+    if s.no_folder || s.root.len() == 0u64 { return std.sys.Env.var("USERPROFILE") ?? "C:\\" }
+    s.root.replace("/", "\\")
+}
+
+fn core_close(mut c: TermCore) -> Shellproc {
+    let p = c.shell
+    c.closed = true
+    c.shell = Shellproc {}
+    p
+}
+
+/// Let go of a terminal, and say what is left to stop.
+fn end_live(move l: Live) -> Shellproc {
+    let Live { core, flags, .. } = move l
+    let p = std.sync.Shared.with_mutex(core, |mut c| core_close(mut c[0u64]))
+    // A reader waiting for the window must not wait for one that is gone.
+    let _ = flag_on(flags, TF_HIDDEN)
+    std.sync.Shared.release_mutex(move core)
+    std.sync.Shared.release_atomic(move flags)
+    p
+}
+
+/// Close the tabs whose shell has ended. Asked a few times a second.
+fn reap(mut s: State, live: Vec<Live>) -> bool needs { Con } {
+    let any = false
+    for k in 0..live.len() {
+        if live[k].process == 0u64 || Con.wait_for(live[k].process, 0u32) != 0u32 { continue }
+        let d = term_tab(s, live[k].id)
+        if d != NONE { drop_tab(mut s, d); any = true }
+    }
+    any
+}
+
+fn live_at(live: Vec<Live>, id: u64) -> u64 {
+    for k in 0..live.len() { if live[k].id == id { return k } }
+    NONE
+}
+
+fn take_live(mut live: Vec<Live>, k: u64) -> Live {
+    try { live.swap_remove(k)? } catch { std.NotFound { .. } => assert false }
+}
+
+fn term_view(s: State, id: u64) -> u64 {
+    for k in 0..s.terms.len() { if s.terms[k].id == id { return k } }
+    NONE
+}

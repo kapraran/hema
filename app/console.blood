@@ -1,0 +1,308 @@
+namespace hema
+
+// A shell behind a Windows pseudo console, and the thread that reads what it prints.
+//
+// One reader per terminal waits on its pipe, so a quiet terminal costs nothing. The pipe has a name
+// only so that the standard library can open our end: its reads give the thread's place in the pool
+// back while they wait, and any number of terminals can be open. The reader parses on its
+// own thread under that terminal's lock; the window takes the lock only to copy the rows that
+// changed, and is woken at most once until it has done so. Nothing here runs before the first
+// terminal is opened.
+
+shareable extern service Con {
+    fn write_file(file: u64, @ptr buf: [u8], size: u32, mut put: u32, overlapped: u64) -> i32 = "WriteFile"
+    fn close_handle(handle: u64) -> i32 = "CloseHandle"
+    fn create_pipe(mut read_end: u64, mut write_end: u64, attrs: u64, size: u32) -> i32 = "CreatePipe"
+    fn named_pipe(@ptr pipe_name: [u16], access: u32, mode: u32, most: u32, out_size: u32, in_size: u32, wait_ms: u32, attrs: u64) -> u64 = "CreateNamedPipeW"
+    fn own_id() -> u32 = "GetCurrentProcessId"
+    fn create_console(size: u32, input: u64, output: u64, flags: u32, mut console: u64) -> i32 = "CreatePseudoConsole"
+    fn resize_console(console: u64, size: u32) -> i32 = "ResizePseudoConsole"
+    fn close_console(console: u64) = "ClosePseudoConsole"
+    fn heap() -> u64 = "GetProcessHeap"
+    fn heap_alloc(heap: u64, flags: u32, size: u64) -> u64 = "HeapAlloc"
+    fn heap_free(heap: u64, flags: u32, block: u64) -> i32 = "HeapFree"
+    fn init_attrs(list: u64, count: u32, flags: u32, mut size: u64) -> i32 = "InitializeProcThreadAttributeList"
+    fn set_attr(list: u64, flags: u32, attr: u64, value: u64, size: u64, prev: u64, ret: u64) -> i32 = "UpdateProcThreadAttribute"
+    fn free_attrs(list: u64) = "DeleteProcThreadAttributeList"
+    fn create_job(attrs: u64, job_name: u64) -> u64 = "CreateJobObjectW"
+    fn limit_job(job: u64, class: u32, @ptr info: [u64], size: u32) -> i32 = "SetInformationJobObject"
+    fn join_job(job: u64, process: u64) -> i32 = "AssignProcessToJobObject"
+    fn create_process(app: u64, @ptr mut line: [u16], pattrs: u64, tattrs: u64, inherit: i32, flags: u32, env: u64, @ptr dir: [u16], @ptr startup: [u64], mut out: ProcessInfo) -> i32 = "CreateProcessW"
+    fn resume(thread: u64) -> u32 = "ResumeThread"
+    fn terminate(process: u64, code: u32) -> i32 = "TerminateProcess"
+    fn nap(ms: u32) = "Sleep"
+    fn wait_for(handle: u64, wait_ms: u32) -> u32 = "WaitForSingleObject"
+    fn post_event(host: u64, kind: u64, mods: u64, a: i64, b: i64) -> u64 = "blood_ui_post_event"
+}
+
+/// PROCESS_INFORMATION on x64.
+@derive(Copy)
+@repr(C)
+struct ProcessInfo {
+    process: u64
+    thread: u64
+    process_id: u32
+    thread_id: u32
+}
+
+/// The handles of one running shell. All zero once let go.
+@derive(Copy)
+struct Shellproc {
+    console: u64 = 0
+    /// Written to: what the user types.
+    input: u64 = 0
+    /// Holds the shell and everything it starts; closing it ends them all.
+    job: u64 = 0
+    process: u64 = 0
+}
+
+/// The event that wakes the window. The toolkit passes over kinds it doesn't know; its own
+/// `FD_WAKE_EVENT_KIND` is one below.
+const EV_TERM: u64 = 0x4002
+/// Room in the pipe the shell prints into, and what the reader takes at once.
+const TERM_PIPE: u32 = 262144
+const TERM_READ: u64 = 65536
+/// Bytes parsed before the lock is offered to the window again.
+const TERM_SLICE: u64 = 16384
+
+// Bits of `Live.flags`.
+/// The window has been woken and has not looked yet.
+const TF_WOKEN: u64 = 1
+/// No pane shows this terminal: its output wakes nobody.
+const TF_HIDDEN: u64 = 2
+/// The window is waiting for the lock.
+const TF_WANTED: u64 = 4
+
+/// What a terminal's lock guards.
+struct TermCore {
+    term: vt.Terminal
+    /// The running shell, once its thread has started it.
+    shell: Shellproc = Shellproc {}
+    /// The title changed since the window last read it.
+    titled: bool = false
+    /// It could not be started.
+    failed: bool = false
+    /// Its tab is gone.
+    closed: bool = false
+}
+
+fn grid(rows: u64, cols: u64) -> u32 { cols.to_u32() | (rows.to_u32() << 16u32) }
+
+fn shut(handle: u64) needs { Con } { if handle != 0u64 { let _ = Con.close_handle(handle) } }
+
+/// Send `bytes` to the shell. Its console host reads all the time, so this returns at once.
+fn con_write(input: u64, bytes: [u8]) needs { Con } {
+    if input == 0u64 { return }
+    let at: u64 = 0
+    while at < bytes.len() {
+        let put: u32 = 0
+        let n = std.num.min(bytes.len() - at, 65536u64)
+        if Con.write_file(input, bytes[at..at + n], n.to_u32(), mut put, 0u64) == 0i32 || put == 0u32 { return }
+        at += put.to_u64()
+    }
+}
+
+/// The user's shell by its full path: PowerShell 7 when it is installed, else Windows' own. A bare
+/// name would be looked for in the open folder first.
+fn shell_path() -> str needs { std.sys.Env, std.sys.Fs } {
+    if std.sys.Env.var("ProgramFiles") is .Some(p) {
+        let seven = "${p}\\PowerShell\\7\\pwsh.exe"
+        if stamp_of(seven) != (Stamp {}) { return seven }
+    }
+    let root = std.sys.Env.var("SystemRoot") ?? "C:\\Windows"
+    "${root}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"
+}
+
+/// Start command line `line` in folder `dir` behind a console of `rows` by `cols` that prints into
+/// pipe end `print`, which is closed here.
+fn con_start(line: str, dir: str, rows: u64, cols: u64, print: u64) -> Option<Shellproc> needs { Con } {
+    let in_read: u64 = 0
+    let in_write: u64 = 0
+    let console: u64 = 0
+    let ok = Con.create_pipe(mut in_read, mut in_write, 0u64, 65536u32) != 0i32
+        && Con.create_console(grid(rows, cols), in_read, print, 0u32, mut console) >= 0i32
+    // The console has its own copies of these two.
+    shut(in_read)
+    shut(print)
+    let p = Shellproc { console, input: in_write }
+    if ok && con_launch(mut p, line, dir) { return .Some(p) }
+    if console != 0u64 { Con.close_console(console) }
+    shut(in_write)
+    .None
+}
+
+/// Start the process itself, in a job that ends everything in it when closed.
+fn con_launch(mut p: Shellproc, line: str, dir: str) -> bool needs { Con } {
+    let size: u64 = 0
+    let _ = Con.init_attrs(0u64, 1u32, 0u32, mut size)
+    let heap = Con.heap()
+    let list = Con.heap_alloc(heap, 8u32, size)
+    if list == 0u64 { return false }
+    defer { let _ = Con.heap_free(heap, 0u32, list) }
+    if Con.init_attrs(list, 1u32, 0u32, mut size) == 0i32 { return false }
+    defer Con.free_attrs(list)
+    // PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, which takes the handle itself.
+    if Con.set_attr(list, 0u32, 0x20016u64, p.console, 8u64, 0u64, 0u64) == 0i32 { return false }
+    let job = Con.create_job(0u64, 0u64)
+    if job == 0u64 { return false }
+    // JOBOBJECT_EXTENDED_LIMIT_INFORMATION with KILL_ON_JOB_CLOSE.
+    let limits: [u64; 18] = [0u64; 18]
+    limits[2u64] = 0x2000u64
+    let _ = Con.limit_job(job, 9u32, limits[..], 144u32)
+    // STARTUPINFOEXW: its size, STARTF_USESTDHANDLES with no handles, and the attribute list.
+    let startup: [u64; 14] = [0u64; 14]
+    startup[0u64] = 112u64
+    startup[7u64] = 0x100u64 << 32u64
+    startup[13u64] = list
+    let info = ProcessInfo { process: 0u64, thread: 0u64, process_id: 0u32, thread_id: 0u32 }
+    let wide = std.sys.utf8_to_utf16_nul(line)
+    let folder = std.sys.utf8_to_utf16_nul(dir)
+    let count = wide.len()
+    // EXTENDED_STARTUPINFO_PRESENT | CREATE_SUSPENDED: it joins the job before it can start others.
+    if Con.create_process(0u64, mut wide.slice_mut(0u64, count), 0u64, 0u64, 0i32, 0x80004u32, 0u64, folder[..], startup[..], mut info) == 0i32 {
+        shut(job)
+        return false
+    }
+    let joined = Con.join_job(job, info.process) != 0i32
+    if joined { let _ = Con.resume(info.thread) } else { let _ = Con.terminate(info.process, 1u32) }
+    shut(info.thread)
+    if !joined { shut(info.process); shut(job); return false }
+    p.job = job
+    p.process = info.process
+    true
+}
+
+/// End the shell with everything it started. The reader sees its pipe close and stops.
+fn con_stop(p: Shellproc) needs { Con } {
+    shut(p.job)
+    shut(p.process)
+    shut(p.input)
+    if p.console != 0u64 { Con.close_console(p.console) }
+}
+
+// ---- the reader thread ------------------------------------------------------
+
+fn flag_on(flags: std.sync.Shared<std.sync.Atomic<u64>>, bit: u64) -> u64 {
+    std.sync.Shared.with(flags, |a| a.fetch_or(bit, .AcqRel))
+}
+fn flag_off(flags: std.sync.Shared<std.sync.Atomic<u64>>, bit: u64) -> u64 {
+    std.sync.Shared.with(flags, |a| a.fetch_and(~bit, .AcqRel))
+}
+fn flags_now(flags: std.sync.Shared<std.sync.Atomic<u64>>) -> u64 {
+    std.sync.Shared.with(flags, |a| a.load(.Acquire))
+}
+
+/// Parse `bytes`, answer what the shell asked, and note a new title.
+fn core_feed(mut c: TermCore, bytes: [u8]) needs { Con } {
+    c.term.feed(bytes)
+    let events: Vec<vt.Event> = []
+    c.term.drain_events(mut events)
+    for e in events {
+        match e {
+            .Reply(b) => con_write(c.shell.input, b.view_of())
+            .Title(_) => c.titled = true
+            _ => {}
+        }
+    }
+}
+
+/// Keep what `con_start` gave. False when there is nothing to read: no shell, or no tab any more.
+fn core_begin(mut c: TermCore, got: Option<Shellproc>) -> bool {
+    if got is .Some(p) {
+        if c.closed { return false }
+        c.shell = p
+        return true
+    }
+    c.failed = true
+    false
+}
+
+/// Wake the window unless it has been already, or nobody sees this terminal.
+fn wake(flags: std.sync.Shared<std.sync.Atomic<u64>>, host: u64) needs { Con } {
+    if flag_on(flags, TF_WOKEN) & (TF_WOKEN | TF_HIDDEN) == 0u64 { let _ = Con.post_event(host, EV_TERM, 0u64, 0i64, 0i64) }
+}
+
+/// What a new terminal's thread needs. A fork may borrow only what outlives every fork, so this
+/// waits in a mailbox that does, until the thread takes the one with its id.
+linear struct Start {
+    id: u64
+    core: std.sync.Shared<std.sync.Mutex<Vec<TermCore>>>
+    flags: std.sync.Shared<std.sync.Atomic<u64>>
+    line: str
+    dir: str
+    rows: u64
+    cols: u64
+}
+
+fn take_start(mut starts: Vec<Start>, id: u64) -> Start {
+    let k: u64 = 0
+    while k + 1u64 < starts.len() && starts[k].id != id { k += 1u64 }
+    try { starts.swap_remove(k)? } catch { std.NotFound { .. } => assert false }
+}
+
+fn release_starts(move starts: std.sync.Shared<std.sync.Mutex<Vec<Start>>>) {
+    std.sync.Shared.release_mutex_with<Vec<Start>>(move starts, |move all: Vec<Start>| -> () { drop_starts(move all) })
+}
+
+/// Every thread has taken its own by now.
+fn drop_starts(move starts: Vec<Start>) {
+    std.Vec.drain_with<Start>(move starts, |move st: Start| -> () {
+        let Start { core, flags, .. } = move st
+        std.sync.Shared.release_mutex(move core)
+        std.sync.Shared.release_atomic(move flags)
+    })
+}
+
+/// The body of terminal `id`'s fork.
+fn term_thread(move starts: std.sync.Shared<std.sync.Mutex<Vec<Start>>>, id: u64, host: u64) needs { Con, std.sys.Fs } {
+    let Start { core, flags, line, dir, rows, cols, .. } = std.sync.Shared.with_mutex(starts, |mut all| take_start(mut all, id))
+    release_starts(move starts)
+    run_shell(core, flags, id, line, dir, rows, cols, host)
+    std.sync.Shared.release_mutex(move core)
+    std.sync.Shared.release_atomic(move flags)
+}
+
+/// `con_stop` for a fork, which is given plain numbers.
+fn stop_thread(console: u64, input: u64, job: u64, process: u64) needs { Con } { con_stop(Shellproc { console, input, job, process }) }
+
+/// One terminal's thread: start the shell, then read what it prints until its console closes.
+fn run_shell(core: std.sync.Shared<std.sync.Mutex<Vec<TermCore>>>, flags: std.sync.Shared<std.sync.Atomic<u64>>, id: u64, line: str, dir: str, rows: u64, cols: u64, host: u64) needs { Con, std.sys.Fs } {
+    let pipe = "\\\\.\\pipe\\hema-${Con.own_id()}-${id}-${std.perf.now_ns()}"
+    let wide = std.sys.utf8_to_utf16_nul(pipe)
+    // Outbound and the first of its name; bytes, from this machine only, one instance.
+    let print = Con.named_pipe(wide[..], 0x80002u32, 8u32, 1u32, TERM_PIPE, 0u32, 0u32, 0u64)
+    try {
+        let output = std.sys.Fs.open(pipe, .Read)?
+        let got = con_start(line, dir, rows, cols, print)
+        let going = std.sync.Shared.with_mutex(core, |mut c| core_begin(mut c[0u64], got))
+        if got is .Some(p) {
+            if going { read_shell(core, flags, output, host) } else { con_stop(p) }
+        }
+        let _ = try std.sys.Fs.close(move output)
+    } catch {
+        std.sys.IoError { .. } => {
+            if print != std.u64.MAX { shut(print) }
+            let _ = std.sync.Shared.with_mutex(core, |mut c| core_begin(mut c[0u64], .None))
+        }
+    }
+    wake(flags, host)
+}
+
+fn read_shell(core: std.sync.Shared<std.sync.Mutex<Vec<TermCore>>>, flags: std.sync.Shared<std.sync.Atomic<u64>>, output: std.os.Fd, host: u64) needs { Con, std.sys.Fs } {
+    wake(flags, host)
+    let buf = std.bytes.Bytes.with_capacity(TERM_READ)
+    loop {
+        buf.clear()
+        let all = (try std.sys.Fs.read_some_max(output, mut buf, TERM_READ)).unwrap_or(0u64)
+        if all == 0u64 { return }
+        let at: u64 = 0
+        while at < all {
+            let to = std.num.min(at + TERM_SLICE, all)
+            std.sync.Shared.with_mutex(core, |mut c| core_feed(mut c[0u64], buf.view_of()[at..to]))
+            at = to
+            // Step aside while the window wants the lock.
+            while flags_now(flags) & TF_WANTED != 0u64 { Con.nap(0u32) }
+        }
+        wake(flags, host)
+    }
+}

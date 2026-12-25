@@ -525,7 +525,9 @@ fn perform(mut s: State, mut cmds: ui.Cmds<Msg>, host: u64) needs { std.sys.Fs, 
         }
         .Settings => open_settings(mut s)
         .Copy | .Cut => {
-            if can_edit(s.docs[i]) || (want == .Copy && !is_readonly_doc(s.docs[i])) {
+            let t = term_at(s, i)
+            if t != NONE { s.terms[t].ops.push(.Copy) }
+            else if can_edit(s.docs[i]) || (want == .Copy && !is_readonly_doc(s.docs[i])) {
                 let rs = taken(s.docs[i])
                 if !rs.is_empty() && ui.engine.host_clipboard_write(host, taken_text(s.docs[i], rs)) && want == .Cut {
                     splice(mut s.docs[i], rs, "")
@@ -536,7 +538,9 @@ fn perform(mut s: State, mut cmds: ui.Cmds<Msg>, host: u64) needs { std.sys.Fs, 
         .Paste => {
             if ui.engine.host_clipboard_read(host) is .Some(t) {
                 if s.mode == .Edit {
-                    if can_edit(s.docs[i]) { paste(mut s.docs[i], t); reveal(mut s) }
+                    let k = term_at(s, i)
+                    if k != NONE { s.terms[k].sel = .None; s.terms[k].ops.push(.Paste(copy_str(t))) }
+                    else if can_edit(s.docs[i]) { paste(mut s.docs[i], t); reveal(mut s) }
                 } else { type_query(mut s, t) }
                 // A pasted path ending in a slash walks into it.
                 if s.request == .ListDir { s.request = .Nothing; read_entries(mut s); refilter(mut s) }

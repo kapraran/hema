@@ -405,7 +405,7 @@ fn open_save_as(mut s: State) {
 
 // ---- commands ---------------------------------------------------------------
 
-const ACTION_COUNT: u64 = 71
+const ACTION_COUNT: u64 = 72
 
 /// Entry `i` of the command palette: editor actions, then one per color scheme.
 fn command_name(i: u64) -> str {
@@ -481,7 +481,8 @@ fn command_name(i: u64) -> str {
         67u64 => "View: Move Tab to Other Pane"
         68u64 => "File: Set Language"
         69u64 => "File: Set Indentation"
-        _ => "File: Set Line Endings"
+        70u64 => "File: Set Line Endings"
+        _ => "View: New Terminal"
     }
     copy_str(n)
 }
@@ -495,6 +496,8 @@ fn run_command(mut s: State, k: u64) {
         return
     }
     let i = s.cur
+    // A terminal has no other way to be shown.
+    if k >= 62u64 && k <= 64u64 && s.docs[i].term != 0u64 { return }
     match k {
         0u64 => toggle_sidebar(mut s)
         1u64 => new_tab(mut s)
@@ -576,7 +579,8 @@ fn run_command(mut s: State, k: u64) {
         67u64 => move_tab_to_other_pane(mut s)
         68u64 => open_choice(mut s, .Lang)
         69u64 => open_choice(mut s, .Indent)
-        _ => open_choice(mut s, .Ending)
+        70u64 => open_choice(mut s, .Ending)
+        _ => new_term(mut s)
     }
 }
 

@@ -378,3 +378,27 @@ pub fn bench_cli_find_miss_5mb(mut b: std.perf.Bencher) -> u64 {
     }
     acc
 }
+
+/// A full terminal of coloured text, drawn again and again.
+pub fn bench_frame_terminal(mut b: std.perf.Bencher) -> u64 {
+    let s = printed(COLOURS.repeat(60u64))
+    let w = ui.Scene.open<Msg>(8192, 1200.0, 760.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let acc: u64 = 0
+    while b.step() {
+        w.invalidate()
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+        acc += 1u64
+    }
+    acc
+}
+
+/// The longest the window can wait for a terminal's lock: one slice of output parsed.
+pub fn bench_terminal_slice(mut b: std.perf.Bencher) -> u64 {
+    let c = vt.Terminal.with_config(vt.Config { size: vt.GridSize { rows: 40u64, cols: 160u64 } })
+    let text = COLOURS.repeat(TERM_SLICE / COLOURS.len())
+    let acc: u64 = 0
+    while b.step() { c.feed_str(text); acc += 1u64 }
+    acc
+}

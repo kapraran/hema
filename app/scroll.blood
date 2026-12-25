@@ -11,6 +11,7 @@ fn content_h(s: State, d: u64) -> f32 {
         // The first line is the pinned header, `TABLE_RIM` taller than a row.
         .Table => visible_line_count(s.docs[d]).to_f32() * lh + TABLE_RIM
         .Hex => hex_row_count(s.docs[d].hex_bytes.len()).to_f32() * lh + HEX_TOP
+        .Term => { let t = term_at(s, d); (if t == NONE { 0u64 } else { s.terms[t].snap.scroll.scrollback_len }).to_f32() * term_h(s) + code_h(s) }
     }
 }
 
@@ -22,6 +23,8 @@ fn scroll_to(mut s: State, y: f32) {
     let t = std.f32.min(std.f32.max(y, 0.0), max_top(s))
     let i = s.cur
     s.docs[i].top = t
+    let k = term_at(s, i)
+    if k != NONE { let line = std.f32.round(t / term_h(s)).to_u64(); s.terms[k].ops.push(.ScrollTo(line)) }
 }
 
 /// Scroll by `dy` points on screen.

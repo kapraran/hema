@@ -67,6 +67,13 @@ fn paint_status(mut v: ui.View<Msg>, s: State, width: f32, marks: [f32; 4]) {
         label(mut v, s.note, 16.0, 0.0, width - 32.0, STATUS_H, color, sans())
         return
     }
+    if s.docs[n].term != 0u64 {
+        let t = term_at(s, n)
+        let back = if t == NONE { 0u64 } else { s.terms[t].snap.scroll.viewport_offset }
+        label(mut v, if back > 0u64 { "${back} lines back     ${s.note}" } else { copy_str(s.note) }, 16.0, 0.0, std.f32.max(width - 140.0, 60.0), STATUS_H, color, sans())
+        label_end(mut v, "Terminal", width - 136.0, 0.0, 120.0, STATUS_H, color, sans())
+        return
+    }
     if s.docs[n].unopened.len() > 0u64 {
         let info = if s.docs[n].size_bytes > 0u64 { "${s.docs[n].unopened}  ·  ${format_bytes(s.docs[n].size_bytes)}" } else { copy_str(s.docs[n].unopened) }
         label(mut v, info, 16.0, 0.0, width - 32.0, STATUS_H, color, sans())

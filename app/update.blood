@@ -68,7 +68,7 @@ fn right_click(mut s: State, x: f32, y: f32) {
             focus_pane(mut s, p)
         }
         let i = s.cur
-        open_menu(mut s, .Text, x, y)
+        open_menu(mut s, if s.docs[i].term != 0u64 { .Term } else { .Text }, x, y)
         if s.docs[i].view_mode != .Source { return }
         // Outside the selection, the click also moves the caret there. The column is
         // estimated from the mono face's width: only drawing can measure it.
@@ -101,6 +101,7 @@ pub fn update(mut s: State, move msg: Msg) {
         .Typed(t) => {
             close_menu(mut s)
             if s.mode != .Edit { type_query(mut s, t) }
+            else if s.docs[i].term != 0u64 { let k = term_at(s, i); if k != NONE { term_text(mut s, k, t) } }
             else if can_edit(s.docs[i]) { s.armed = 0u64; type_text_paired(mut s.docs[i], t, s.settings.auto_pairs); reveal(mut s) }
         }
         .Key(k, m) => {
@@ -238,6 +239,7 @@ pub fn update(mut s: State, move msg: Msg) {
             }
         }
         .Drag(l, col) => {
+            if s.docs[i].term != 0u64 { return }
             if s.box_drag {
                 let dl = visual_to_doc_line(s.docs[i], l)
                 box_select(mut s.docs[i], s.box_line, s.box_col, dl, col)
@@ -247,7 +249,7 @@ pub fn update(mut s: State, move msg: Msg) {
             }
             reveal(mut s)
         }
-        .Release => { s.dragging = false; s.box_drag = false; s.map_grab = false; s.bar_grab = false; s.side_grab = false; tidy_cursors(mut s.docs[i]); drop_dragged(mut s) }
+        .Release => { s.dragging = false; s.box_drag = false; s.map_grab = false; s.bar_grab = false; s.side_grab = false; tidy_cursors(mut s.docs[i]); term_release(mut s); drop_dragged(mut s) }
         .Tab(t) => pick_tab(mut s, t)
         .TabPress(t, x, y) => { pick_tab(mut s, t); if t < s.docs.len() { grab_tab(mut s, 0u64, t, i, x, y) } }
         .TabOver(d) => s.drop = d
@@ -351,11 +353,16 @@ pub fn update(mut s: State, move msg: Msg) {
             // A second click puts the list away.
             if s.mode == .Choose && s.choosing == c { close_palette(mut s) } else { open_choice(mut s, c) }
         }
+        .TermDown(p, row, col, shift, clicks) => { focus_pane(mut s, p); term_down(mut s, row, col, shift, clicks) }
+        .TermDrag(row, col) => term_drag(mut s, row, col)
+        .TermWheel(p, dy, row, col) => term_wheel(mut s, p, dy, row, col)
+        .TermShown => {}
         .DiskChanged => s.request = .Sync
         .Nudge => let_go(mut s)
     }
     sync_active_pane(mut s)
     settle_tabs(mut s)
+    fit_terms(mut s)
     let c = s.cur
     let lh = line_h(s)
     let want = page(s) + 2u64

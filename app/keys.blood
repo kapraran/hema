@@ -44,7 +44,9 @@ fn command(mut s: State, key: ui.KeyIn, shift: bool) {
             else if c == 104u32 && shift { open_palette(mut s, .SearchReplace) }
             else if c == 104u32 { open_palette(mut s, .Replace) }
             else if c == 114u32 && shift { open_palette(mut s, .Recent) }
+            else if c == 96u32 || c == 126u32 { new_term(mut s) }
             else if c == 109u32 && shift {
+                if s.docs[i].term != 0u64 { return }
                 s.docs[i].view_mode = if s.docs[i].view_mode == .Markdown { .Source } else { .Markdown }
             }
             else if c == 114u32 { open_palette(mut s, .Symbol) }
@@ -208,6 +210,10 @@ fn viewer_key(mut s: State, key: ui.KeyIn) -> bool {
 
 fn key_press(mut s: State, key: ui.KeyIn, mods: ui.Mods) {
     if s.menu != .Closed && menu_key(mut s, key) { return }
+    if s.mode == .Edit && !editor_chord(key, mods) {
+        let t = term_at(s, s.cur)
+        if t != NONE { term_key(mut s, t, key, mods); return }
+    }
     if key is .F { n } && n == 3u8 {
         if mods.opt { select_all_occurrences(mut s.docs[s.cur]); reveal(mut s); return }
         find_again(mut s, mods.shift)

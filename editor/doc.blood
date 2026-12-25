@@ -20,7 +20,7 @@ pub struct Change {
 const JOIN_MAX: u64 = 1048576
 
 /// How a tab is rendered in the main pane.
-@derive(Copy, Eq) pub enum ViewMode { Source, Markdown, Table, Hex }
+@derive(Copy, Eq) pub enum ViewMode { Source, Markdown, Table, Hex, Term }
 
 pub struct Doc {
     path: str
@@ -91,7 +91,10 @@ pub struct Doc {
     spans: Vec<TokSpan> = []
     /// Active code folds (sorted, non-overlapping).
     folds: Vec<Fold> = []
-    /// Display mode (source editor, rendered Markdown, aligned CSV/TSV, or hex dump).
+    /// Which terminal this tab shows (`app/term`), 0 for a file. It has no text, only a title.
+    term: u64 = 0
+    title: str = ""
+    /// Display mode (source editor, rendered Markdown, aligned CSV/TSV, hex dump or terminal).
     view_mode: ViewMode = .Source
     /// How far down the Markdown preview scrolls, as `settle_preview` last measured it.
     md_most: f32 = 0.0
@@ -134,7 +137,7 @@ fn blank_doc() -> Doc {
 
 fn is_img_doc(d: Doc) -> bool { d.img_w > 0u32 && d.img_h > 0u32 }
 
-fn is_readonly_doc(d: Doc) -> bool { d.unopened.len() > 0u64 || is_img_doc(d) }
+fn is_readonly_doc(d: Doc) -> bool { d.unopened.len() > 0u64 || is_img_doc(d) || d.term != 0u64 }
 
 /// Whether the user may change the text now. The viewers show no caret, so an edit there would go
 /// unseen; the file itself can still be saved.

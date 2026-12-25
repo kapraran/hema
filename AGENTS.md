@@ -56,11 +56,11 @@ Every file is `namespace hema`; folders are only for people. `*_tests.blood` sit
 | Where | What |
 |---|---|
 | `main.blood` | `main`, the window loop, the window title |
-| `app/` | `state` (State, Msg, sizes), `update` (the only place messages change state), `keys`, `tabs` (and discard confirmation), `panes`, `drag` (dragging tabs), `palette`, `scroll`, `layout` (geometry, word wrap), `settings` (`.hema.json`, applying `.editorconfig` to tabs), `files` (`load_start`; `perform`: disk, clipboard, window), `session`, `disk` (tabs follow their files), `folder` (open folder, tree), `browse` (Open/Save As picker), `choose` (status bar pickers), `menu`, `watch` (Win32: folder watch, right button, Explorer), `snap` (no fade-in, title bar colours, window icon) |
+| `app/` | `state` (State, Msg, sizes), `update` (the only place messages change state), `keys`, `tabs` (and discard confirmation), `panes`, `drag` (dragging tabs), `palette`, `scroll`, `layout` (geometry, word wrap), `settings` (`.hema.json`, applying `.editorconfig` to tabs), `files` (`load_start`; `perform`: disk, clipboard, window), `session`, `disk` (tabs follow their files), `folder` (open folder, tree), `browse` (Open/Save As picker), `choose` (status bar pickers), `menu`, `term` (terminal tabs), `console` (the shell behind one, and its thread), `watch` (Win32: folder watch, right button, Explorer), `snap` (no fade-in, title bar colours, window icon) |
 | `editor/` | `doc` (text, line index, lex checkpoints), `edit`, `cursors`, `editorconfig` (rules, globs, found indentation, tidying on save), `find`, `symbols`, `complete` |
 | `cli/` | `cli` (headless dispatcher), `hash` (2-char base32 FNV-1a hashlines, workspace walker), `outline` (`outline`, token-budgeted `map`), `read` (batch symbol/range hashline reader), `find` (lexer-aware SIMD search), `edit` (hash-anchored atomic single/batch patches) |
 | `lang/` | `highlight` (Lang, lex_line, Go and Markdown), `scanners` (other languages) |
-| `view/` | `draw` (layout and input), `paint` (primitives), `code` (editor and welcome), `tabs` (the top bar), `menu`, `sidebar`, `minimap`, `status`, `prompt`, `rich` (table and hex views), `markdown` (the wrapped preview), `wordmark` (the "hema" lettering, a tinted picture), `theme` (schemes and derived tones) |
+| `view/` | `draw` (layout and input), `paint` (primitives), `code` (editor and welcome), `tabs` (the top bar), `term` (a terminal's screen), `menu`, `sidebar`, `minimap`, `status`, `prompt`, `rich` (table and hex views), `markdown` (the wrapped preview), `wordmark` (the "hema" lettering, a tinted picture), `theme` (schemes and derived tones) |
 | `installer/` | `hema.nsi` (per-user NSIS installer), `path.ps1` (safe long-PATH add/remove helper) |
 | `.github/` | CI and release workflows; `actions/setup` installs Blood 0.0.22, LLVM and NSIS |
 | `docs/` | `index.html` — public project website (keep updated when user-facing features, CLI commands, or benchmarks change) |
@@ -102,6 +102,12 @@ Every file is `namespace hema`; folders are only for people. `*_tests.blood` sit
   picture of the tab follows the pointer. `order_docs` keeps `docs` in the panes' order; it renumbers every tab index.
   The loop wakes every 250 ms to `lstat` open files and poll the folder watch; a message (and so a draw) is sent
   only when something differs.
+- A terminal is a tab whose `Doc.term` is set; it has no text or path, so saving, session and recovery pass over it.
+  Its shell is started, read and parsed (`vt`) on its own thread; the window only takes the lock to copy changed rows,
+  and the reader lets go every `TERM_SLICE` bytes. Hidden terminals wake nobody. Without a terminal the loop does one
+  comparison. A fork may borrow only what outlives its scope, hence the `starts` mailbox in `main`.
+- The reader reads through a named pipe opened with `std.sys.Fs`: `read_some_max` gives its pool thread back while it
+  waits. A plain `ReadFile` would hold one, and enough terminals would use up the pool.
 - Longest known cost: `syntax.lex_line` is about 80 ns a byte, so a screen of 3600-byte lines takes about 6 ms.
   Caching spans for visible lines would be the next step if that matters.
 

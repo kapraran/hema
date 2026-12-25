@@ -164,6 +164,12 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                     pi += 1u64
                 }
             }
+            let terms: [bool; 3] = [split_n <= 1u64 && s.docs[n].term != 0u64, false, false]
+            if split_n > 1u64 {
+                for p in 0..std.num.min(split_n, 3u64) { terms[p] = s.docs[pane_doc(s, p)].term != 0u64 }
+            }
+            let on_term = s.docs[n].term != 0u64
+            let tlh = term_h(s)
             v.col("code", ui.Box { h: .Fill, style: area }) { mut v =>
                 if split_n <= 1u64 {
                     paint_code(mut v, s, cw)
@@ -212,6 +218,9 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                 let greet = if blank && split_n <= 1u64 { hello_at(x - hello_x, y - hello_y) } else { NONE }
                 let unop_hit = if unopened && !on_ptab && !on_panel && (split_n <= 1u64 || hit_pane == active_pane) { unopened_at(px - unop_x, py - unop_y) } else { NONE }
                 let on_bar = hit_pane < 3u64 && bars[hit_pane] && px >= pw - BAR_W && !on_ptab && !on_panel
+                let in_term = hit_pane < 3u64 && terms[hit_pane] && !on_ptab
+                let t_row = (std.f32.max(py - TERM_PAD, 0.0) / tlh).to_u64()
+                let t_col = (std.f32.max(px - TERM_PAD, 0.0) / cw).to_u64()
                 match ev.kind {
                     .Down { clicks, .. } => {
                         if on_row { .Send(.Pick(row)) }
@@ -220,6 +229,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                         else if on_ptab && hit_pane < 3u64 && !pt_more[hit_pane] && px >= pt_shown[hit_pane].to_f32() * pt_wide[hit_pane] { .Send(.TabSpace(hit_pane, clicks)) }
                         else if on_ptab { .Send(.PaneTabHit(hit_pane, px, y + TAB_H)) }
                         else if on_bar { .Send(.BarDown(hit_pane, py)) }
+                        else if in_term { .Send(.TermDown(hit_pane, t_row, t_col, ev.mods.shift, clicks)) }
                         else if greet != NONE { .Send(.Run(HELLO[greet])) }
                         // Beside the welcome screen's rows, a double click starts an untitled file.
                         else if blank && split_n <= 1u64 && clicks == 2u32 { .Send(.Run(1u64)) }
@@ -238,7 +248,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                             if d != drops.drop { .Send(.TabOver(d)) } else { .Take }
                         }
                         else if bar_grab { .Send(.BarDrag(py)) }
-                        else if dragging { .Send(.Drag(line, col)) }
+                        else if dragging { .Send(if on_term { .TermDrag(t_row, t_col) } else { .Drag(line, col) }) }
                         else {
                             let z: Zone = if on_row { .Row } else if flag != NONE { .Flag(flag) } else if on_panel { .Panel }
                                 else if on_ptab && hit_pane < 3u64 {
@@ -251,6 +261,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                                     else { .Nowhere }
                                 }
                                 else if greet != NONE { .Hello(greet) } else if unop_hit != NONE { .Unopened(unop_hit) }
+                                else if in_term && !on_bar { .Code }
                                 else if on_bar || blank || readonly { .Nowhere } else if px < p_gut { .Gutter } else { .Code }
                             if z != zone { .Send(.Over(z)) }
                             else if on_row && row != hit { .Send(.Hover(row)) }
@@ -263,6 +274,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                     .Wheel { dx, dy, precise, .. } => {
                         if on_panel { if dy != 0.0 { .Send(.PalWheel(dy > 0.0)) } else { .Take } }
                         else if on_ptab { if dy != 0.0 { .Send(.TabWheel(hit_pane, dy > 0.0)) } else { .Take } }
+                        else if in_term && !ev.mods.cmd { if dy != 0.0 { .Send(.TermWheel(hit_pane, wheel(dy, precise, scroll_speed), t_row, t_col)) } else { .Take } }
                         else if ev.mods.shift && !ev.mods.cmd { .Send(.HScroll(if dy != 0.0 { dy } else { dx })) }
                         else if std.f32.abs(dx) > std.f32.abs(dy) { .Send(.HScroll(dx)) }
                         else if !ev.mods.cmd {
@@ -278,7 +290,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                     _ => .Pass
                 }
             })
-            if s.map && split_n <= 1u64 {
+            if map_w(s) > 0.0 {
                 v.col("map", ui.Box { w: .Fixed(MAP_W), h: .Fill, style: area }) { mut v => paint_map(mut v, s, height) }
                 v.on_input(|move ev| match ev.kind {
                     // The welcome screen spans the empty minimap too.

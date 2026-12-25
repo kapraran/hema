@@ -20,7 +20,7 @@ fn current_loc(s: State) -> NavLoc {
 /// Record the current cursor position before a jump.
 fn push_nav(mut s: State) {
     let i = s.cur
-    if s.docs[i].blank { return }
+    if s.docs[i].blank || s.docs[i].term != 0u64 { return }
     let loc = current_loc(s)
     if s.nav_at < s.nav.len() { s.nav.truncate(s.nav_at) }
     if !s.nav.is_empty() {

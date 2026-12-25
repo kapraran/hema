@@ -185,6 +185,14 @@ pub enum Msg {
     UnopenedAction(u64)
     /// Click on the indentation, line ending or language in the status bar.
     StatusPick(Choice)
+    /// In a terminal: pane, row, column, shift held, click count
+    TermDown(u64, u64, u64, bool, u32)
+    /// row, column
+    TermDrag(u64, u64)
+    /// pane, points moved, row, column
+    TermWheel(u64, f32, u64, u64)
+    /// A terminal on screen has changed.
+    TermShown
     /// Something on disk is no longer what is shown.
     DiskChanged
     /// Run whatever `State.request` holds (a hand-off from another launch).
@@ -338,6 +346,9 @@ pub struct State {
     /// Active sidebar prompt operation (`NewFile`, `NewFolder`, `Rename`, `Delete`).
     input_kind: InputKind = .NewFile
     input_target: str = ""
+    /// The open terminals, and the last id given to one.
+    terms: Vec<TermView> = []
+    term_ids: u64 = 0
     /// Targets from the command line, opened by `load_start`.
     start_open: Vec<OpenTarget> = []
     /// Handle of the single-instance mutex, held for the life of the window.

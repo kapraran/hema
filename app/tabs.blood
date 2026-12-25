@@ -30,6 +30,8 @@ fn drop_tab(mut s: State, i: u64) {
     s.overwrite = 0u64
     let_go(mut s)
     retire_doc_image(mut s, s.docs[i])
+    let term = s.docs[i].term
+    drop_term(mut s, term)
     if s.docs[i].path.len() > 0u64 {
         if s.closed.len() >= 32u64 {
             let k: u64 = 0
@@ -60,13 +62,14 @@ fn reopen_closed(mut s: State) {
     s.request = .OpenPick
 }
 
-/// Close every tab that has nothing to lose, except `keep` (pass the tab count for none).
+/// Close every file that has nothing to lose, except `keep` (pass the tab count for none).
+/// Terminals stay: something may be running in them.
 fn close_saved(mut s: State, keep: u64) {
     s.armed = 0u64
     let k = s.docs.len()
     while k > 0u64 {
         k -= 1u64
-        if k != keep && !unsaved(s.docs[k]) { drop_tab(mut s, k) }
+        if k != keep && s.docs[k].term == 0u64 && !unsaved(s.docs[k]) { drop_tab(mut s, k) }
     }
     let left = unsaved_count(s)
     if left > 0u64 { s.note = "kept ${left} unsaved" }
@@ -124,7 +127,7 @@ pub fn show_doc_mode(mut s: State, path: str, move text: str, preview: bool) {
         }
     }
     let i = s.cur
-    if s.docs[i].path.len() == 0u64 && !s.docs[i].dirty {
+    if s.docs[i].path.len() == 0u64 && !s.docs[i].dirty && s.docs[i].term == 0u64 {
         s.docs[i] = new_doc(path, move text)
     } else {
         s.docs.push(new_doc(path, move text))
