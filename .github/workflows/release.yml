@@ -1,0 +1,45 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
+      - name: Test
+        shell: pwsh
+        run: blood test
+      - name: Build and package
+        shell: pwsh
+        env:
+          HEMA_CERT_PFX: ${{ secrets.WINDOWS_CERT_PFX }}
+          HEMA_CERT_PASS: ${{ secrets.WINDOWS_CERT_PASS }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tag = "${{ github.ref_name }}".TrimStart('v')
+          $pkg = Get-Content package.blood -Raw
+          if ($pkg -notmatch 'version:\s*"([^"]+)"' -or $Matches[1] -ne $tag) { throw "tag $tag does not match package.blood" }
+          if ($env:HEMA_CERT_PFX) {
+            [IO.File]::WriteAllBytes("$env:RUNNER_TEMP\hema.pfx", [Convert]::FromBase64String($env:HEMA_CERT_PFX))
+            $env:HEMA_CERT_FILE = "$env:RUNNER_TEMP\hema.pfx"
+            Remove-Item Env:HEMA_CERT_PFX
+            .\build.ps1 -Installer -Sign
+          } else {
+            .\build.ps1 -Installer
+          }
+      - name: Publish release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tag = "${{ github.ref_name }}"
+          $version = $tag.TrimStart('v')
+          gh release create $tag "dist\hema-$version-setup.exe" hema.exe hema.com --title "Hema $version" --generate-notes

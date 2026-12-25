@@ -1,0 +1,33 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
+      - name: Check
+        shell: pwsh
+        run: blood check
+      - name: Test
+        shell: pwsh
+        run: blood test
+      - name: Bench
+        shell: pwsh
+        run: blood bench
+      - name: Build and package
+        shell: pwsh
+        run: .\build.ps1 -Installer
+      - name: Upload installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: hema-windows-x64
+          path: |
+            hema.exe
+            hema.com
+            dist\hema-*-setup.exe
