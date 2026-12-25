@@ -2,7 +2,18 @@ namespace hema
 
 // Ctrl+R: declaration lines (headings in Markdown).
 
-fn starts(t: str, at: u64, end: u64, p: str) -> bool { at + p.len() <= end && matches_at(t, at, p) }
+fn starts(t: str, at: u64, end: u64, p: str) -> bool {
+    let pn = p.len()
+    if at + pn > end { return false }
+    let tb: [u8] = t
+    let pb: [u8] = p
+    let j: u64 = 0
+    while j < pn {
+        if tb[at + j] != pb[j] { return false }
+        j += 1u64
+    }
+    true
+}
 
 fn declares(t: str, a: u64, end: u64) -> bool {
     let tb: [u8] = t

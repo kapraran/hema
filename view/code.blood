@@ -23,9 +23,7 @@ fn tone_ink(th: Theme, t: Tok) -> ui.Color {
 /// Paint `[a, b)` in one colour from column `col`, splitting at tabs and skipping what is scrolled
 /// away; nothing past column `limit` is walked. Returns the column reached, so a line is walked
 /// once however many spans it has.
-fn paint_run(mut v: ui.View<Msg>, s: State, n: u64, cw: f32, gut: f32, lh: f32, left: u64, limit: u64, a: u64, b: u64, col: u64, y: f32, color: ui.Color, face: u8) -> u64 {
-    let tab = s.docs[n].tab
-    let bytes: [u8] = s.docs[n].text
+fn paint_run(mut v: ui.View<Msg>, text: str, bytes: [u8], tab: u64, cw: f32, gut: f32, lh: f32, left: u64, limit: u64, a: u64, b: u64, col: u64, y: f32, color: ui.Color, font: ui.Font) -> u64 {
     let i = a
     let at_col = col
     while i < b && at_col < limit {
@@ -45,15 +43,16 @@ fn paint_run(mut v: ui.View<Msg>, s: State, n: u64, cw: f32, gut: f32, lh: f32, 
         }
         let from = i
         let c = at_col
-        while c < left && from < j {
-            from = next_char(s.docs[n].text, from)
-            c += 1u64
+        if c < left {
+            while c < left && from < j {
+                from = next_char(text, from)
+                c += 1u64
+            }
         }
         if from < j {
             let x = gut + (c - left).to_f32() * cw
             // Slack keeps the last glyph from being elided on rounding.
-            let font = ui.Font.sized(s.size, face)
-            let _ = v.paint_text(s.docs[n].text[from..j], ui.PaintText { at: ui.Rect.new(x, y, (at_col + chars - c).to_f32() * cw + 32.0, lh), color, font })
+            let _ = v.paint_text(text[from..j], ui.PaintText { at: ui.Rect.new(x, y, (at_col + chars - c).to_f32() * cw + 32.0, lh), color, font })
         }
         at_col += chars
         i = j
@@ -198,8 +197,11 @@ fn paint_code_pane(mut v: ui.View<Msg>, s: State, n: u64, top: f32, view_left: u
     let has_git = s.settings.git_gutter && !s.docs[n].git_marks.is_empty()
     let has_folds = !s.docs[n].folds.is_empty()
     let doc_bytes: [u8] = s.docs[n].text
+    let doc_tab = s.docs[n].tab
+    let mono_font = ui.Font.sized(s.size, ui.FACE_MONO)
     // Without the bold face its stand-in would not line up; headings then stay regular.
     let heavy = if s.docs[n].lang == .Markdown && std.f32.abs(v.measure_text("00000000000000000000000000000000", ui.Font.sized(s.size, FACE_MONO_BOLD)) / 32.0 - cw) < 0.02 { FACE_MONO_BOLD } else { ui.FACE_MONO }
+    let bold_font = if heavy == ui.FACE_MONO { mono_font } else { ui.Font.sized(s.size, heavy) }
     let y = first.to_f32() * lh - top
     for row in rows {
         let a = s.docs[n].lines[row.line]
@@ -290,9 +292,9 @@ fn paint_code_pane(mut v: ui.View<Msg>, s: State, n: u64, top: f32, view_left: u
                 let to = std.num.min(a + span.end, row.end)
                 si += 1u64
                 if from < done || to <= from { continue }
-                if from > done { col = paint_run(mut v, s, n, cw, gut, lh, left, limit, done, from, col, y + 1.0, fg_ink, ui.FACE_MONO) }
-                let face = if span.tone == .Heading || span.tone == .Bold { heavy } else { ui.FACE_MONO }
-                col = paint_run(mut v, s, n, cw, gut, lh, left, limit, from, to, col, y + 1.0, tone_ink(th, span.tone), face)
+                if from > done { col = paint_run(mut v, s.docs[n].text, doc_bytes, doc_tab, cw, gut, lh, left, limit, done, from, col, y + 1.0, fg_ink, mono_font) }
+                let font = if span.tone == .Heading || span.tone == .Bold { bold_font } else { mono_font }
+                col = paint_run(mut v, s.docs[n].text, doc_bytes, doc_tab, cw, gut, lh, left, limit, from, to, col, y + 1.0, tone_ink(th, span.tone), font)
                 done = to
             }
         } else {
@@ -301,13 +303,13 @@ fn paint_code_pane(mut v: ui.View<Msg>, s: State, n: u64, top: f32, view_left: u
                 let from = std.num.max(a + span.start, row.start)
                 let to = std.num.min(a + span.end, row.end)
                 if from < done || to <= from { continue }
-                if from > done { col = paint_run(mut v, s, n, cw, gut, lh, left, limit, done, from, col, y + 1.0, fg_ink, ui.FACE_MONO) }
-                let face = if span.tone == .Heading || span.tone == .Bold { heavy } else { ui.FACE_MONO }
-                col = paint_run(mut v, s, n, cw, gut, lh, left, limit, from, to, col, y + 1.0, tone_ink(th, span.tone), face)
+                if from > done { col = paint_run(mut v, s.docs[n].text, doc_bytes, doc_tab, cw, gut, lh, left, limit, done, from, col, y + 1.0, fg_ink, mono_font) }
+                let font = if span.tone == .Heading || span.tone == .Bold { bold_font } else { mono_font }
+                col = paint_run(mut v, s.docs[n].text, doc_bytes, doc_tab, cw, gut, lh, left, limit, from, to, col, y + 1.0, tone_ink(th, span.tone), font)
                 done = to
             }
         }
-        if done < row.end { col = paint_run(mut v, s, n, cw, gut, lh, left, limit, done, row.end, col, y + 1.0, fg_ink, ui.FACE_MONO) }
+        if done < row.end { col = paint_run(mut v, s.docs[n].text, doc_bytes, doc_tab, cw, gut, lh, left, limit, done, row.end, col, y + 1.0, fg_ink, mono_font) }
         // Fold indicator: chevron in gutter + `… N` pill at end of folded header line.
         if has_folds && row.start == a && fold_at_start(s.docs[n], row.line) is .Some(f) {
             code_put(mut v, s, "▸", gut - 14.0, y + 1.0, 14.0, ink(th.accent), ui.FACE_MONO)
@@ -352,8 +354,8 @@ fn paint_welcome(mut v: ui.View<Msg>, s: State) {
     label(mut v, "hema", x, y, HELLO_W, 60.0, ink(th.fg), name)
     // The name ends in a caret.
     fill(mut v, x + v.measure_text("hema", name) + 6.0, y + 13.0, 3.0, 40.0, ink(th.accent))
-    let does = ["Open folder", "Open file", "Go to file", "New file", "Commands and themes"]
-    for k in 0..5u64 {
+    let does = ["Open folder", "Open file", "Open recent", "Go to file", "New file", "Commands and themes"]
+    for k in 0..6u64 {
         let row = y + HELLO_HEAD + k.to_f32() * HELLO_ROW
         let lit = s.zone == .Hello(k)
         if lit { round_fill(mut v, x - 10.0, row, HELLO_W + 20.0, HELLO_ROW, 6.0, ink(raised(th))) }

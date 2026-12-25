@@ -10,6 +10,64 @@ pub struct SymSpan {
     pub sig: str
 }
 
+/// Fast declaration-keyword check switching on length and first byte.
+fn is_decl_kw(w: str) -> bool {
+    let n = w.len()
+    if n < 2u64 || n > 10u64 { return false }
+    let b: [u8] = w
+    match n {
+        2u64 => b[0u64] == 'f' && b[1u64] == 'n'
+        3u64 => match b[0u64] {
+            'p' => w == "pub"
+            'd' => w == "def"
+            'r' => w == "rpc"
+            _ => false
+        }
+        4u64 => match b[0u64] {
+            'p' => w == "priv" || w == "pure"
+            'f' => w == "func"
+            'e' => w == "enum"
+            't' => w == "type" || w == "test"
+            'i' => w == "impl"
+            _ => false
+        }
+        5u64 => match b[0u64] {
+            'a' => w == "async"
+            'f' => w == "final"
+            'l' => w == "local"
+            'c' => w == "class" || w == "const"
+            't' => w == "trait"
+            _ => false
+        }
+        6u64 => match b[0u64] {
+            'p' => w == "public"
+            'e' => w == "export" || w == "effect"
+            's' => w == "static" || w == "struct"
+            'm' => w == "module"
+            _ => false
+        }
+        7u64 => match b[0u64] {
+            'p' => w == "private"
+            'd' => w == "default"
+            'm' => w == "message"
+            's' => w == "service"
+            _ => false
+        }
+        8u64 => match b[0u64] {
+            'a' => w == "abstract"
+            'f' => w == "function"
+            _ => false
+        }
+        9u64 => match b[0u64] {
+            'p' => w == "protected"
+            'i' => w == "interface"
+            'n' => w == "namespace"
+            _ => false
+        }
+        _ => false
+    }
+}
+
 /// Extract the primary identifier from a declaration line (or heading text for Markdown).
 fn sym_name_of(line: str, is_md: bool) -> str {
     let tb: [u8] = line
@@ -31,14 +89,7 @@ fn sym_name_of(line: str, is_md: bool) -> str {
         while i < n && is_word(tb[i]) { i += 1u64 }
         if i == start { break }
         let w = line[start..i]
-        let is_kw = w == "pub" || w == "priv" || w == "pure" || w == "public" || w == "private"
-            || w == "protected" || w == "export" || w == "default" || w == "async"
-            || w == "abstract" || w == "static" || w == "final" || w == "local"
-            || w == "fn" || w == "func" || w == "function" || w == "def" || w == "class"
-            || w == "struct" || w == "enum" || w == "interface" || w == "type" || w == "trait"
-            || w == "impl" || w == "effect" || w == "module" || w == "namespace" || w == "test"
-            || w == "const" || w == "message" || w == "service" || w == "rpc"
-        if !is_kw {
+        if !is_decl_kw(w) {
             // Go method receiver: `func (r *Repo) Name(` -> skip `(...)`
             return copy_str(w)
         }
@@ -67,14 +118,7 @@ fn sym_full_name(line: str, is_md: bool) -> str {
         while i < n && (is_word(tb[i]) || tb[i] == '.') { i += 1u64 }
         if i == start { break }
         let w = line[start..i]
-        let is_kw = w == "pub" || w == "priv" || w == "pure" || w == "public" || w == "private"
-            || w == "protected" || w == "export" || w == "default" || w == "async"
-            || w == "abstract" || w == "static" || w == "final" || w == "local"
-            || w == "fn" || w == "func" || w == "function" || w == "def" || w == "class"
-            || w == "struct" || w == "enum" || w == "interface" || w == "type" || w == "trait"
-            || w == "impl" || w == "effect" || w == "module" || w == "namespace" || w == "test"
-            || w == "const" || w == "message" || w == "service" || w == "rpc"
-        if !is_kw { return copy_str(w) }
+        if !is_decl_kw(w) { return copy_str(w) }
         let k = i
         while k < n && (tb[k] == 32u8 || tb[k] == 9u8) { k += 1u64 }
         if k < n && tb[k] == '(' {

@@ -146,7 +146,16 @@ fn scan_from(t: str, from: u64, to: u64, q: str, exact: bool, k: u64) -> u64 {
     }
     let a = q.byte(k)
     let b = if a >= 'a' && a <= 'z' { a - 32u8 } else { a }
-    let k2 = if k + 1u64 < qn { qn - 1u64 } else { 0u64 }
+    let a_lo = lower(a)
+    let k2: u64 = 0
+    let k2_found = false
+    // Prefer a guard byte that differs from the pivot so repeated digits/letters don't collide.
+    let gi: u64 = qn
+    while gi > 0u64 {
+        gi -= 1u64
+        if gi != k && lower(q.byte(gi)) != a_lo { k2 = gi; k2_found = true; break }
+    }
+    if !k2_found { k2 = if k + 1u64 < qn { qn - 1u64 } else { 0u64 } }
     let g_lo = lower(q.byte(k2))
     let g_hi = if g_lo >= 'a' && g_lo <= 'z' { g_lo - 32u8 } else { g_lo }
     let tb: [u8] = t
