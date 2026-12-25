@@ -1,7 +1,7 @@
 # Hema
 
-A stupidly fast, native text editor for Windows, written in [Blood](https://github.com/anomalyco/blood).
-Named after Greek *αίμα* (*aíma*, blood).
+A stupidly fast, native text editor and headless agent CLI for Windows, written in [Blood](https://github.com/anomalyco/blood).
+Zero Electron, zero LSPs, ~54 MB RAM. Named after Greek *αίμα* (*aíma*, blood).
 
 **[Website](https://kapraran.github.io/hema/)**
 
@@ -11,21 +11,62 @@ Named after Greek *αίμα* (*aíma*, blood).
 
 ## Features
 
-- Split panes (up to 3 side-by-side columns)
-- Goto anything (`.gitignore`-aware, ranked fuzzy scoring), goto symbol, jump to definition (`F12`), navigation history (`Alt+Left` / `Alt+Right`), and a command palette
-- Code folding (brace, indent, and Markdown heading spans) with gutter fold toggles
-- Multiple cursors (`Ctrl+D`, `Alt+F3` select all, `Alt+drag` box selection), join lines, and indent guides
-- Find and replace with exact case (`Alt+C`), whole word (`Alt+W`), regex (`Alt+R`), in-selection (`Alt+L`), by key or by click, find in files, and replace in files (`Ctrl+Shift+H`)
-- Git branch in the status bar, live diff gutter markers (added / modified / deleted), and hunk navigation (`Alt+F5`)
-- Folder tree with preview tabs, reopen closed tab (`Ctrl+Shift+T`), tabs that scroll when there are many, and a minimap that marks the caret and matches (a scroll bar takes its place when it is off)
-- Reads `.editorconfig`, and otherwise keeps to the indentation a file already uses
-- Settings in a JSONC file (`%USERPROFILE%\.hema.json`) — live changes like zoom, theme, sidebar, minimap, and word wrap persist automatically
-- Binary, oversized (>64 MB), or unreadable files open a clean placeholder tab with buttons to open in the default app, choose an app, or reveal in Explorer
-- Highlighting for JS, Go, Markdown and many more (no LSP)
-- 16 colour schemes
-- Open files follow changes on disk; unsaved edits are never replaced
+- **Split panes & tabs**: up to 3 side-by-side panes, each with its own scrolling tab bar, preview tabs, and reopen closed tab (`Ctrl+Shift+T`)
+- **Fast navigation**: Goto Anything (`.gitignore`-aware ranked fuzzy search), Goto Symbol (`Ctrl+R`), zero-LSP Jump to Definition (`F12`), nav history (`Alt+Left` / `Alt+Right`), and command palette (`Ctrl+Shift+P`)
+- **Editing**: multiple cursors (`Ctrl+D`, `Alt+F3` select all, `Alt+drag` box selection), code folding (braces, indentation, Markdown headings), indent guides, join lines, auto-pairs, and bracket matching
+- **Search & replace**: regex (`Alt+R`), whole word (`Alt+W`), exact case (`Alt+C`), in-selection (`Alt+L`), find in files, and replace in files (`Ctrl+Shift+H`)
+- **Git**: current branch in the status bar, live diff gutter markers (added / modified / deleted), and hunk navigation (`Alt+F5`)
+- **35 languages, no LSP**: Blood, Rust, Go, JS/TS/JSX/TSX, Python, C/C++, Java, C#, Swift, Kotlin, Zig, Dart, PHP, Ruby, Lua, Shell, PowerShell, Batch, SQL, GraphQL, Protobuf, HTML/XML/SVG/Vue/Svelte/Astro, CSS/SCSS/Less, JSON/JSONC, YAML/TOML/INI, Markdown, Diff, Dockerfile, Makefile, CMake, and Terraform/HCL
+- **Built-in image viewer**: read-only raster tabs for PNG, JPEG, GIF, WebP, BMP, QOI, and PPM with fit-to-pane, zoom (`Ctrl+` / `Ctrl-` / `Ctrl+0`), and live disk reload
+- **Safe file handling**: open files follow changes on disk without ever overwriting unsaved edits; binary, oversized (>64 MB), or unreadable files open a clean placeholder tab with Open / Open With / Reveal in Explorer actions
+- **Look & config**: 16 colour schemes, minimap with caret & match markers, `.editorconfig` support, and JSONC settings (`%USERPROFILE%\.hema.json`) that auto-persist live toggles
 
-## Speed
+## Agent CLI (`hema`)
+
+`build.ps1` produces `hema.exe` (GUI, no console flash) and `hema.com` (the same native binary in console subsystem). Because Windows `PATHEXT` prefers `.com` in terminals, typing `hema` works for both GUI and CLI. CLI commands run before GPU/window init and finish in sub-millisecond to low-millisecond time.
+
+Typical agent loop — **orient → locate → slice → patch**:
+
+```powershell
+hema map --budget 800                                    # repo symbol map within ~800 tokens
+hema find "scan_from" --code --limit 20                  # SIMD search, skips comments & strings
+hema read editor/doc.blood@new_doc README.md#Benchmarks  # exact symbol/section with L:HH| hashlines
+hema edit editor/doc.blood --replace 42:k0..45:8r --text "    return 0"
+```
+
+### Commands
+
+| Command | Purpose | Key flags |
+|---|---|---|
+| `hema map [dir]` | Token-budgeted repository symbol overview | `--budget N` |
+| `hema outline <file>...` | Symbol signatures with `[Lstart-Lend]` ranges | |
+| `hema read <spec>...` | Batch reader (`file`, `file:lo-hi`, `file@sym`, `file#heading`) outputting `L:HH\|` hashlines | `--raw`, `--no-comments`, `--max-line N` (default 400) |
+| `hema find <query> [path...]` | Lexer-aware SIMD search grouped by file & enclosing symbol | `--code`, `--defs`, `--no-comments`, `--no-strings`, `--exact`, `--limit N` |
+| `hema edit <file> <op>` | Hash-anchored single edit (`--replace`, `--after`, `--before`, `--delete L:HH[..L:HH]`, `--sym NAME`) | `--text STR`, `--stdin`, `--dry-run` |
+| `hema edit --batch` | Atomic multi-file edit script from stdin | `--dry-run` |
+
+### Why agents use it
+
+- **Low token cost**: `map --budget` caps repo orientation; `read` slices exact symbols/headings, strips comments (`--no-comments`), and clamps minified lines (`--max-line`).
+- **Noise-free search**: `find --code` skips comments and strings using the editor's lexer (zero lexing on non-matching files) and reports the enclosing symbol.
+- **No stale or partial edits**: every line in `hema read` carries a 2-char base32 FNV-1a hash (`42:k0|`). `hema edit` validates every anchor across all files in memory before touching disk, preserves EOL style, and applies `.editorconfig` rules on save.
+
+Batch script format for `hema edit --batch` (via stdin):
+
+```text
+=== path/to/file.blood
+@replace 42:k0..45:8r
+    return 0
+@end
+@after 10:a1
+    let ready = true
+@end
+@delete 20:b2..22:c3
+```
+
+Directives: `@replace L:HH[..L:HH]`, `@after L:HH`, `@before L:HH`, `@sym NAME` (terminated by `@end`), and `@delete L:HH[..L:HH]`.
+
+## Benchmarks
 
 Medians from `blood bench` (`-O3`) on one desktop PC, tested on a **5 MB (60,000-line) JavaScript file** and a **5,000-file workspace**. Disk and GPU time are not included. A 144 Hz frame budget is **6.9 ms**.
 
@@ -43,36 +84,18 @@ Medians from `blood bench` (`-O3`) on one desktop PC, tested on a **5 MB (60,000
 | Type + backspace in the middle of 5 MB file | **1.20 ms** | |
 | Open & line-index 5 MB (60,000 lines) | **2.33 ms** | |
 
-### Headless Agent CLI (`hema`)
+### Headless CLI (`hema`)
 
 | Benchmark | Median | Notes |
 |---|---|---|
 | Emit 200 hash-anchored lines (`read`) | **17 µs** | 2-char FNV-1a line hashes |
 | SIMD search across 5 MB, no match (`find`) | **57 µs** | zero lexing on non-matching files |
-| Outline 60,000 lines with symbol ranges (`outline`) | **1.78 ms** | brace / indent / Markdown spans |
 | Lexer-filtered `--code` hit on line 59,999 (`find --code`) | **0.61 ms** | zero-copy SIMD, skips comments & strings, adds enclosing symbol |
-
-## Agent CLI
-
-`build.ps1` emits `hema.exe` (GUI, no console flash) alongside `hema.com` (the same native binary in console subsystem — Windows `PATHEXT` prefers `.com` in terminals, so you just type `hema` for everything):
-
-```powershell
-hema map --budget 800
-hema outline editor/doc.blood
-hema read editor/doc.blood@new_doc README.md#Speed
-hema find "scan_from" --code --limit 20
-hema edit file.blood --replace 42:k0..45:8r --text "    return 0"
-```
-
-- `outline` & `map` — symbol signatures with `[Lstart-Lend]` ranges; `map --budget N` caps output to an approximate token budget
-- `read` — batch symbol/range slices (`file:lo-hi`, `file@sym`, `file#heading`) with `L:HH|` hashlines, `--no-comments`, and minified-line clamping
-- `find` — lexer-aware SIMD search (`--code`, `--defs`, `--no-comments`, `--no-strings`) grouped by file and enclosing symbol
-- `edit` — hash-anchored single edits or `--batch` atomic multi-file patches from stdin; validates every hash before touching disk and applies `.editorconfig` rules on save
+| Outline 60,000 lines with symbol ranges (`outline`) | **1.78 ms** | brace / indent / Markdown spans |
 
 ## Build
 
-You need Windows, [Blood](https://github.com/anomalyco/blood) 0.0.22, LLVM, and the Visual Studio Build Tools with a
-Windows SDK. `blood` and LLVM's `bin` folder must be on your `PATH`.
+Requires Windows x64, [Blood](https://github.com/anomalyco/blood) 0.0.22, LLVM, and Visual Studio Build Tools with a Windows SDK (`blood` and LLVM's `bin` directory on `PATH`).
 
 ```powershell
 git clone https://github.com/kapraran/hema
@@ -86,9 +109,7 @@ cd hema
 
 | Keys | Action |
 |---|---|
-| `Ctrl+P` | Goto anything |
-| `Ctrl+R` | Goto symbol |
-| `Ctrl+G` | Goto line |
+| `Ctrl+P` / `Ctrl+R` / `Ctrl+G` | Goto anything / goto symbol / goto line |
 | `F12` | Go to definition (zero-LSP) |
 | `Alt+Left` / `Alt+Right` | Navigate back / forward |
 | `Ctrl+Shift+P` | Command palette |
@@ -97,21 +118,20 @@ cd hema
 | `Ctrl+Shift+[` / `]` | Fold / unfold block (or click gutter) |
 | `Ctrl+D` / `Alt+F3` | Add next occurrence / select all occurrences |
 | `Ctrl+click`, `Ctrl+Alt+Up` / `Down`, `Alt+drag` | Add cursor / column box selection |
-| `Ctrl+J` | Join lines |
+| `Ctrl+J` / `Ctrl+/` | Join lines / toggle comment |
 | `Ctrl+Shift+T` | Reopen closed tab |
 | `Ctrl+F` / `Ctrl+H` | Find / replace (`Alt+C` case, `Alt+W` word, `Alt+R` regex, `Alt+L` in selection) |
 | `F3` / `Shift+F3` | Next / previous match |
-| `Enter` / `Ctrl+Enter` | While replacing: this match / all of them |
+| `Enter` / `Ctrl+Enter` | While replacing: this match / all matches |
 | `Ctrl+Shift+F` / `Ctrl+Shift+H` | Find in files / replace in files |
-| `Alt+F5` / `Shift+Alt+F5` | Next / previous Git change |
+| `Alt+F5` / `Shift+Alt+F5` | Next / previous Git hunk |
+| `Ctrl+=` / `Ctrl+-` / `Ctrl+0` | Zoom in / out / reset (text & images) |
 | `Ctrl+O` / `Ctrl+Shift+O` | Open file / folder |
-| `Ctrl+B` | Toggle the side bar |
-| `Ctrl+/` | Toggle comment |
+| `Ctrl+B` | Toggle sidebar |
 
 ## Settings
 
-Run "Preferences: Settings" from the command palette. It opens `%USERPROFILE%\.hema.json`, and saving it applies it.
-Comments and trailing commas are fine. Interactive changes (zoom, theme, sidebar, minimap, word wrap, view toggles) patch only the changed key in `.hema.json` and leave everything else untouched.
+Run **Preferences: Settings** from the command palette to edit `%USERPROFILE%\.hema.json` (JSONC — comments and trailing commas supported). Saving applies only changed keys; interactive toggles (zoom, theme, sidebar, minimap, word wrap) patch only that key in place.
 
 ```jsonc
 {
@@ -138,7 +158,7 @@ Comments and trailing commas are fine. Interactive changes (zoom, theme, sidebar
 }
 ```
 
-Indentation comes from `.editorconfig` first, then `editor.indent` (`"auto"` inspects the file and falls back to spaces of `editor.indentSize`; `"spaces"` or `"tabs"` forces it). From `.editorconfig`, Hema uses `indent_style`, `indent_size`, `tab_width`, `end_of_line`, `trim_trailing_whitespace` and `insert_final_newline`.
+Indentation follows `.editorconfig` first (`indent_style`, `indent_size`, `tab_width`, `end_of_line`, `trim_trailing_whitespace`, `insert_final_newline`), then `editor.indent` (`"auto"` detects from the file, falling back to `editor.indentSize` spaces).
 
 ## Development
 
@@ -149,9 +169,8 @@ blood test
 blood bench
 ```
 
-[AGENTS.md](AGENTS.md) covers the layout, the performance rules and what to watch for in Blood. Commits follow
-[Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/).
+See [AGENTS.md](AGENTS.md) for codebase layout, performance invariants, and Blood notes. Commits follow [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/).
 
 ## Licence
 
-[MIT](LICENSE). The website's fonts in `docs/fonts` are under the SIL Open Font License.
+[MIT](LICENSE). Website fonts in `docs/fonts` are under the SIL Open Font License.

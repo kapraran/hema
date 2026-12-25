@@ -3,11 +3,11 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Hema: a stupidly fast text editor, written in Blood</title>
-<meta name="description" content="A small, native text editor for Windows, written in Blood. Opens big files in milliseconds.">
+<title>Hema: a stupidly fast text editor &amp; agent CLI, written in Blood</title>
+<meta name="description" content="A small, native text editor and headless agent CLI for Windows, written in Blood. Zero Electron, zero LSPs, ~54 MB RAM, sub-millisecond frames.">
 <meta name="theme-color" content="#090909">
-<meta property="og:title" content="Hema: a stupidly fast text editor">
-<meta property="og:description" content="A small, native text editor for Windows, written in Blood.">
+<meta property="og:title" content="Hema: a stupidly fast text editor &amp; agent CLI">
+<meta property="og:description" content="Native Windows text editor and headless agent CLI written in Blood. Opens big files in milliseconds.">
 <link rel="icon" href="hema.ico">
 <link rel="preload" href="fonts/openmono-kinky-400.woff2" as="font" type="font/woff2" crossorigin>
 <style>
@@ -45,6 +45,7 @@ dd { margin: 0; color: var(--dim) }
 .subhead { margin: 24px 0 10px; font: 500 13px/1.2 "OpenMono Cond", "OpenMono", monospace; text-transform: uppercase; letter-spacing: .08em; color: var(--red-text) }
 .subhead:first-child { margin-top: 0 }
 ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 8px; color: var(--dim) }
+li strong { color: #fff; font-weight: 700 }
 pre { margin: 0 0 16px; padding: 18px 21px; overflow-x: auto; background: #131211; border: 1px solid var(--line); font: inherit }
 code { font: inherit }
 .small { margin-top: 16px; color: var(--dim) }
@@ -67,10 +68,10 @@ footer { padding-top: 88px; padding-bottom: 48px; color: var(--dim) }
 <main>
   <header>
     <h1>Hema</h1>
-    <p>a <span class="stamp">stupidly fast</span> text editor for Windows.<br>
-    native, and written entirely in <a href="https://blood-lang.org">Blood</a>.</p>
+    <p>a <span class="stamp">stupidly fast</span> native text editor and agent CLI for Windows.<br>
+    written entirely in <a href="https://blood-lang.org">Blood</a>. zero Electron, zero LSPs, ~54 MB RAM.</p>
     <p class="note">early version. keep backups of anything you care about.</p>
-    <p class="links"><a href="https://github.com/kapraran/hema">GitHub</a><a href="#cli">CLI</a><a href="#build">Build it</a></p>
+    <p class="links"><a href="https://github.com/kapraran/hema">GitHub</a><a href="#speed">Speed</a><a href="#cli">Agent CLI</a><a href="#build">Build it</a></p>
   </header>
 
   <img class="shot" src="hema.png" width="1486" height="933" alt="Hema editing Blood source files in split panes, with the folder tree on the left and a minimap on the right">
@@ -94,41 +95,40 @@ footer { padding-top: 88px; padding-bottom: 48px; color: var(--dim) }
       <dl>
         <dt>17 µs</dt><dd>emit 200 hash-anchored lines (<code>hema read</code>)</dd>
         <dt>57 µs</dt><dd>SIMD scan across 5 MB with no match (<code>hema find</code>)</dd>
-        <dt>1.78 ms</dt><dd>outline 60,000 lines with symbol ranges (<code>hema outline</code>)</dd>
         <dt>0.61 ms</dt><dd>lexer-filtered <code>--code</code> hit on line 59,999 + enclosing symbol</dd>
+        <dt>1.78 ms</dt><dd>outline 60,000 lines with symbol ranges (<code>hema outline</code>)</dd>
       </dl>
-      <p class="small">medians from <code>blood bench</code> (-O3) on one desktop PC. disk and GPU time not included.</p>
+      <p class="small">O(visible) rendering, checkpointed lazy lexing, SIMD byte scans, and zero idle timers. medians from <code>blood bench</code> (-O3) on one desktop PC; disk and GPU time not included.</p>
     </div>
   </section>
 
   <section>
     <h2>What's in it</h2>
     <ul>
-      <li>split panes (up to 3 columns), scrolling tab bars, preview tabs and reopen closed tab</li>
-      <li>minimap that marks the caret and every plain-text match in view</li>
-      <li>goto anything (<code>.gitignore</code>-aware ranked fuzzy search), goto symbol, jump to definition (<code>F12</code>) and nav history</li>
-      <li>code folding (braces, indentation, Markdown headings) and subtle indent guides</li>
-      <li>multiple cursors, column box selection, join lines and select all occurrences</li>
-      <li>find &amp; replace with regex, whole-word, case, in-selection and replace in files</li>
-      <li>git branch in the status bar, live diff gutter bars and hunk jumping</li>
-      <li>highlighting for JS, Go, Markdown and many more, 16 schemes, settings and <code>.editorconfig</code></li>
+      <li><strong>split panes</strong> — up to 3 columns with per-pane scrolling tab bars, preview tabs and reopen closed tab</li>
+      <li><strong>navigation</strong> — goto anything (<code>.gitignore</code>-aware fuzzy), goto symbol, jump to definition (<code>F12</code>), nav history and command palette</li>
+      <li><strong>editing</strong> — multiple cursors, column box selection, code folding, indent guides, join lines and minimap match markers</li>
+      <li><strong>search</strong> — find &amp; replace with regex, whole-word, case, in-selection and replace in files</li>
+      <li><strong>git</strong> — branch in the status bar, live diff gutter bars and hunk jumping (<code>Alt+F5</code>)</li>
+      <li><strong>35 languages</strong> — Blood, Rust, Go, JS/TS/JSX/TSX, Python, C/C++, Java, C#, Swift, Kotlin, Zig, Dart, PHP, Ruby, Lua, Shell, PowerShell, Batch, SQL, GraphQL, Protobuf, HTML/XML/Vue/Svelte, CSS/SCSS, JSON/YAML/TOML, Markdown, Diff, Docker, Make, CMake and HCL</li>
+      <li><strong>images &amp; binaries</strong> — native raster viewer (PNG, JPEG, GIF, WebP, BMP, QOI, PPM) with zoom and live reload; clean placeholders for binaries and &gt;64 MB files</li>
+      <li><strong>stays out of your way</strong> — 16 schemes, <code>.editorconfig</code>, live disk reload (never overwrites unsaved edits) and JSONC settings</li>
     </ul>
   </section>
 
   <section id="cli">
     <h2>CLI for agents</h2>
     <div>
-      <p style="color:var(--dim);margin-bottom:16px">the same engine runs headless with no GPU startup, built for fast, token-efficient reads, searches and atomic edits.</p>
+      <p style="color:var(--dim);margin-bottom:16px">the same native engine runs headless with no GPU startup — built to cut token burn and reject stale edits before touching disk.</p>
 <pre><code>hema map --budget 800
-hema outline editor/doc.blood
-hema read editor/doc.blood@new_doc README.md#Speed
 hema find "scan_from" --code --limit 20
-hema edit file.blood --replace 42:k0..45:8r --text "    return 0"</code></pre>
+hema read editor/doc.blood@new_doc README.md#Benchmarks --no-comments
+hema edit editor/doc.blood --replace 42:k0..45:8r --text "    return 0"</code></pre>
       <ul>
-        <li><code>outline</code> &amp; <code>map</code> — symbol signatures with line ranges, capped to a token budget</li>
-        <li><code>read</code> — batch symbol/range slices with 2-char line hashes, optional <code>--no-comments</code> and minified-line clamping</li>
-        <li><code>find</code> — lexer-aware SIMD search (<code>--code</code>, <code>--defs</code>) grouped by enclosing symbol</li>
-        <li><code>edit</code> — hash-anchored single or <code>--batch</code> atomic multi-file patches; rejects stale hashes before touching disk</li>
+        <li><strong>map &amp; outline</strong> — symbol signatures with <code>[Lstart-Lend]</code> ranges; <code>map --budget N</code> caps repo overview to a token budget</li>
+        <li><strong>read</strong> — batch <code>file:lo-hi</code>, <code>file@sym</code> and <code>file#heading</code> slices with 2-char FNV-1a <code>L:HH|</code> hashlines, <code>--no-comments</code> and <code>--max-line</code> clamping</li>
+        <li><strong>find</strong> — lexer-aware SIMD search (<code>--code</code>, <code>--defs</code>, <code>--no-comments</code>, <code>--no-strings</code>) grouped by file and enclosing symbol</li>
+        <li><strong>edit</strong> — hash-anchored <code>--replace</code>, <code>--after</code>, <code>--before</code>, <code>--delete</code>, <code>--sym</code>, <code>--dry-run</code>, or atomic multi-file <code>--batch</code> from stdin; validates every hash in memory first and respects <code>.editorconfig</code></li>
       </ul>
     </div>
   </section>
@@ -139,8 +139,9 @@ hema edit file.blood --replace 42:k0..45:8r --text "    return 0"</code></pre>
 <pre><code>git clone https://github.com/kapraran/hema
 cd hema
 .\build.ps1
-.\hema          # GUI editor (or: .\hema outline file.blood)</code></pre>
-      <p class="note" style="margin:0">needs <a href="https://github.com/anomalyco/blood">Blood</a>, LLVM and the Visual Studio Build Tools.</p>
+.\hema          # GUI editor (hema.exe)
+.\hema help     # headless CLI (hema.com)</code></pre>
+      <p class="note" style="margin:0">Windows x64. needs <a href="https://github.com/anomalyco/blood">Blood</a>, LLVM and the Visual Studio Build Tools. <code>build.ps1</code> emits both <code>hema.exe</code> and <code>hema.com</code> so <code>hema</code> works cleanly in terminals and desktop.</p>
     </div>
   </section>
 </main>
