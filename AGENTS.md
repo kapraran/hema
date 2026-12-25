@@ -125,6 +125,11 @@ Every file is `namespace aima`; folders are only for people. `*_tests.blood` sit
   iteration count changing, not a failure.
 - Prefer file tools to write `.blood` files (PowerShell here-strings mangle `$` in Blood strings).
 
+## Commits
+
+Always use [Conventional Commits 1.0.0](https://www.conventionalcommits.org/en/v1.0.0/): `type(optional scope): summary`,
+for example `feat: add split view` or `fix(find): keep the caret in place`.
+
 ## Finish gate
 
 `blood check` + `blood lint` + `blood test` + `blood bench` + `.\build.ps1`.
