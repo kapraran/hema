@@ -11,7 +11,7 @@ A simple, ultrafast Sublime Text alternative written in **Blood** (https://githu
 - Open Markdown and programming-language files (at minimum **JS, Go, Markdown**; others via first-party `pkg/syntax`).
 - Minimal syntax highlighting, **no LSPs** for now.
 - **Millisecond-level loading** and no struggle on big files (virtualized rendering, lazy lexing, no per-line widgets).
-- A crimson **blood** look: dark red theme and accents. **No dripping or blood-drop decorations**: the user asked for
+- A quiet, modern look: near-black neutrals, with crimson kept for what needs the eye (see Look). **No dripping or blood-drop decorations**: the user asked for
   them to be removed.
 - Theme of the project: **PERF PERF PERF**. Every change should preserve O(visible) draw cost and fast open/scroll.
 - User is impatient: ship working, visible progress fast; avoid long detours.
@@ -54,11 +54,23 @@ Every file is `namespace aima`; folders are only for people. `*_tests.blood` sit
 | Where | What |
 |---|---|
 | `main.blood` | `main`, the window loop, the window title |
-| `app/` | `state` (State, Msg, sizes), `update` (the only place messages change state), `keys`, `tabs` (and discard confirmation), `palette`, `scroll`, `layout` (geometry, word wrap), `files` (`load_start`; `perform`: disk, clipboard, window), `session`, `disk` (tabs follow their files), `folder` (open folder, tree), `browse` (Open/Save As picker), `menu`, `watch` (Win32: folder watch, right button, Explorer), `snap` (no fade-in) |
+| `app/` | `state` (State, Msg, sizes), `update` (the only place messages change state), `keys`, `tabs` (and discard confirmation), `palette`, `scroll`, `layout` (geometry, word wrap), `files` (`load_start`; `perform`: disk, clipboard, window), `session`, `disk` (tabs follow their files), `folder` (open folder, tree), `browse` (Open/Save As picker), `menu`, `watch` (Win32: folder watch, right button, Explorer), `snap` (no fade-in, title bar colours, window icon) |
 | `editor/` | `doc` (text, line index, lex checkpoints), `edit`, `cursors`, `find`, `symbols`, `complete` |
 | `lang/` | `highlight` (Lang, lex_line, Go and Markdown), `scanners` (other languages) |
-| `view/` | `draw` (layout and input), `paint` (primitives), `code` (editor and welcome), `tabs`, `sidebar`, `minimap`, `status`, `prompt`, `theme` |
+| `view/` | `draw` (layout and input), `paint` (primitives), `code` (editor and welcome), `tabs` (the top bar), `menu`, `sidebar`, `minimap`, `status`, `prompt`, `theme` (schemes and derived tones) |
+| `assets/` | `aima.ico`, and `make-icon.ps1` which draws it; `build.ps1` puts it in the exe |
 | `bench/` | `bench_tests` |
+
+## Look
+
+- Chrome tones (`hovered`, `raised`, `panel`, `picked`, `edge`, `soft`, `dimmed`, `faint` in `view/theme`) are mixed from
+  each scheme's own background and text. Don't add chrome colours per scheme, or fixed reds: the accent is for the caret,
+  unsaved work and matches; solid red (`ALARM_RED`) is for warnings only.
+- One 38 px top bar holds the menu button, the folder name and the tabs. The menu titles take its place while a menu is open.
+- Interface text is the sans face and goes through `label`, `label_mid` or `label_end`, which centre it. `PaintText.pin_y`
+  centres in the whole node, not in the text's box.
+- Two installed faces are registered in `add_fonts`: `FACE_ICON` (Segoe MDL2 Assets) and `FACE_MONO_BOLD`.
+- Markdown markers are not dimmed: one extra text run each made a dense Markdown frame 20% slower.
 
 ## How it stays fast
 
@@ -66,7 +78,10 @@ Every file is `namespace aima`; folders are only for people. `*_tests.blood` sit
 - `paint_run` carries the column along a row and stops at the right edge. Never call `column()` from the line start
   once per token: that made a minified file take 146 ms a frame.
 - Lex state is checkpointed every `STRIDE` lines; a frame lexes from the nearest checkpoint.
-- Byte scans use `std.bytes.find`, `find_byte`, `find_byte2` (SIMD).
+- Byte scans use `std.bytes.find`, `find_byte`, `find_byte2` (SIMD). Find jumps between copies of the query's rarest byte
+  (`pivot`), not its first.
+- Everything that opens (menus, palette, goto, find, tabs) shows in the next frame, with no transition. The `bench_open_*`
+  benches time each from the key to its frame.
 - No animations and no draw timers: an idle window draws nothing. Hover sends a message only when the zone changes.
   The loop wakes every 250 ms to `lstat` open files and poll the folder watch; a message (and so a draw) is sent
   only when something differs.

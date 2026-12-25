@@ -15,6 +15,9 @@ extern service Win32 {
     fn client_rect(window: u64, @ptr mut rect: [i32]) -> i32 = "GetClientRect"
     fn foreground() -> u64 = "GetForegroundWindow"
     fn metric(which: i32) -> i32 = "GetSystemMetrics"
+    fn module(name: u64) -> u64 = "GetModuleHandleW"
+    fn load_image(module: u64, id: u64, kind: u32, w: i32, h: i32, flags: u32) -> u64 = "LoadImageW"
+    fn send(window: u64, msg: u32, w: u64, l: u64) -> i64 = "SendMessageW"
 }
 
 /// Where the right button was just pressed, in window points. Blood's Windows shell passes

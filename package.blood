@@ -7,7 +7,7 @@ Package {
             "ui_win_hwnd_for_host", "DwmSetWindowAttribute", "SetCurrentDirectoryW", "WaitForSingleObject"
             "FindFirstChangeNotificationW", "FindNextChangeNotification", "FindCloseChangeNotification"
             "ShellExecuteW", "GetAsyncKeyState", "GetCursorPos", "ScreenToClient", "GetClientRect"
-            "GetForegroundWindow", "GetSystemMetrics"
+            "GetForegroundWindow", "GetSystemMetrics", "GetModuleHandleW", "LoadImageW", "SendMessageW"
         ]
         windows: Link { libs: ["shell32", "user32"] }
     }

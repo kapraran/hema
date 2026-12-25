@@ -2,24 +2,45 @@ namespace aima
 
 // Painting primitives and the small helpers the painters share.
 
-/// The crimson of the accent lines, on every color scheme.
-const BLOOD_RED: u32 = 0xa8001d
-const BLOOD_WET: u32 = 0xe5133a
+/// Behind warnings, on every color scheme.
+const ALARM_RED: u32 = 0xa8001d
+
+/// Faces installed by `add_fonts`.
+const FACE_ICON: u8 = 16
+const FACE_MONO_BOLD: u8 = 17
+
+// Segoe MDL2 Assets, which both Windows 10 and 11 have.
+const GLYPH_MENU: str = "\u{E700}"
+const GLYPH_CLOSE: str = "\u{E8BB}"
+const GLYPH_RIGHT: str = "\u{E76C}"
+const GLYPH_DOWN: str = "\u{E70D}"
 
 fn ink(rgb: u32) -> ui.Color { ui.Color.from_rgb(rgb, 1.0) }
 fn tint(rgb: u32, alpha: f32) -> ui.Color { ui.Color.from_rgb(rgb, alpha) }
 
 fn sans() -> ui.Font { ui.Font.sized(12.5, ui.FACE_REGULAR) }
-fn mono() -> ui.Font { ui.Font.sized(13.0, ui.FACE_MONO) }
-fn strong() -> ui.Font { ui.Font.sized(11.0, ui.FACE_BOLD) }
+fn glyph(size: f32) -> ui.Font { ui.Font.sized(size, FACE_ICON) }
 
-fn put(mut v: ui.View<Msg>, text: str, x: f32, y: f32, w: f32, color: ui.Color, font: ui.Font) {
-    let _ = v.paint_text(text, ui.PaintText { at: ui.Rect.new(x, y, w, LINE_H), color, font })
+/// One line of interface text, centred top to bottom in its box: from the left, in the middle,
+/// or against the right edge. The renderer puts text at the top of its box, so this adds the
+/// slack, from the natural line height of the two faces used.
+fn label(mut v: ui.View<Msg>, text: str, x: f32, y: f32, w: f32, h: f32, color: ui.Color, font: ui.Font) {
+    let tall = font.size_pt * (if font.face == FACE_ICON { 1.0 } else { 1.33 })
+    let at = ui.Rect.new(x, std.f32.round(y + (h - tall) / 2.0), w, tall)
+    let _ = v.paint_text(text, ui.PaintText { at, color, font })
+}
+
+fn label_mid(mut v: ui.View<Msg>, text: str, x: f32, y: f32, w: f32, h: f32, color: ui.Color, font: ui.Font) {
+    label(mut v, text, x, y, w, h, color, ui.Font.aligned(font.size_pt, font.face, .Center))
+}
+
+fn label_end(mut v: ui.View<Msg>, text: str, x: f32, y: f32, w: f32, h: f32, color: ui.Color, font: ui.Font) {
+    label(mut v, text, x, y, w, h, color, ui.Font.aligned(font.size_pt, font.face, .Right))
 }
 
 /// Editor text, at the zoomed size.
-fn code_put(mut v: ui.View<Msg>, s: State, text: str, x: f32, y: f32, w: f32, color: ui.Color) {
-    let font = ui.Font.sized(s.size, ui.FACE_MONO)
+fn code_put(mut v: ui.View<Msg>, s: State, text: str, x: f32, y: f32, w: f32, color: ui.Color, face: u8) {
+    let font = ui.Font.sized(s.size, face)
     let _ = v.paint_text(text, ui.PaintText { at: ui.Rect.new(x, y, w, line_h(s)), color, font })
 }
 

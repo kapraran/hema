@@ -2,23 +2,70 @@ namespace aima
 
 // The palette: the prompt box and the rows under it.
 
-/// One choice, in a mono face so the letters the query matched can be lit in place.
-fn paint_choice(mut v: ui.View<Msg>, s: State, name: str, x: f32, y: f32, cw: f32) {
-    let th = theme(s.theme)
-    put(mut v, name, x, y, PAL_W - 32.0, ink(th.fg), mono())
-    if !lists(s.mode) { return }
-    let room = ((PAL_W - 40.0) / cw).to_u64()
+/// Where `q` appears unbroken in `name`, ignoring case, or the length of `name`.
+fn unbroken_at(name: str, q: str) -> u64 {
     let i: u64 = 0
-    let j: u64 = 0
-    let col: u64 = 0
-    while i < name.len() && j < s.query.len() && col < room {
-        let c = name.byte(i)
-        if lower(c) == lower(s.query.byte(j)) {
-            if c < 128u8 { put(mut v, name[i..i + 1u64], x + col.to_f32() * cw, y, cw + 4.0, ink(th.accent), mono()) }
-            j += 1u64
-        }
-        if !is_cont(c) { col += 1u64 }
+    while i + q.len() <= name.len() {
+        if found_at(name, i, q, false) { return i }
         i += 1u64
+    }
+    name.len()
+}
+
+/// One choice: what the query matched is lit, and the first `quiet` bytes (a command's group, a
+/// file's folder) are toned down.
+fn paint_choice(mut v: ui.View<Msg>, s: State, name: str, y: f32, w: f32, quiet: u64) {
+    let th = theme(s.theme)
+    let q = if lists(s.mode) { s.query.len() } else { 0u64 }
+    let whole = if q > 0u64 { unbroken_at(name, s.query) } else { name.len() }
+    let right = 18.0 + w
+    let x: f32 = 18.0
+    let from: u64 = 0
+    // 0 plain, 1 quiet, 2 lit: runs of one kind are painted together.
+    let was: u64 = 0
+    let j: u64 = 0
+    let i: u64 = 0
+    while i <= name.len() && x < right {
+        let kind = was
+        if i < name.len() && !is_cont(name.byte(i)) {
+            let lit = if whole < name.len() { i >= whole && i < whole + q }
+                else { j < q && lower(name.byte(i)) == lower(s.query.byte(j)) }
+            if lit { j += 1u64 }
+            kind = if lit { 2u64 } else if i < quiet { 1u64 } else { 0u64 }
+        }
+        if i > from && (kind != was || i == name.len()) {
+            let color = if was == 2u64 { th.accent } else if was == 1u64 { dimmed(th) } else { th.fg }
+            label(mut v, name[from..i], x, y, right - x, PAL_ROW, ink(color), sans())
+            x += v.measure_text(name[from..i], sans())
+            from = i
+        }
+        was = kind
+        i += 1u64
+    }
+}
+
+/// Bytes of `name` up to and including the last `/`.
+fn dir_len(name: str) -> u64 {
+    let i = name.len()
+    while i > 0u64 && name.byte(i - 1u64) != '/' { i -= 1u64 }
+    i
+}
+
+/// A command and its shortcut, or a scheme and a taste of its colours.
+fn paint_command(mut v: ui.View<Msg>, s: State, k: u64, y: f32, wide: f32) {
+    let name = command_name(k)
+    let group: u64 = 0
+    while group < name.len() && name.byte(group) != ':' { group += 1u64 }
+    paint_choice(mut v, s, name, y, wide - 160.0, if group < name.len() { group + 2u64 } else { 0u64 })
+    if k < ACTION_COUNT {
+        label_end(mut v, menu_text(k)[1u64], wide - 138.0, y, 120.0, PAL_ROW, ink(dimmed(theme(s.theme))), sans())
+        return
+    }
+    let of = theme(k - ACTION_COUNT)
+    let x = wide - 76.0
+    for c in [of.bg, of.accent, of.string, of.func] {
+        round_fill(mut v, x, y + PAL_ROW / 2.0 - 5.0, 10.0, 10.0, 5.0, ink(c))
+        x += 16.0
     }
 }
 
@@ -33,53 +80,75 @@ fn browse_label(s: State) -> str {
     "${verb}${cut}${dir[from..dir.len()]}${slash}"
 }
 
+/// What stands in the box while it is empty.
+fn invitation(m: Mode) -> str {
+    match m {
+        .Goto => "Go to file, or :line"
+        .Command => "Run a command"
+        .Symbol => "Go to symbol"
+        .Find => "Find"
+        .Replace => "Text to replace"
+        .ReplaceWith => "Replacement"
+        .Search => "Text to find in files"
+        .Browse | .Edit => ""
+    }
+}
+
+/// The word on the right of the box.
+fn verdict(s: State) -> str {
+    if s.query.len() == 0u64 { return copy_str("") }
+    if s.mode == .Find {
+        if s.matches == 0u64 { copy_str("No matches") }
+        else if s.matches >= COUNT_MAX { if s.match_at > 0u64 { "${s.match_at} of ${COUNT_MAX}+" } else { "${COUNT_MAX}+ matches" } }
+        else { "${s.match_at} of ${s.matches}" }
+    } else if s.mode == .Search && s.hits.is_empty() { copy_str("Enter to search") }
+    else if lists(s.mode) && s.hits.is_empty() && s.query.byte(0u64) != ':' { copy_str("No matches") }
+    else { copy_str("") }
+}
+
 fn paint_prompt(mut v: ui.View<Msg>, s: State) {
     if s.mode == .Edit { return }
     let th = theme(s.theme)
+    let wide = pal_w(s)
     let rows = pal_rows(s)
     let first = pal_first(s)
-    let cw = v.measure_text("00000000000000000000000000000000", mono()) / 32.0
-    fill(mut v, 0.0, 0.0, PAL_W, 3.0, ink(BLOOD_RED))
-    round_fill(mut v, 8.0, 9.0, PAL_W - 16.0, 30.0, 5.0, ink(th.line))
-    let label: str = match s.mode {
-        .Goto => "Go to  "
-        .Command => "Run  "
-        .Find => "Find  "
-        .Replace => "Replace  "
-        .ReplaceWith => "Replace with  "
-        .Search => "Find in files  "
-        .Symbol => "Symbol  "
-        .Browse => browse_label(s)
-        .Edit => ""
+    let big = ui.Font.sized(14.0, ui.FACE_REGULAR)
+    let x: f32 = 18.0
+    // The folder, or the text being replaced, stays in sight ahead of what is typed.
+    let lead = if s.mode == .Browse { browse_label(s) } else if s.mode == .ReplaceWith { "${short(s.needle)}  →  " } else { copy_str("") }
+    if lead.len() > 0u64 {
+        label(mut v, lead, x, 0.0, wide - 36.0, PAL_HEAD, ink(dimmed(th)), big)
+        x += v.measure_text(lead, big)
     }
-    let lead = v.measure_text(label, mono())
-    put(mut v, label, 18.0, 15.0, PAL_W - 36.0, ink(th.accent), mono())
-    put(mut v, s.query, 18.0 + lead, 15.0, PAL_W - 36.0 - lead, ink(th.fg), mono())
-    let typed_w = std.f32.min(v.measure_text(s.query, mono()), PAL_W - 36.0 - lead)
-    fill(mut v, 18.0 + lead + typed_w + 1.0, 15.0, 2.0, 18.0, ink(th.accent))
-    let hint: str = if s.mode == .Search && rows == 0u64 { "Enter to search" }
-        else if lists(s.mode) && s.hits.is_empty() { "no matches" }
-        else { "" }
-    put(mut v, hint, PAL_W - 130.0, 16.0, 120.0, ink(th.dim), sans())
+    let word = verdict(s)
+    let word_w = v.measure_text(word, sans())
+    let room = std.f32.max(wide - x - word_w - 32.0, 20.0)
+    label(mut v, word, wide - word_w - 18.0, 0.0, word_w + 8.0, PAL_HEAD, ink(dimmed(th)), sans())
+    if s.query.len() == 0u64 { label(mut v, invitation(s.mode), x + 6.0, 0.0, room, PAL_HEAD, ink(faint(th)), big) }
+    label(mut v, s.query, x, 0.0, room, PAL_HEAD, ink(th.fg), big)
+    let typed_w = std.f32.min(v.measure_text(s.query, big), room)
+    fill(mut v, x + typed_w + 1.0, PAL_HEAD / 2.0 - 9.0, 2.0, 18.0, ink(th.accent))
     let k: u64 = 0
     while k < rows {
         let y = PAL_HEAD + k.to_f32() * PAL_ROW
         let at = first + k
-        if at == s.hit {
-            round_fill(mut v, 5.0, y, PAL_W - 10.0, PAL_ROW, 4.0, ink(th.sel))
-            fill(mut v, 5.0, y + 4.0, 3.0, PAL_ROW - 8.0, ink(BLOOD_WET))
-        }
-        if s.mode == .Browse {
-            paint_choice(mut v, s, browse_row(s, s.hits[at]), 18.0, y + 4.0, cw)
-        } else if s.mode == .Command {
-            paint_choice(mut v, s, command_name(s.hits[at]), 18.0, y + 4.0, cw)
-        } else if s.mode == .Symbol {
-            paint_choice(mut v, s, s.symbols[s.hits[at]].label, 18.0, y + 4.0, cw)
-        } else if s.mode == .Search {
-            paint_choice(mut v, s, s.found[s.hits[at]].label, 18.0, y + 4.0, cw)
-        } else {
-            paint_choice(mut v, s, s.index[s.hits[at]], 18.0, y + 4.0, cw)
+        let hit = s.hits[at]
+        if at == s.hit { round_fill(mut v, 6.0, y, wide - 12.0, PAL_ROW, 6.0, ink(picked(th))) }
+        match s.mode {
+            .Browse => paint_choice(mut v, s, browse_row(s, hit), y, wide - 36.0, 0u64)
+            .Command => paint_command(mut v, s, hit, y, wide)
+            .Symbol => paint_choice(mut v, s, s.symbols[hit].label, y, wide - 36.0, 0u64)
+            .Search => paint_choice(mut v, s, s.found[hit].label, y, wide - 36.0, s.found[hit].path.len())
+            _ => paint_choice(mut v, s, s.index[hit], y, wide - 36.0, dir_len(s.index[hit]))
         }
         k += 1u64
     }
+}
+
+/// The start of a long text, for a label.
+fn short(t: str) -> str {
+    if t.len() <= 16u64 { return copy_str(t) }
+    let n: u64 = 14
+    while n > 0u64 && is_cont(t.byte(n)) { n -= 1u64 }
+    "${t[0u64..n]}…"
 }

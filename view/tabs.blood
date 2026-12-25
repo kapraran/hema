@@ -1,28 +1,28 @@
 namespace aima
 
-// The tab bar.
+// The top bar: the menu button, then the folder and the tabs, or the menu titles while a menu
+// is open.
 
-fn paint_tabs(mut v: ui.View<Msg>, s: State, width: f32) {
+fn paint_top(mut v: ui.View<Msg>, s: State) {
     let th = theme(s.theme)
-    fill(mut v, 0.0, 0.0, s.w, 2.0, ink(BLOOD_RED))
+    let open = s.menu is .Bar(_)
+    let lit = open || s.zone is .Title(_)
+    if lit { round_fill(mut v, 8.0, 5.0, 30.0, TAB_H - 10.0, 6.0, ink(raised(th))) }
+    label_mid(mut v, GLYPH_MENU, 8.0, 5.0, 30.0, TAB_H - 10.0, ink(if lit { th.fg } else { soft(th) }), glyph(14.0))
+    if open { paint_titles(mut v, s); return }
+    if s.side { label(mut v, base_name(s.root), MENU_BTN + 2.0, 0.0, SIDE_W - MENU_BTN - 12.0, TAB_H, ink(soft(th)), sans()) }
+    let width = tab_w(s)
     let k: u64 = 0
     while k < s.docs.len() && !s.docs[k].blank {
-        let x = k.to_f32() * width
+        let x = tabs_x(s) + k.to_f32() * width
         let on = k == s.cur
         let hover = s.zone is .Tab(t) && t == k
-        // Taller than the bar, so only the top corners show as rounded.
-        if on {
-            round_fill(mut v, x + 1.0, 12.0, width - 2.0, TAB_H, 5.0, ink(th.bg))
-            fill(mut v, x + 6.0, TAB_H - 2.0, width - 12.0, 2.0, ink(th.accent))
-        } else if hover {
-            round_fill(mut v, x + 1.0, 13.0, width - 2.0, TAB_H, 5.0, ink(th.line))
-        }
-        let name = base_name(s.docs[k].path)
-        put(mut v, name, x + 14.0, 16.0, width - 44.0, ink(if on { th.fg } else { th.dim }), sans())
+        if on || hover { round_fill(mut v, x + 2.0, 5.0, width - 4.0, TAB_H - 10.0, 7.0, ink(if on { raised(th) } else { hovered(th) })) }
+        label(mut v, base_name(s.docs[k].path), x + 14.0, 0.0, width - 44.0, TAB_H, ink(if on { th.fg } else { soft(th) }), sans())
         if s.docs[k].dirty && !hover {
-            round_fill(mut v, x + width - 21.0, 20.0, 8.0, 8.0, 4.0, ink(th.accent))
-        } else {
-            put(mut v, "×", x + width - 22.0, 15.0, 18.0, ink(if hover { th.accent } else { th.dim }), sans())
+            round_fill(mut v, x + width - 21.0, TAB_H / 2.0 - 3.5, 7.0, 7.0, 3.5, ink(th.accent))
+        } else if on || hover {
+            label_mid(mut v, GLYPH_CLOSE, x + width - 28.0, 0.0, 20.0, TAB_H, ink(if hover { th.fg } else { faint(th) }), glyph(9.0))
         }
         k += 1u64
     }

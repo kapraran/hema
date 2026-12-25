@@ -5,8 +5,6 @@ namespace aima
 @derive(Copy) pub struct Theme {
     bg: u32
     side: u32
-    tabs: u32
-    status: u32
     line: u32
     sel: u32
     fg: u32
@@ -48,21 +46,48 @@ fn theme_name(i: u64) -> str {
 
 fn theme(i: u64) -> Theme {
     match i {
-        0u64 => Theme { bg: 0x0e090b, side: 0x120b0e, tabs: 0x080506, status: 0x17090d, line: 0x1d0f14, sel: 0x4d1523, fg: 0xe9dfe0, dim: 0x7a636a, accent: 0xff2e4d, keyword: 0xff4d6d, string: 0xd8b384, comment: 0x6e545b, number: 0xff8552, kind: 0xf0a868, func: 0xffb4a8, prop: 0xd58ca0, op: 0xc93a55, punct: 0xa58e93 }
-        1u64 => Theme { bg: 0x303841, side: 0x272d35, tabs: 0x1f242b, status: 0x22272e, line: 0x3a434e, sel: 0x4e5a68, fg: 0xd8dee9, dim: 0x848b95, accent: 0xf9ae58, keyword: 0xc695c6, string: 0x99c794, comment: 0xa6acb9, number: 0xf9ae58, kind: 0xfac761, func: 0x6699cc, prop: 0x5fb4b4, op: 0xf97b58, punct: 0xa6acb9 }
-        2u64 => Theme { bg: 0x272822, side: 0x21221d, tabs: 0x1a1b17, status: 0x1e1f1a, line: 0x3e3d32, sel: 0x49483e, fg: 0xf8f8f2, dim: 0x90908a, accent: 0xf92672, keyword: 0xf92672, string: 0xe6db74, comment: 0x75715e, number: 0xae81ff, kind: 0x66d9ef, func: 0xa6e22e, prop: 0x66d9ef, op: 0xf92672, punct: 0xf8f8f2 }
-        3u64 => Theme { bg: 0x282a36, side: 0x21222c, tabs: 0x191a21, status: 0x191a21, line: 0x343746, sel: 0x44475a, fg: 0xf8f8f2, dim: 0x6272a4, accent: 0xbd93f9, keyword: 0xff79c6, string: 0xf1fa8c, comment: 0x6272a4, number: 0xbd93f9, kind: 0x8be9fd, func: 0x50fa7b, prop: 0x8be9fd, op: 0xff79c6, punct: 0xf8f8f2 }
-        4u64 => Theme { bg: 0x282c34, side: 0x21252b, tabs: 0x1b1f23, status: 0x21252b, line: 0x2c313c, sel: 0x3e4451, fg: 0xabb2bf, dim: 0x636d83, accent: 0x528bff, keyword: 0xc678dd, string: 0x98c379, comment: 0x5c6370, number: 0xd19a66, kind: 0xe5c07b, func: 0x61afef, prop: 0xe06c75, op: 0x56b6c2, punct: 0xabb2bf }
-        5u64 => Theme { bg: 0x2e3440, side: 0x292e39, tabs: 0x242933, status: 0x3b4252, line: 0x3b4252, sel: 0x434c5e, fg: 0xd8dee9, dim: 0x616e88, accent: 0x88c0d0, keyword: 0x81a1c1, string: 0xa3be8c, comment: 0x616e88, number: 0xb48ead, kind: 0x8fbcbb, func: 0x88c0d0, prop: 0x8fbcbb, op: 0x81a1c1, punct: 0xeceff4 }
-        6u64 => Theme { bg: 0x282828, side: 0x1d2021, tabs: 0x1d2021, status: 0x3c3836, line: 0x3c3836, sel: 0x504945, fg: 0xebdbb2, dim: 0x928374, accent: 0xfe8019, keyword: 0xfb4934, string: 0xb8bb26, comment: 0x928374, number: 0xd3869b, kind: 0xfabd2f, func: 0x8ec07c, prop: 0x83a598, op: 0xfe8019, punct: 0xa89984 }
-        7u64 => Theme { bg: 0x002b36, side: 0x00252e, tabs: 0x001f27, status: 0x073642, line: 0x073642, sel: 0x174652, fg: 0x93a1a1, dim: 0x586e75, accent: 0x268bd2, keyword: 0x859900, string: 0x2aa198, comment: 0x586e75, number: 0xd33682, kind: 0xb58900, func: 0x268bd2, prop: 0x268bd2, op: 0xcb4b16, punct: 0x839496 }
-        8u64 => Theme { bg: 0x1a1b26, side: 0x16161e, tabs: 0x101014, status: 0x16161e, line: 0x292e42, sel: 0x33467c, fg: 0xc0caf5, dim: 0x565f89, accent: 0x7aa2f7, keyword: 0xbb9af7, string: 0x9ece6a, comment: 0x565f89, number: 0xff9e64, kind: 0x2ac3de, func: 0x7aa2f7, prop: 0x73daca, op: 0x89ddff, punct: 0xa9b1d6 }
-        9u64 => Theme { bg: 0x1e1e2e, side: 0x181825, tabs: 0x11111b, status: 0x181825, line: 0x313244, sel: 0x45475a, fg: 0xcdd6f4, dim: 0x6c7086, accent: 0xcba6f7, keyword: 0xcba6f7, string: 0xa6e3a1, comment: 0x6c7086, number: 0xfab387, kind: 0xf9e2af, func: 0x89b4fa, prop: 0x94e2d5, op: 0x89dceb, punct: 0x9399b2 }
-        10u64 => Theme { bg: 0x0d1117, side: 0x010409, tabs: 0x010409, status: 0x010409, line: 0x161b22, sel: 0x264f78, fg: 0xe6edf3, dim: 0x6e7681, accent: 0xf78166, keyword: 0xff7b72, string: 0xa5d6ff, comment: 0x8b949e, number: 0x79c0ff, kind: 0xffa657, func: 0xd2a8ff, prop: 0x79c0ff, op: 0xff7b72, punct: 0xc9d1d9 }
-        11u64 => Theme { bg: 0x011627, side: 0x01111d, tabs: 0x010e17, status: 0x01111d, line: 0x0b2942, sel: 0x1d3b53, fg: 0xd6deeb, dim: 0x4b6479, accent: 0x82aaff, keyword: 0xc792ea, string: 0xecc48d, comment: 0x637777, number: 0xf78c6c, kind: 0xffcb8b, func: 0x82aaff, prop: 0x7fdbca, op: 0x7fdbca, punct: 0xd6deeb }
-        12u64 => Theme { bg: 0xfdf6e3, side: 0xeee8d5, tabs: 0xe4ddc8, status: 0xeee8d5, line: 0xeee8d5, sel: 0xd9d2c2, fg: 0x586e75, dim: 0x93a1a1, accent: 0x268bd2, keyword: 0x859900, string: 0x2aa198, comment: 0x93a1a1, number: 0xd33682, kind: 0xb58900, func: 0x268bd2, prop: 0x268bd2, op: 0xcb4b16, punct: 0x657b83 }
-        13u64 => Theme { bg: 0xffffff, side: 0xf6f8fa, tabs: 0xeaeef2, status: 0xf6f8fa, line: 0xf6f8fa, sel: 0xb6d7ff, fg: 0x1f2328, dim: 0x8c959f, accent: 0xfd8c73, keyword: 0xcf222e, string: 0x0a3069, comment: 0x6e7781, number: 0x0550ae, kind: 0x953800, func: 0x8250df, prop: 0x0550ae, op: 0xcf222e, punct: 0x24292f }
-        14u64 => Theme { bg: 0xfafafa, side: 0xeaeaeb, tabs: 0xdbdbdc, status: 0xeaeaeb, line: 0xf0f0f1, sel: 0xd4d5d9, fg: 0x383a42, dim: 0x9d9d9f, accent: 0x526fff, keyword: 0xa626a4, string: 0x50a14f, comment: 0xa0a1a7, number: 0x986801, kind: 0xc18401, func: 0x4078f2, prop: 0xe45649, op: 0x0184bc, punct: 0x383a42 }
-        _ => Theme { bg: 0xfbf1c7, side: 0xf2e5bc, tabs: 0xebdbb2, status: 0xebdbb2, line: 0xebdbb2, sel: 0xd5c4a1, fg: 0x3c3836, dim: 0x928374, accent: 0xaf3a03, keyword: 0x9d0006, string: 0x79740e, comment: 0x928374, number: 0x8f3f71, kind: 0xb57614, func: 0x427b58, prop: 0x076678, op: 0xaf3a03, punct: 0x7c6f64 }
+        0u64 => Theme { bg: 0x110d0e, side: 0x0c090a, line: 0x191415, sel: 0x47202a, fg: 0xeae3e4, dim: 0x94868a, accent: 0xff3b57, keyword: 0xff7286, string: 0xdcbd92, comment: 0x8b7d81, number: 0xf29e74, kind: 0xe9bd8f, func: 0xffc6ba, prop: 0xd8aab6, op: 0xd9929f, punct: 0xb3a6a9 }
+        1u64 => Theme { bg: 0x303841, side: 0x272d35, line: 0x3a434e, sel: 0x4e5a68, fg: 0xd8dee9, dim: 0x848b95, accent: 0xf9ae58, keyword: 0xc695c6, string: 0x99c794, comment: 0xa6acb9, number: 0xf9ae58, kind: 0xfac761, func: 0x6699cc, prop: 0x5fb4b4, op: 0xf97b58, punct: 0xa6acb9 }
+        2u64 => Theme { bg: 0x272822, side: 0x21221d, line: 0x3e3d32, sel: 0x49483e, fg: 0xf8f8f2, dim: 0x90908a, accent: 0xf92672, keyword: 0xf92672, string: 0xe6db74, comment: 0x75715e, number: 0xae81ff, kind: 0x66d9ef, func: 0xa6e22e, prop: 0x66d9ef, op: 0xf92672, punct: 0xf8f8f2 }
+        3u64 => Theme { bg: 0x282a36, side: 0x21222c, line: 0x343746, sel: 0x44475a, fg: 0xf8f8f2, dim: 0x6272a4, accent: 0xbd93f9, keyword: 0xff79c6, string: 0xf1fa8c, comment: 0x6272a4, number: 0xbd93f9, kind: 0x8be9fd, func: 0x50fa7b, prop: 0x8be9fd, op: 0xff79c6, punct: 0xf8f8f2 }
+        4u64 => Theme { bg: 0x282c34, side: 0x21252b, line: 0x2c313c, sel: 0x3e4451, fg: 0xabb2bf, dim: 0x636d83, accent: 0x528bff, keyword: 0xc678dd, string: 0x98c379, comment: 0x5c6370, number: 0xd19a66, kind: 0xe5c07b, func: 0x61afef, prop: 0xe06c75, op: 0x56b6c2, punct: 0xabb2bf }
+        5u64 => Theme { bg: 0x2e3440, side: 0x292e39, line: 0x3b4252, sel: 0x434c5e, fg: 0xd8dee9, dim: 0x616e88, accent: 0x88c0d0, keyword: 0x81a1c1, string: 0xa3be8c, comment: 0x616e88, number: 0xb48ead, kind: 0x8fbcbb, func: 0x88c0d0, prop: 0x8fbcbb, op: 0x81a1c1, punct: 0xeceff4 }
+        6u64 => Theme { bg: 0x282828, side: 0x1d2021, line: 0x3c3836, sel: 0x504945, fg: 0xebdbb2, dim: 0x928374, accent: 0xfe8019, keyword: 0xfb4934, string: 0xb8bb26, comment: 0x928374, number: 0xd3869b, kind: 0xfabd2f, func: 0x8ec07c, prop: 0x83a598, op: 0xfe8019, punct: 0xa89984 }
+        7u64 => Theme { bg: 0x002b36, side: 0x00252e, line: 0x073642, sel: 0x174652, fg: 0x93a1a1, dim: 0x586e75, accent: 0x268bd2, keyword: 0x859900, string: 0x2aa198, comment: 0x586e75, number: 0xd33682, kind: 0xb58900, func: 0x268bd2, prop: 0x268bd2, op: 0xcb4b16, punct: 0x839496 }
+        8u64 => Theme { bg: 0x1a1b26, side: 0x16161e, line: 0x292e42, sel: 0x33467c, fg: 0xc0caf5, dim: 0x565f89, accent: 0x7aa2f7, keyword: 0xbb9af7, string: 0x9ece6a, comment: 0x565f89, number: 0xff9e64, kind: 0x2ac3de, func: 0x7aa2f7, prop: 0x73daca, op: 0x89ddff, punct: 0xa9b1d6 }
+        9u64 => Theme { bg: 0x1e1e2e, side: 0x181825, line: 0x313244, sel: 0x45475a, fg: 0xcdd6f4, dim: 0x6c7086, accent: 0xcba6f7, keyword: 0xcba6f7, string: 0xa6e3a1, comment: 0x6c7086, number: 0xfab387, kind: 0xf9e2af, func: 0x89b4fa, prop: 0x94e2d5, op: 0x89dceb, punct: 0x9399b2 }
+        10u64 => Theme { bg: 0x0d1117, side: 0x010409, line: 0x161b22, sel: 0x264f78, fg: 0xe6edf3, dim: 0x6e7681, accent: 0xf78166, keyword: 0xff7b72, string: 0xa5d6ff, comment: 0x8b949e, number: 0x79c0ff, kind: 0xffa657, func: 0xd2a8ff, prop: 0x79c0ff, op: 0xff7b72, punct: 0xc9d1d9 }
+        11u64 => Theme { bg: 0x011627, side: 0x01111d, line: 0x0b2942, sel: 0x1d3b53, fg: 0xd6deeb, dim: 0x4b6479, accent: 0x82aaff, keyword: 0xc792ea, string: 0xecc48d, comment: 0x637777, number: 0xf78c6c, kind: 0xffcb8b, func: 0x82aaff, prop: 0x7fdbca, op: 0x7fdbca, punct: 0xd6deeb }
+        12u64 => Theme { bg: 0xfdf6e3, side: 0xeee8d5, line: 0xeee8d5, sel: 0xd9d2c2, fg: 0x586e75, dim: 0x93a1a1, accent: 0x268bd2, keyword: 0x859900, string: 0x2aa198, comment: 0x93a1a1, number: 0xd33682, kind: 0xb58900, func: 0x268bd2, prop: 0x268bd2, op: 0xcb4b16, punct: 0x657b83 }
+        13u64 => Theme { bg: 0xffffff, side: 0xf6f8fa, line: 0xf6f8fa, sel: 0xb6d7ff, fg: 0x1f2328, dim: 0x8c959f, accent: 0xcf222e, keyword: 0xcf222e, string: 0x0a3069, comment: 0x6e7781, number: 0x0550ae, kind: 0x953800, func: 0x8250df, prop: 0x0550ae, op: 0xcf222e, punct: 0x24292f }
+        14u64 => Theme { bg: 0xfafafa, side: 0xeaeaeb, line: 0xf0f0f1, sel: 0xd4d5d9, fg: 0x383a42, dim: 0x9d9d9f, accent: 0x526fff, keyword: 0xa626a4, string: 0x50a14f, comment: 0xa0a1a7, number: 0x986801, kind: 0xc18401, func: 0x4078f2, prop: 0xe45649, op: 0x0184bc, punct: 0x383a42 }
+        _ => Theme { bg: 0xfbf1c7, side: 0xf2e5bc, line: 0xebdbb2, sel: 0xd5c4a1, fg: 0x3c3836, dim: 0x928374, accent: 0xaf3a03, keyword: 0x9d0006, string: 0x79740e, comment: 0x928374, number: 0x8f3f71, kind: 0xb57614, func: 0x427b58, prop: 0x076678, op: 0xaf3a03, punct: 0x7c6f64 }
     }
 }
+
+// ---- derived tones ----------------------------------------------------------
+// The chrome is built from each scheme's own background and text, so every scheme gets the same
+// quiet steps. The accent is kept for what needs the eye: caret, unsaved work and matches.
+
+/// `a` moved `part`/256 of the way to `b`.
+fn mix(a: u32, b: u32, part: u32) -> u32 {
+    let keep = 256u32 - part
+    let red = (((a >> 16u32) & 255u32) * keep + ((b >> 16u32) & 255u32) * part) / 256u32
+    let green = (((a >> 8u32) & 255u32) * keep + ((b >> 8u32) & 255u32) * part) / 256u32
+    let blue = ((a & 255u32) * keep + (b & 255u32) * part) / 256u32
+    (red << 16u32) | (green << 8u32) | blue
+}
+
+fn is_light(th: Theme) -> bool { ((th.bg >> 8u32) & 255u32) > 128u32 }
+
+/// Fills: under the pointer, the current tab or file, floating panels and their picked row.
+fn hovered(th: Theme) -> u32 { mix(th.side, th.fg, 12u32) }
+fn raised(th: Theme) -> u32 { mix(th.side, th.fg, 26u32) }
+fn panel(th: Theme) -> u32 { if is_light(th) { th.bg } else { mix(th.bg, th.fg, 12u32) } }
+fn picked(th: Theme) -> u32 { mix(panel(th), th.fg, 24u32) }
+/// Hairlines.
+fn edge(th: Theme) -> u32 { mix(th.bg, th.fg, 38u32) }
+/// Text, from calm to barely there.
+fn soft(th: Theme) -> u32 { mix(th.side, th.fg, 184u32) }
+fn dimmed(th: Theme) -> u32 { mix(th.side, th.fg, 150u32) }
+fn faint(th: Theme) -> u32 { mix(th.side, th.fg, 116u32) }

@@ -92,6 +92,7 @@ fn open_palette(mut s: State, mode: Mode) {
     let i = s.cur
     s.origin = sel_from(s.docs[i])
     s.fresh = false
+    s.matches = 0u64
     if mode == .Symbol {
         s.symbols.clear()
         scan_symbols(s.docs[i], mut s.symbols)
@@ -137,17 +138,17 @@ fn command_name(i: u64) -> str {
         17u64 => "View: Zoom Out"
         18u64 => "View: Reset Zoom"
         19u64 => "View: Toggle Word Wrap"
-        20u64 => "Find: Replace All   (Ctrl+H)"
-        21u64 => "File: Save As   (Ctrl+Shift+S)"
-        22u64 => "Find: In Files   (Ctrl+Shift+F)"
-        23u64 => "Edit: Toggle Comment   (Ctrl+/)"
-        24u64 => "Edit: Duplicate Line   (Ctrl+Shift+D)"
-        25u64 => "Edit: Move Line Up   (Ctrl+Shift+Up)"
-        26u64 => "Edit: Move Line Down   (Ctrl+Shift+Down)"
-        27u64 => "Selection: Add Next Occurrence   (Ctrl+D)"
-        28u64 => "Goto: Symbol   (Ctrl+R)"
-        29u64 => "File: Open File   (Ctrl+O)"
-        30u64 => "File: Open Folder   (Ctrl+Shift+O)"
+        20u64 => "Find: Replace All"
+        21u64 => "File: Save As"
+        22u64 => "Find: In Files"
+        23u64 => "Edit: Toggle Comment"
+        24u64 => "Edit: Duplicate Line"
+        25u64 => "Edit: Move Line Up"
+        26u64 => "Edit: Move Line Down"
+        27u64 => "Selection: Add Next Occurrence"
+        28u64 => "Goto: Symbol"
+        29u64 => "File: Open File"
+        30u64 => "File: Open Folder"
         31u64 => "File: Reload from Disk"
         32u64 => "File: Reveal in File Explorer"
         33u64 => "File: Copy Path"
@@ -304,10 +305,13 @@ fn live_find(mut s: State) {
     if s.query.len() == 0u64 {
         s.docs[i].anchor = origin
         s.docs[i].caret = origin
+        s.matches = 0u64
     } else if search(mut s.docs[i], s.query, origin, false) {
         reveal(mut s)
+        count_found(mut s)
     } else {
-        s.note = copy_str("not found")
+        // Nothing to count, so no second pass over the file.
+        s.matches = 0u64
     }
 }
 
@@ -317,6 +321,13 @@ fn find_step(mut s: State, back: bool) {
     let from = if back { sel_from(s.docs[i]) } else { sel_to(s.docs[i]) }
     if s.fresh && !back { s.fresh = false; return }
     s.fresh = false
-    if search(mut s.docs[i], s.query, from, back) { reveal(mut s) }
-    else { s.note = copy_str("not found") }
+    if search(mut s.docs[i], s.query, from, back) { reveal(mut s); count_found(mut s) } else { s.matches = 0u64 }
+}
+
+/// Refresh "3 of 12" in the find box.
+fn count_found(mut s: State) {
+    let i = s.cur
+    let n = count_matches(s.docs[i].text, s.query, sel_from(s.docs[i]))
+    s.matches = n[0u64]
+    s.match_at = n[1u64]
 }

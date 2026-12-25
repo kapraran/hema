@@ -1,0 +1,26 @@
+namespace aima
+
+// The scan jumps on the query's rarest byte; every match must still be found, in order.
+
+test "scan agrees with a plain walk wherever the rare byte sits" {
+    let t = "zeta ZETA azet eta xeta zetazeta zet"
+    for q in ["zeta", "eta", "aze", "ta z", "Z", "ZETA", "t", "nothing", "zet"] {
+        let exact = exact_case(q)
+        for from in 0..t.len() {
+            let want = t.len()
+            for i in from..t.len() { if found_at(t, i, q, exact) { want = i; break } }
+            assert scan_from(t, from, t.len(), q, exact, pivot(q)) == want
+        }
+    }
+}
+
+test "a match may start before the limit and end after it" {
+    assert scan_from("ab zq", 0u64, 4u64, "zq", true, pivot("zq")) == 3u64
+    assert scan_from("ab zq", 0u64, 3u64, "zq", true, pivot("zq")) == 5u64
+}
+
+test "counting says how many and which" {
+    assert count_matches("one two One", "one", 8u64) == [2u64, 2u64]
+    assert count_matches("one two One", "One", 8u64) == [1u64, 1u64]
+    assert count_matches("one", "x", 0u64) == [0u64, 0u64]
+}

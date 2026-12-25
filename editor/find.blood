@@ -61,16 +61,36 @@ fn found_at(t: str, at: u64, q: str, exact: bool) -> bool {
     true
 }
 
-/// First match of `q` starting in `[from, to)`, or `t.len()` when there is none.
-fn scan_from(t: str, from: u64, to: u64, q: str, exact: bool) -> u64 {
-    let a = q.byte(0u64)
-    let b = if !exact && a >= 'a' && a <= 'z' { a - 32u8 } else { a }
-    let i = from
-    while i < to {
-        // Jump straight to the next possible first byte.
-        i = std.bytes.find_byte2(t, i, to, a, b)
-        if i >= to { break }
-        if found_at(t, i, q, exact) { return i }
+/// Bytes from the commonest in source and prose; anything missing is rarer still.
+const COMMON: str = " etraionslcdupmfhg,.()_=\";:-/ybvwk0x1{}"
+
+/// The offset in `q` of the byte least likely to be all over the text. Scans jump between copies
+/// of that byte, so a query that starts with a common letter costs no more than any other.
+fn pivot(q: str) -> u64 {
+    let best: u64 = 0
+    let best_rank: u64 = 0
+    let j: u64 = 0
+    while j < q.len() {
+        let c = lower(q.byte(j))
+        let rank: u64 = 0
+        while rank < COMMON.len() && COMMON.byte(rank) != c { rank += 1u64 }
+        if rank > best_rank { best = j; best_rank = rank }
+        j += 1u64
+    }
+    best
+}
+
+/// First match of `q` starting in `[from, to)`, or `t.len()` when there is none. `k` is
+/// `pivot(q)`.
+fn scan_from(t: str, from: u64, to: u64, q: str, exact: bool, k: u64) -> u64 {
+    let a = q.byte(k)
+    let b = if exact { a } else if a >= 'a' && a <= 'z' { a - 32u8 } else { a }
+    let end = std.num.min(to + k, t.len())
+    let i = from + k
+    while i < end {
+        i = std.bytes.find_byte2(t, i, end, a, b)
+        if i >= end { break }
+        if found_at(t, i - k, q, exact) { return i - k }
         i += 1u64
     }
     t.len()
@@ -91,14 +111,36 @@ fn search(mut d: Doc, q: str, from: u64, back: bool) -> bool {
         }
     } else {
         let start = std.num.min(from, n)
-        at = scan_from(d.text, start, n, q, exact)
-        if at >= n { at = scan_from(d.text, 0u64, start, q, exact) }
+        let k = pivot(q)
+        at = scan_from(d.text, start, n, q, exact, k)
+        if at >= n { at = scan_from(d.text, 0u64, start, q, exact, k) }
     }
     if at >= n { return false }
     d.anchor = at
     d.caret = at + q.len()
     d.extra.clear()
     true
+}
+
+/// Where counting stops, so a query that matches everywhere costs no more than a rare one.
+const COUNT_MAX: u64 = 1000
+
+/// How many matches `q` has, and which of them starts at `at` (from 1; 0 when it is not reached).
+fn count_matches(t: str, q: str, at: u64) -> [u64; 2] {
+    let total: u64 = 0
+    let which: u64 = 0
+    if q.len() == 0u64 { return [0u64, 0u64] }
+    let exact = exact_case(q)
+    let k = pivot(q)
+    let i: u64 = 0
+    while total < COUNT_MAX {
+        i = scan_from(t, i, t.len(), q, exact, k)
+        if i >= t.len() { break }
+        total += 1u64
+        if i == at { which = total }
+        i += q.len()
+    }
+    [total, which]
 }
 
 /// Add the lines of `text` containing `q` (exact case) to `out`.

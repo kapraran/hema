@@ -19,14 +19,16 @@ fn paint_map(mut v: ui.View<Msg>, s: State, height: f32) {
     let first = map_first(s, height)
     let view_first = (s.docs[n].top / line_h(s)).to_u64()
     let box_y = view_first.to_f32() * MAP_ROW - first.to_f32() * MAP_ROW
-    fill(mut v, 0.0, box_y, MAP_W, page(s).to_f32() * MAP_ROW, ink(th.line))
-    fill(mut v, 0.0, box_y, 2.0, page(s).to_f32() * MAP_ROW, ink(th.accent))
+    let on = s.map_grab || s.zone == .Map
+    round_fill(mut v, 0.0, box_y, MAP_W - 6.0, page(s).to_f32() * MAP_ROW, 4.0, ink(mix(th.bg, th.fg, if on { 28u32 } else { 16u32 })))
+    let code = ink(mix(th.bg, th.fg, 72u32))
+    let note = ink(mix(th.bg, th.fg, 38u32))
     let l = first
     while l < s.docs[n].lines.len() {
         let y = (l - first).to_f32() * MAP_ROW
         if y > height { break }
         let a = s.docs[n].lines[l]
-        let e = std.num.min(line_end(s.docs[n], l), a + 90u64)
+        let e = std.num.min(line_end(s.docs[n], l), a + 68u64)
         let i = a
         let indent: u64 = 0
         while i < e && (s.docs[n].text.byte(i) == 9u8 || s.docs[n].text.byte(i) == 32u8) {
@@ -35,8 +37,7 @@ fn paint_map(mut v: ui.View<Msg>, s: State, height: f32) {
         }
         if i < e {
             let c = s.docs[n].text.byte(i)
-            let shade = if c == '/' || c == '#' { th.sel } else { th.dim }
-            fill(mut v, 6.0 + indent.to_f32(), y, (e - i).to_f32(), 2.0, ink(shade))
+            fill(mut v, 6.0 + indent.to_f32(), y, (e - i).to_f32(), 2.0, if c == '/' || c == '#' { note } else { code })
         }
         l += 1u64
     }

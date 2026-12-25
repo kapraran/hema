@@ -120,3 +120,92 @@ pub fn bench_find_miss_5mb(mut b: std.perf.Bencher) -> u64 {
     }
     acc
 }
+
+/// The top bar, a full sidebar and Markdown, which the other frames do not have.
+pub fn bench_frame_chrome(mut b: std.perf.Bencher) -> u64 {
+    let text = ""
+    for _ in 0..200u64 { text.push("## A heading with `code`\nSome **bold** and *slanted* text with `code` in it\n") }
+    let s = loaded("notes.md", move text)
+    for i in 0..60u64 { s.tree.push(Node { path: "src/module_${i}.blood", name: "module_${i}.blood", depth: i % 3u64, dir: i % 5u64 == 0u64 }) }
+    let w = ui.Scene.open<Msg>(8192, 1200.0, 760.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let acc: u64 = 0
+    while b.step() {
+        w.invalidate()
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+        acc += 1u64
+    }
+    acc
+}
+
+// What opening each thing costs, from the click or key to its first full frame, over a 5 MB file
+// with 5000 files in the folder. A 144 Hz frame is 6.9 ms.
+
+fn busy() -> State {
+    let s = loaded("big.js", big_js(60000u64))
+    for i in 0..5000u64 { s.index.push("src/part_${i % 50u64}/module_${i}.blood") }
+    for i in 0..60u64 { s.tree.push(Node { path: "src/module_${i}.blood", name: "module_${i}.blood", depth: i % 3u64, dir: i % 5u64 == 0u64 }) }
+    s
+}
+
+fn opens(mut b: std.perf.Bencher, mode: Mode, typed: str) -> u64 {
+    let s = busy()
+    let w = ui.Scene.open<Msg>(8192, 1200.0, 760.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let acc: u64 = 0
+    while b.step() {
+        // Look from the top, not from the match the last round left selected.
+        s.docs[0u64].anchor = 0u64
+        s.docs[0u64].caret = 0u64
+        open_palette(mut s, mode)
+        if typed.len() > 0u64 { update(mut s, .Typed(copy_str(typed))) }
+        w.invalidate()
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+        close_palette(mut s)
+        acc += 1u64
+    }
+    acc
+}
+
+pub fn bench_open_commands(mut b: std.perf.Bencher) -> u64 { opens(mut b, .Command, "") }
+pub fn bench_open_goto(mut b: std.perf.Bencher) -> u64 { opens(mut b, .Goto, "") }
+pub fn bench_open_goto_typed(mut b: std.perf.Bencher) -> u64 { opens(mut b, .Goto, "mod49") }
+pub fn bench_open_symbols(mut b: std.perf.Bencher) -> u64 { opens(mut b, .Symbol, "") }
+pub fn bench_open_find(mut b: std.perf.Bencher) -> u64 { opens(mut b, .Find, "") }
+pub fn bench_open_find_common(mut b: std.perf.Bencher) -> u64 { opens(mut b, .Find, "return") }
+pub fn bench_open_find_rare(mut b: std.perf.Bencher) -> u64 { opens(mut b, .Find, "id = 59999") }
+pub fn bench_open_find_miss(mut b: std.perf.Bencher) -> u64 { opens(mut b, .Find, "zzzznothing") }
+
+pub fn bench_open_menu(mut b: std.perf.Bencher) -> u64 {
+    let s = busy()
+    let w = ui.Scene.open<Msg>(8192, 1200.0, 760.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let acc: u64 = 0
+    while b.step() {
+        update(mut s, .ShowMenu(.Bar(0u64)))
+        w.invalidate()
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+        update(mut s, .ShowMenu(.Closed))
+        acc += 1u64
+    }
+    acc
+}
+
+/// Switching to another tab and drawing it.
+pub fn bench_open_tab(mut b: std.perf.Bencher) -> u64 {
+    let s = busy()
+    show_doc(mut s, "other.js", big_js(2000u64))
+    let w = ui.Scene.open<Msg>(8192, 1200.0, 760.0)
+    let sh = ui.FakeShell {}
+    let acc: u64 = 0
+    while b.step() {
+        update(mut s, .Tab(acc % 2u64))
+        w.invalidate()
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+        acc += 1u64
+    }
+    acc
+}

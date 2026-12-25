@@ -2,20 +2,27 @@ namespace aima
 
 // The app's state, its messages and the fixed sizes of the window.
 
-const TAB_H: f32 = 36.0
-const STATUS_H: f32 = 24.0
+/// The one bar on top: the menu button, the folder and the tabs.
+const TAB_H: f32 = 38.0
+const MENU_BTN: f32 = 44.0
+const STATUS_H: f32 = 26.0
 const SIDE_W: f32 = 230.0
-const MAP_W: f32 = 100.0
+const MAP_W: f32 = 84.0
 const TAB_W: f32 = 180.0
 const LINE_H: f32 = 20.0
-const SIDE_ROW: f32 = 24.0
-const SIDE_HEAD: f32 = 30.0
+const SIDE_ROW: f32 = 26.0
+/// Room above the first sidebar row.
+const SIDE_HEAD: f32 = 6.0
 const GUTTER: f32 = 62.0
-const PAL_W: f32 = 560.0
-const PAL_ROW: f32 = 26.0
+const PAL_W: f32 = 580.0
+/// The find and replace box, which sits in the corner so the matches stay in view.
+const FIND_W: f32 = 380.0
+/// Gap between the tabs and the palette.
+const PAL_Y: f32 = 10.0
+const PAL_ROW: f32 = 30.0
 /// Where the palette's rows start, below its input box.
-const PAL_HEAD: f32 = 44.0
-const PAL_SHOWN: u64 = 14
+const PAL_HEAD: f32 = 46.0
+const PAL_SHOWN: u64 = 12
 const PAL_MAX: u64 = 12
 const MAP_ROW: f32 = 3.0
 
@@ -47,7 +54,7 @@ const ARMED_QUIT: u64 = 18446744073709551615
     Row
     Tab(u64)
     Side(u64)
-    /// A title on the menu bar.
+    /// The menu button.
     Title(u64)
 }
 
@@ -133,6 +140,8 @@ pub struct State {
     /// Scheme on screen, and the chosen one a preview falls back to.
     theme: u64 = 0
     kept: u64 = 0
+    /// Scheme the title bar was last coloured for; no scheme at first.
+    dressed: u64 = THEME_COUNT
     /// Editor font size in points.
     size: f32 = 13.0
     wrap: bool = false
@@ -145,6 +154,9 @@ pub struct State {
     /// Where the find box was opened, and whether its match is still only a preview.
     origin: u64 = 0
     fresh: bool = false
+    /// Matches of the find box (counted up to `COUNT_MAX`), and which one is selected (0 = past those).
+    matches: u64 = 0
+    match_at: u64 = 0
     /// Tab completion: the candidates, which one is in the text, and where.
     comp: Vec<str> = []
     comp_at: u64 = 0

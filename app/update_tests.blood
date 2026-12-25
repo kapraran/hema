@@ -130,14 +130,14 @@ test "menus run from the keyboard, and right clicks act on what was clicked" {
 
     // Right click on the first tab, then "Close Other Files".
     update(mut s, .Window(1200.0, 760.0))
-    update(mut s, .RightClick(10.0, MENU_H + 10.0))
+    update(mut s, .RightClick(SIDE_W + 10.0, 10.0))
     assert s.cur == 0u64 && s.menu == .TabTitle
     update(mut s, .MenuPick(1u64))
     assert s.docs.len() == 1u64 && s.docs[0u64].path == "a.go"
 
     // A right click outside the selection moves the caret; inside it, the selection stays.
     let text_x = SIDE_W + GUTTER
-    let text_y = MENU_H + TAB_H + 5.0
+    let text_y = TAB_H + 5.0
     update(mut s, .RightClick(text_x + 6.0 * 13.0 * 0.586, text_y))
     assert s.menu == .Text && s.docs[0u64].caret == 6u64
     update(mut s, .Click(0u64, 0u64, false, 2u32))

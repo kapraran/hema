@@ -28,7 +28,7 @@ fn open_path(mut s: State, named: str) needs { std.sys.Fs, std.sys.Clock } {
             let lh = line_h(s)
             ensure_ckpts(mut s.docs[c], lh)
             let us = timer.elapsed_ns() / 1000u64
-            s.note = "opened in ${us} us"
+            s.note = "opened in ${us / 1000u64}.${us % 1000u64 / 100u64} ms"
         }
     } catch {
         std.sys.IoError { .. } => { s.note = "cannot open ${path}" }
@@ -207,13 +207,17 @@ fn is_folder(path: str) -> bool needs { std.sys.Fs } {
 fn focus_editor(mut cmds: ui.Cmds<Msg>) { cmds.focus(ui.key("frame").child("root").child("body").child("code")) }
 
 /// Carry out whatever `update` asked of the outside world.
-fn perform(mut s: State, mut cmds: ui.Cmds<Msg>, host: u64) needs { std.sys.Fs, std.sys.Env, std.sys.Clock, ui.WindowHost, Win32, Shell } {
+fn perform(mut s: State, mut cmds: ui.Cmds<Msg>, host: u64) needs { std.sys.Fs, std.sys.Env, std.sys.Clock, ui.WindowHost, Dwm, Win32, Shell } {
     let want = s.request
     s.request = .Nothing
     let i = s.cur
     if s.pointer != s.pointer_set && host != 0u64 {
         let _ = ui.WindowHost.set_cursor(host, s.pointer.raw())
         s.pointer_set = s.pointer
+    }
+    if s.theme != s.dressed && host != 0u64 {
+        s.dressed = s.theme
+        dress(host, theme(s.theme))
     }
     // The folder is scanned on first use so it never delays opening a file.
     if s.mode == .Goto && s.index.is_empty() {

@@ -6,7 +6,7 @@ fn test_on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg>
 }
 
 /// Where the editor starts.
-const TOP: f32 = 62.0
+const TOP: f32 = 38.0
 
 fn click_line(y: f32) -> u64 {
     let s = new_state()
@@ -54,11 +54,11 @@ test "the palette keeps a stray click and runs the row clicked" {
     let sh = ui.FakeShell {}
     let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
     let x = side_w(s) + pal_x(s) + 100.0
-    w.input_with(mut s, .Down { x, y: TOP + 20.0 }, draw, test_on)
+    w.input_with(mut s, .Down { x, y: TOP + PAL_Y + 20.0 }, draw, test_on)
     assert s.mode == .Command
     // The first command shows and hides the sidebar.
     let shown = s.side
-    w.input_with(mut s, .Down { x, y: TOP + PAL_HEAD + PAL_ROW / 2.0 }, draw, test_on)
+    w.input_with(mut s, .Down { x, y: TOP + PAL_Y + PAL_HEAD + PAL_ROW / 2.0 }, draw, test_on)
     assert s.mode == .Edit && s.side != shown
 }
 
@@ -69,7 +69,7 @@ test "the pointer's place is tracked for hover and cursor shape" {
     let w = ui.Scene.open<Msg>(4096, 1200.0, 760.0)
     let sh = ui.FakeShell {}
     let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
-    w.input_with(mut s, .Move { x: 20.0, y: MENU_H + 20.0 }, draw, test_on)
+    w.input_with(mut s, .Move { x: SIDE_W + 20.0, y: 20.0 }, draw, test_on)
     assert s.zone == .Tab(0u64) && s.pointer == ui.PointerCursor.Pointer
     let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
     w.input_with(mut s, .Move { x: SIDE_W + GUTTER + 40.0, y: TOP + 10.0 }, draw, test_on)
@@ -88,10 +88,10 @@ test "the menu bar opens, slides, runs an entry and closes" {
     let w = ui.Scene.open<Msg>(4096, 1200.0, 760.0)
     let sh = ui.FakeShell {}
     let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
-    // "File" on the bar.
-    w.input_with(mut s, .Down { x: title_x(0u64) + 10.0, y: 12.0 }, draw, test_on)
+    // The button on the left opens "File".
+    w.input_with(mut s, .Down { x: 16.0, y: 12.0 }, draw, test_on)
     assert s.menu == .Bar(0u64)
-    w.input_with(mut s, .Up { x: title_x(0u64) + 10.0, y: 12.0 }, draw, test_on)
+    w.input_with(mut s, .Up { x: 16.0, y: 12.0 }, draw, test_on)
     let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
     // Sliding to "View" switches menus.
     w.input_with(mut s, .Move { x: title_x(4u64) + 10.0, y: 12.0 }, draw, test_on)
@@ -99,14 +99,14 @@ test "the menu bar opens, slides, runs an entry and closes" {
     let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
     // Its third entry, under a separator, toggles the side bar.
     let shown = s.side
-    let y = MENU_H + MENU_PAD + MENU_ROW + MENU_GAP + MENU_ROW / 2.0
+    let y = TAB_H - 2.0 + MENU_PAD + MENU_ROW + MENU_GAP + MENU_ROW / 2.0
     w.input_with(mut s, .Down { x: title_x(4u64) + 20.0, y }, draw, test_on)
     assert s.menu == .Closed && s.side != shown
     w.input_with(mut s, .Up { x: title_x(4u64) + 20.0, y }, draw, test_on)
     let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
     // A click elsewhere closes without doing anything.
-    w.input_with(mut s, .Down { x: title_x(1u64) + 10.0, y: 12.0 }, draw, test_on)
-    w.input_with(mut s, .Up { x: title_x(1u64) + 10.0, y: 12.0 }, draw, test_on)
+    w.input_with(mut s, .Down { x: 16.0, y: 12.0 }, draw, test_on)
+    w.input_with(mut s, .Up { x: 16.0, y: 12.0 }, draw, test_on)
     let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
     w.input_with(mut s, .Down { x: 900.0, y: 600.0 }, draw, test_on)
     assert s.menu == .Closed && s.docs[0u64].text == "one\n"

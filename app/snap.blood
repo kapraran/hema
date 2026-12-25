@@ -1,7 +1,8 @@
 namespace aima
 
-// Windows fades a new window in; this asks it not to for ours. Together with opening hidden
-// (see `main`), the editor appears at once and already painted.
+// The window frame. Windows fades a new window in; `appear_at_once` asks it not to for ours.
+// Together with opening hidden (see `main`), the editor appears at once and already painted.
+// `dress` gives the title bar the scheme's colours, so it reads as part of the editor.
 
 extern service Dwm {
     fn hwnd(host: u64) -> u64 = "ui_win_hwnd_for_host"
@@ -9,6 +10,10 @@ extern service Dwm {
 }
 
 const DWMWA_TRANSITIONS_FORCEDISABLED: u32 = 3
+const DWMWA_USE_IMMERSIVE_DARK_MODE: u32 = 20
+const DWMWA_BORDER_COLOR: u32 = 34
+const DWMWA_CAPTION_COLOR: u32 = 35
+const DWMWA_TEXT_COLOR: u32 = 36
 
 /// Call while the window is still hidden.
 fn appear_at_once(host: u64) needs { Dwm } {
@@ -17,4 +22,39 @@ fn appear_at_once(host: u64) needs { Dwm } {
     let on: [u8; 4] = [1u8, 0u8, 0u8, 0u8]
     // Cosmetic: if Windows refuses, the window just fades in as usual.
     let _ = Dwm.set_attribute(window, DWMWA_TRANSITIONS_FORCEDISABLED, on[..])
+}
+
+/// A COLORREF: red first, unlike 0xRRGGBB.
+fn frame_color(window: u64, attribute: u32, rgb: u32) needs { Dwm } {
+    let c: [u8; 4] = [((rgb >> 16u32) & 255u32).to_u8(), ((rgb >> 8u32) & 255u32).to_u8(), (rgb & 255u32).to_u8(), 0u8]
+    // Windows 10 has no such attributes and keeps its own frame.
+    let _ = Dwm.set_attribute(window, attribute, c[..])
+}
+
+/// Colour the title bar for `th`.
+fn dress(host: u64, th: Theme) needs { Dwm } {
+    let window = Dwm.hwnd(host)
+    if window == 0u64 { return }
+    // Decides whether the window buttons are drawn light or dark.
+    let dark: [u8; 4] = [if is_light(th) { 0u8 } else { 1u8 }, 0u8, 0u8, 0u8]
+    let _ = Dwm.set_attribute(window, DWMWA_USE_IMMERSIVE_DARK_MODE, dark[..])
+    frame_color(window, DWMWA_CAPTION_COLOR, th.side)
+    frame_color(window, DWMWA_TEXT_COLOR, soft(th))
+    frame_color(window, DWMWA_BORDER_COLOR, edge(th))
+}
+
+const WM_SETICON: u32 = 128
+const IMAGE_ICON: u32 = 1
+
+/// Use the icon `build.ps1` puts in the exe. A plain `blood build` has none and keeps the default.
+fn set_icon(host: u64) needs { Dwm, Win32 } {
+    let window = Dwm.hwnd(host)
+    if window == 0u64 { return }
+    let exe = Win32.module(0u64)
+    for big in 0..2u64 {
+        // SM_CXICON or SM_CXSMICON.
+        let size = Win32.metric(if big == 1u64 { 11i32 } else { 49i32 })
+        let icon = Win32.load_image(exe, 1u64, IMAGE_ICON, size, size, 0u32)
+        if icon != 0u64 { let _ = Win32.send(window, WM_SETICON, big, icon) }
+    }
 }

@@ -13,10 +13,17 @@ fn window_title(s: State) -> str {
 /// How often open files and the folder are compared with disk.
 const CHECK_NS: u64 = 200000000
 
+/// Installed faces the painters use beyond Blood's own.
+fn add_fonts(mut r: ui.app.Runner<ui.app.Main, Msg>) needs { ui.WindowHost } {
+    r.font(FACE_ICON, "Segoe MDL2 Assets")
+    r.font(FACE_MONO_BOLD, "Cascadia Mono", 2u8)
+}
+
 pub fn main() -> u8 {
     provide { std.sys.Host, ui.WindowHost, Dwm, Win32, Shell } {
         let r = ui.app.Runner.open<ui.app.Main, Msg>()
         defer r.close()
+        add_fonts(mut r)
         let state = new_state()
         let inited = false
         let host: u64 = 0
@@ -49,6 +56,7 @@ pub fn main() -> u8 {
                 let _ = r.send(mut state, ui.app.MAIN, .Init, |mut s, move msg, mut cmds| { update(mut s, move msg); perform(mut s, mut cmds, host) })
                 inited = true
                 appear_at_once(host)
+                set_icon(host)
                 state.revealed = true
             }
             if inited && right_press(mut state, Dwm.hwnd(host)) is .Some(at) {

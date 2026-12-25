@@ -20,14 +20,14 @@ fn point(s: State, l: u64, col: u64) -> u64 {
 
 /// Open the menu for whatever is under `(x, y)`: a tab, a sidebar row or the text.
 fn right_click(mut s: State, x: f32, y: f32) {
-    let top = MENU_H + TAB_H
-    if y < MENU_H || y >= top + code_h(s) { close_menu(mut s); return }
+    let top = TAB_H
+    if y < 0.0 || y >= top + code_h(s) { close_menu(mut s); return }
     s.refocus = true
     close_palette(mut s)
     let i = s.cur
     if y < top {
-        let t = (x / std.f32.min(TAB_W, s.w / s.docs.len().to_f32())).to_u64()
-        if t < s.docs.len() && !s.docs[t].blank {
+        let t = (std.f32.max(x - tabs_x(s), 0.0) / tab_w(s)).to_u64()
+        if x >= tabs_x(s) && t < s.docs.len() && !s.docs[t].blank {
             s.cur = t
             open_menu(mut s, .TabTitle, x, top - 6.0)
         } else { close_menu(mut s) }

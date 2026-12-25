@@ -12,13 +12,12 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
     let lh = line_h(s)
     let gut = gutter(s)
     let root = v.style(ui.Style { bg: .Some(ink(th.bg)) })
-    let tabs = v.style(ui.Style { bg: .Some(ink(th.tabs)), clip_children: true })
-    let side = v.style(ui.Style { bg: .Some(ink(th.side)), clip_children: true })
+    let chrome = v.style(ui.Style { bg: .Some(ink(th.side)), clip_children: true })
     let area = v.style(ui.Style { bg: .Some(ink(th.bg)), clip_children: true })
-    let status = v.style(ui.Style { bg: .Some(ink(th.status)), clip_children: true })
     let height = code_h(s)
     let width = s.w
-    let tab_w = std.f32.min(TAB_W, width / s.docs.len().to_f32())
+    let tabs_left = tabs_x(s)
+    let tab_wide = tab_w(s)
     let open_tabs: u64 = if s.docs[n].blank && s.docs.len() == 1u64 { 0u64 } else { s.docs.len() }
     let top = s.docs[n].top
     let left = s.docs[n].left
@@ -31,52 +30,45 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
     let palette = s.mode != .Edit
     let pal_left_in = pal_x(s)
     let pal_tall = pal_h(s)
+    let pal_wide = pal_w(s)
     let rows = pal_rows(s)
     let first_row = pal_first(s)
     let hit = s.hit
     // Drawn above everything; clicks fall through to the editor, which hit-tests the rows.
     let over = v.style(ui.Style {
         overlay: true, blocks_input: false, clip_children: true
-        bg: .Some(ink(th.tabs)), radius: 8.0, border_w: 1.0, border: .Some(tint(BLOOD_RED, 0.9))
-        shadow_blur: 28.0, shadow_dy: 10.0, shadow_alpha: 0.55
+        bg: .Some(ink(panel(th))), radius: 10.0, border_w: 1.0, border: .Some(ink(edge(th)))
+        shadow_blur: 32.0, shadow_dy: 12.0, shadow_alpha: if is_light(th) { 0.18 } else { 0.5 }
     })
     let pal_left = side_w(s) + pal_left_in
     let menu = s.menu
     let menu_hot = s.menu_hot
     // Above everything, and takes every click while a menu is open.
     let veil = v.style(ui.Style { overlay: true })
-    let body_top = MENU_H + TAB_H
+    let body_top = TAB_H
     v.stack("frame", ui.Box { h: .Fill }) { mut v =>
     v.col("root", ui.Box { h: .Fill, style: root }) { mut v =>
-        v.col("bar", ui.Box { h: .Fixed(MENU_H), style: tabs }) { mut v => paint_menubar(mut v, s) }
-        v.on_input(|move ev| {
-            let t = title_at(ev.x)
-            match ev.kind {
-                .Down { .. } => if t == NONE { .Take } else { .Send(.ShowMenu(.Bar(t))) }
-                .Move => {
-                    let z: Zone = if t == NONE { .Nowhere } else { .Title(t) }
-                    // Press and slide: the bar still holds the pointer.
-                    if menu is .Bar(o) && t != NONE && t != o { .Send(.ShowMenu(.Bar(t))) }
-                    else if z != zone { .Send(.Over(z)) }
-                    else { .Pass }
-                }
-                .Leave => if zone != .Nowhere { .Send(.Over(.Nowhere)) } else { .Pass }
-                _ => .Pass
-            }
-        })
-        v.stack("top", ui.Box { h: .Fixed(TAB_H), style: tabs }) { mut v =>
-            v.col("tabs", ui.Box { h: .Fill }) { mut v => paint_tabs(mut v, s, tab_w) }
+        v.stack("top", ui.Box { h: .Fixed(TAB_H), style: chrome }) { mut v =>
+            v.col("tabs", ui.Box { h: .Fill }) { mut v => paint_top(mut v, s) }
             v.on_input(|move ev| {
-                let t = (std.f32.max(ev.x, 0.0) / tab_w).to_u64()
+                let on_button = ev.x < MENU_BTN
+                let t = if ev.x < tabs_left { NONE } else { ((ev.x - tabs_left) / tab_wide).to_u64() }
                 match ev.kind {
                     .Down { .. } => {
-                        if t >= open_tabs { .Pass }
-                        else if ev.x - t.to_f32() * tab_w > tab_w - 30.0 { .Send(.CloseTab(t)) }
+                        if on_button { .Send(.ShowMenu(.Bar(0u64))) }
+                        else if t >= open_tabs { .Take }
+                        else if ev.x - tabs_left - t.to_f32() * tab_wide > tab_wide - 30.0 { .Send(.CloseTab(t)) }
                         else { .Send(.Tab(t)) }
                     }
                     .Move => {
-                        let z: Zone = if t < open_tabs { .Tab(t) } else { .Nowhere }
-                        if z != zone { .Send(.Over(z)) } else { .Pass }
+                        // Press and slide: the bar still holds the pointer.
+                        if menu is .Bar(o) {
+                            let to = title_at(ev.x)
+                            if to != NONE && to != o { .Send(.ShowMenu(.Bar(to))) } else { .Take }
+                        } else {
+                            let z: Zone = if on_button { .Title(0u64) } else if t < open_tabs { .Tab(t) } else { .Nowhere }
+                            if z != zone { .Send(.Over(z)) } else { .Pass }
+                        }
                     }
                     .Leave => if zone != .Nowhere { .Send(.Over(.Nowhere)) } else { .Pass }
                     _ => .Pass
@@ -85,7 +77,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
         }
         v.row("body", ui.Box { h: .Fixed(height) }) { mut v =>
             if s.side {
-                v.col("side", ui.Box { w: .Fixed(SIDE_W), h: .Fill, style: side }) { mut v => paint_side(mut v, s, height) }
+                v.col("side", ui.Box { w: .Fixed(SIDE_W), h: .Fill, style: chrome }) { mut v => paint_side(mut v, s, height) }
                 v.on_input(|move ev| {
                     let y = ev.y
                     let row = (std.f32.max(y - SIDE_HEAD + side_top, 0.0) / SIDE_ROW).to_u64()
@@ -110,9 +102,10 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                 let y = ev.y
                 let line = (std.f32.max(y + top, 0.0) / lh).to_u64()
                 let col = (std.f32.max(x - gut, 0.0) / cw + 0.5).to_u64() + left
-                let on_panel = palette && x >= pal_left_in && x < pal_left_in + PAL_W && y >= 0.0 && y < pal_tall
-                let on_row = on_panel && y >= PAL_HEAD && y < PAL_HEAD + rows.to_f32() * PAL_ROW
-                let row = first_row + (std.f32.max(y - PAL_HEAD, 0.0) / PAL_ROW).to_u64()
+                let on_panel = palette && x >= pal_left_in && x < pal_left_in + pal_wide && y >= 0.0 && y < PAL_Y + pal_tall
+                let down = y - PAL_Y - PAL_HEAD
+                let on_row = on_panel && down >= 0.0 && down < rows.to_f32() * PAL_ROW
+                let row = first_row + (std.f32.max(down, 0.0) / PAL_ROW).to_u64()
                 match ev.kind {
                     .Down { clicks, .. } => {
                         if on_row { .Send(.Pick(row)) }
@@ -158,21 +151,29 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                 _ => .Pass
             })
         }
-        v.col("status", ui.Box { h: .Fixed(STATUS_H), style: status }) { mut v => paint_status(mut v, s, width) }
+        v.col("status", ui.Box { h: .Fixed(STATUS_H), style: chrome }) { mut v => paint_status(mut v, s, width) }
     }
     if palette {
-        v.row("palette", ui.Box { h: .Fixed(body_top + pal_tall) }) { mut v =>
+        v.row("palette", ui.Box { h: .Fixed(body_top + PAL_Y + pal_tall) }) { mut v =>
             v.col("gap", ui.Box { w: .Fixed(pal_left) }) { mut _v => }
-            v.col("drop", ui.Box { w: .Fixed(PAL_W), h: .Fill }) { mut v =>
-                v.col("space", ui.Box { h: .Fixed(body_top) }) { mut _v => }
+            v.col("drop", ui.Box { w: .Fixed(pal_wide), h: .Fill }) { mut v =>
+                v.col("space", ui.Box { h: .Fixed(body_top + PAL_Y) }) { mut _v => }
                 v.col("panel", ui.Box { h: .Fixed(pal_tall), style: over }) { mut v => paint_prompt(mut v, s) }
             }
         }
     }
     if menu != .Closed {
-        v.col("menu", ui.Box { h: .Fill, style: veil }) { mut v => paint_menu(mut v, s) }
         let items = menu_items(menu)
         let at = menu_place(s, items)
+        let tall = menu_height(items)
+        v.row("menu", ui.Box { h: .Fixed(at[1u64] + tall) }) { mut v =>
+            v.col("gap", ui.Box { w: .Fixed(at[0u64]) }) { mut _v => }
+            v.col("drop", ui.Box { w: .Fixed(MENU_W), h: .Fill }) { mut v =>
+                v.col("space", ui.Box { h: .Fixed(at[1u64]) }) { mut _v => }
+                v.col("panel", ui.Box { h: .Fixed(tall), style: over }) { mut v => paint_menu(mut v, s) }
+            }
+        }
+        v.col("veil", ui.Box { h: .Fill, style: veil }) { mut _v => }
         let count = items.len()
         let mut_x = at[0u64]
         let mut_y = at[1u64]
@@ -180,7 +181,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
             let x = ev.x
             let y = ev.y
             let k = entry_under(menu, mut_x, mut_y, x, y)
-            let t = if y < MENU_H { title_at(x) } else { NONE }
+            let t = if y < TAB_H && menu is .Bar(_) { title_at(x) } else { NONE }
             match ev.kind {
                 .Down { .. } => {
                     if k < count { .Send(.MenuPick(k)) }
