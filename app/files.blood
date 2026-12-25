@@ -5,6 +5,33 @@ namespace hema
 const MAX_FILE: u64 = 67108864
 const MAX_INDEX: u64 = 4000
 
+/// Human-readable file size for unopenable placeholder tabs.
+fn format_bytes(n: u64) -> str {
+    if n < 1024u64 { return "${n} B" }
+    if n < 1048576u64 {
+        let tenths = n * 10u64 / 1024u64
+        return "${tenths / 10u64}.${tenths % 10u64} KB"
+    }
+    let tenths = n * 10u64 / 1048576u64
+    "${tenths / 10u64}.${tenths % 10u64} MB"
+}
+
+/// Fast SIMD check for NUL bytes in the first 8 KB (catches binaries that happen to be valid UTF-8).
+fn has_nul_bytes(text: str) -> bool {
+    let cap = std.num.min(text.len(), 8192u64)
+    cap > 0u64 && std.bytes.find_byte(text, 0u64, cap, 0u8) < cap
+}
+
+/// Open a read-only placeholder tab for a file that Hema cannot edit as text.
+fn open_unopened(mut s: State, path: str, preview: bool, reason: str, size: u64, stamp: Stamp) {
+    show_doc_mode(mut s, path, copy_str(""), preview)
+    let c = s.cur
+    s.docs[c].unopened = copy_str(reason)
+    s.docs[c].size_bytes = size
+    s.docs[c].stamp = stamp
+    s.note = copy_str(reason)
+}
+
 fn open_path(mut s: State, named: str) needs { std.sys.Fs, std.sys.Clock } {
     open_path_mode(mut s, named, false)
 }
@@ -22,17 +49,27 @@ fn open_path_mode(mut s: State, named: str, preview: bool) needs { std.sys.Fs, s
         }
         k += 1u64
     }
+    let st_stamp = Stamp {}
+    let st_len: u64 = 0
     try {
         // Refuse a huge file before reading it. The stamp is taken first: a write that lands
         // during the read is then seen as a change.
         let st = std.sys.Fs.lstat(path)?
-        if st.len > MAX_FILE { s.note = copy_str("file is over 64 MB"); return }
+        st_len = st.len
+        st_stamp = Stamp { len: st.len, ns: st.modified.ns }
+        if st.len > MAX_FILE {
+            open_unopened(mut s, path, preview, "File is over 64 MB (${format_bytes(st.len)}) and cannot be opened in Hema", st.len, st_stamp)
+            return
+        }
         let text = std.sys.Fs.read_text(path)?
-        if text.len() > MAX_FILE { s.note = copy_str("file is over 64 MB") }
-        else {
+        if text.len() > MAX_FILE {
+            open_unopened(mut s, path, preview, "File is over 64 MB (${format_bytes(text.len())}) and cannot be opened in Hema", text.len(), st_stamp)
+        } else if has_nul_bytes(text) {
+            open_unopened(mut s, path, preview, "Binary file cannot be displayed as text", st.len, st_stamp)
+        } else {
             show_doc_mode(mut s, path, move text, preview)
             let c = s.cur
-            s.docs[c].stamp = Stamp { len: st.len, ns: st.modified.ns }
+            s.docs[c].stamp = st_stamp
             read_rules(mut s, c)
             let lh = line_h(s)
             ensure_ckpts(mut s.docs[c], lh)
@@ -40,8 +77,12 @@ fn open_path_mode(mut s: State, named: str, preview: bool) needs { std.sys.Fs, s
             s.note = "opened in ${us / 1000u64}.${us % 1000u64 / 100u64} ms"
         }
     } catch {
-        std.sys.IoError { .. } => { s.note = "cannot open ${path}" }
-        std.Malformed { .. } => { s.note = "not a UTF-8 text file: ${path}" }
+        std.sys.IoError { .. } => {
+            open_unopened(mut s, path, preview, "Cannot read file (missing or permission denied)", st_len, st_stamp)
+        }
+        std.Malformed { .. } => {
+            open_unopened(mut s, path, preview, "Binary or non-UTF-8 file cannot be displayed as text", st_len, st_stamp)
+        }
     }
 }
 
@@ -110,10 +151,10 @@ fn index_files(mut s: State) needs { std.sys.Fs } {
     }
 }
 
-/// Write tab `i`, whatever is on disk, tidied first the way `.editorconfig` asks.
+/// Write tab `i`, whatever is on disk, tidied first the way `.editorconfig` and settings ask.
 fn write_doc(mut s: State, i: u64) needs { std.sys.Fs, std.sys.Env } {
-    let r = s.docs[i].rules
-    if r.trim || r.last_newline || r.ending != .Keep {
+    let r = effective_rules(s.docs[i].rules, s.settings)
+    if r.trim == .Yes || r.last_newline == .Yes || r.ending != .Keep {
         let text = tidied(s.docs[i].text, r)
         swap_text(mut s, i, text)
     }
@@ -134,6 +175,7 @@ fn write_doc(mut s: State, i: u64) needs { std.sys.Fs, std.sys.Env } {
 
 fn save(mut s: State) needs { std.sys.Fs, std.sys.Env } {
     let i = s.cur
+    if s.docs[i].unopened.len() > 0u64 { return }
     if s.docs[i].path.len() == 0u64 { open_save_as(mut s); return }
     // Someone else's change is only written over on a second press.
     let now = stamp_of(s.docs[i].path)
@@ -241,8 +283,8 @@ fn replace_files(mut s: State) needs { std.sys.Fs, std.sys.Clock } {
                 let cnt: u64 = 0
                 let rebuilt = replace_in_range(text, 0u64, text.len(), q, with, opts, mut cnt)
                 if cnt > 0u64 {
-                    let r = rules_for(path)
-                    let final_text = if r.trim || r.last_newline || r.ending != .Keep { tidied(rebuilt, r) } else { move rebuilt }
+                    let r = effective_rules(rules_for(path), s.settings)
+                    let final_text = if r.trim == .Yes || r.last_newline == .Yes || r.ending != .Keep { tidied(rebuilt, r) } else { move rebuilt }
                     std.sys.write_text(path, final_text)?
                     total_hits += cnt
                     total_files += 1u64
@@ -268,13 +310,15 @@ fn load_start(mut s: State) needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.
     let p = copy_str(s.open_next)
     if p.len() > 0u64 && is_folder(p) && enter_folder(p) { p = copy_str("") }
     show_folder(mut s)
-    restore_session(mut s)
+    if s.settings.restore_session { restore_session(mut s) }
     if p.len() > 0u64 { open_path(mut s, p) }
     if wrong.len() > 0u64 { s.note = move wrong }
     let c = s.cur
     let lh = line_h(s)
-    ensure_ckpts(mut s.docs[c], lh)
-    if s.branch.len() > 0u64 && !s.docs[c].blank && !s.docs[c].git_loaded { load_git_head(mut s.docs[c]) }
+    if s.docs[c].unopened.len() == 0u64 {
+        ensure_ckpts(mut s.docs[c], lh)
+        if s.settings.git_gutter && s.branch.len() > 0u64 && !s.docs[c].blank && !s.docs[c].git_loaded { load_git_head(mut s.docs[c]) }
+    }
 }
 
 fn is_folder(path: str) -> bool needs { std.sys.Fs } {
@@ -305,9 +349,10 @@ fn perform(mut s: State, mut cmds: ui.Cmds<Msg>, host: u64) needs { std.sys.Fs, 
         index_files(mut s)
         refilter(mut s)
     }
+    // Persist any live setting changes (zoom, theme, sidebar, minimap, wrap, view toggles).
+    if s.dirty_settings != 0u64 { save_dirty_settings(mut s) }
     match want {
         .Nothing => {}
-        .SaveTheme => save_theme(mut s)
         // Focus needs the window; the files are already loaded (`load_start`).
         .Start => focus_editor(mut cmds)
         // The browser is the prompt box, which takes its keys through the editor.
@@ -318,11 +363,21 @@ fn perform(mut s: State, mut cmds: ui.Cmds<Msg>, host: u64) needs { std.sys.Fs, 
         .WriteAs => { let path = copy_str(s.open_next); write_as(mut s, path) }
         .SwitchFolder => { let dir = copy_str(s.open_next); switch_folder(mut s, dir) }
         .Reload => { reload(mut s); s.docs[s.cur].git_loaded = false }
-        .Sync => { sync_disk(mut s); s.branch = read_git_branch() }
+        .Sync => { sync_disk(mut s); s.branch = if s.settings.git_gutter { read_git_branch() } else { copy_str("") } }
         .Reveal => {
             let c = s.cur
             let path = copy_str(if s.target.len() > 0u64 { s.target } else { s.docs[c].path })
             reveal_in_explorer(mut s, path)
+        }
+        .OpenExternal => {
+            let c = s.cur
+            let path = copy_str(s.docs[c].path)
+            if path.len() > 0u64 { open_in_default_app(mut s, path) }
+        }
+        .OpenWith => {
+            let c = s.cur
+            let path = copy_str(s.docs[c].path)
+            if path.len() > 0u64 { open_with_picker(mut s, path) }
         }
         .CopyPath => {
             let c = s.cur
@@ -335,7 +390,7 @@ fn perform(mut s: State, mut cmds: ui.Cmds<Msg>, host: u64) needs { std.sys.Fs, 
             s.open_preview = false
             open_path_mode(mut s, p, prev)
             let c = s.cur
-            if s.goto_line > 0u64 && s.docs[c].path == s.open_next { let l = s.goto_line - 1u64; jump(mut s, l) }
+            if s.goto_line > 0u64 && s.docs[c].path == s.open_next && s.docs[c].unopened.len() == 0u64 { let l = s.goto_line - 1u64; jump(mut s, l) }
             s.goto_line = 0u64
         }
         .Search => search_files(mut s)
@@ -349,16 +404,19 @@ fn perform(mut s: State, mut cmds: ui.Cmds<Msg>, host: u64) needs { std.sys.Fs, 
         }
         .Settings => open_settings(mut s)
         .Copy | .Cut => {
-            let rs = taken(s.docs[i])
-            if !rs.is_empty() && ui.engine.host_clipboard_write(host, taken_text(s.docs[i], rs)) && want == .Cut {
-                splice(mut s.docs[i], rs, "")
-                reveal(mut s)
+            if s.docs[i].unopened.len() == 0u64 {
+                let rs = taken(s.docs[i])
+                if !rs.is_empty() && ui.engine.host_clipboard_write(host, taken_text(s.docs[i], rs)) && want == .Cut {
+                    splice(mut s.docs[i], rs, "")
+                    reveal(mut s)
+                }
             }
         }
         .Paste => {
             if ui.engine.host_clipboard_read(host) is .Some(t) {
-                if s.mode == .Edit { paste(mut s.docs[i], t); reveal(mut s) }
-                else { type_query(mut s, t) }
+                if s.mode == .Edit {
+                    if s.docs[i].unopened.len() == 0u64 { paste(mut s.docs[i], t); reveal(mut s) }
+                } else { type_query(mut s, t) }
                 // A pasted path ending in a slash walks into it.
                 if s.request == .ListDir { s.request = .Nothing; read_entries(mut s); refilter(mut s) }
             }
@@ -369,6 +427,8 @@ fn perform(mut s: State, mut cmds: ui.Cmds<Msg>, host: u64) needs { std.sys.Fs, 
     if s.refocus { s.refocus = false; focus_editor(mut cmds) }
     let c = s.cur
     let lh = line_h(s)
-    ensure_ckpts(mut s.docs[c], lh)
-    if s.branch.len() > 0u64 && !s.docs[c].blank && !s.docs[c].git_loaded { load_git_head(mut s.docs[c]) }
+    if s.docs[c].unopened.len() == 0u64 {
+        ensure_ckpts(mut s.docs[c], lh)
+        if s.settings.git_gutter && s.branch.len() > 0u64 && !s.docs[c].blank && !s.docs[c].git_loaded { load_git_head(mut s.docs[c]) }
+    }
 }

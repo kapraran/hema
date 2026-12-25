@@ -2,8 +2,8 @@ namespace hema
 
 // The window's layout and where its input goes.
 
-/// A mouse notch travels three times as far as the toolkit's default; touchpad pixels are kept.
-fn wheel(dy: f32, precise: bool) -> f32 { if precise { dy } else { dy * 3.0 } }
+/// A mouse notch travels `speed` times as far as the toolkit's default; touchpad pixels are kept.
+fn wheel(dy: f32, precise: bool, speed: f32) -> f32 { if precise { dy } else { dy * speed } }
 
 pub fn draw(s: State, mut v: ui.View<Msg>) {
     let th = theme(s.theme)
@@ -21,6 +21,8 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
     let tab_wide = tabs.wide
     let tab_first = tabs.first
     let blank = s.docs[n].blank
+    let unopened = s.docs[n].unopened.len() > 0u64
+    let scroll_speed = s.settings.scroll_speed
     let bare = s.panes.len() > 1u64 || (blank && s.docs.len() == 1u64)
     let open_tabs: u64 = if bare { 0u64 } else { tabs.shown }
     let more_tabs = tabs.more && !bare
@@ -44,6 +46,9 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
     let hello = hello_place(s)
     let hello_x = hello[0u64]
     let hello_y = hello[1u64]
+    let unop = unopened_place(s, pane_w(s))
+    let unop_x = unop[0u64]
+    let unop_y = unop[1u64]
     // Drawn above everything; clicks fall through to the editor, which hit-tests the rows.
     let over = v.style(ui.Style {
         overlay: true, blocks_input: false, clip_children: true
@@ -104,7 +109,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                             if z != zone { .Send(.Over(z)) } else { .Pass }
                         }
                         .Leave => if zone != .Nowhere { .Send(.Over(.Nowhere)) } else { .Pass }
-                        .Wheel { dy, precise, .. } => .Send(.SideWheel(wheel(dy, precise)))
+                        .Wheel { dy, precise, .. } => .Send(.SideWheel(wheel(dy, precise, scroll_speed)))
                         _ => .Pass
                     }
                 })
@@ -170,6 +175,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                 let row = first_row + (std.f32.max(down, 0.0) / PAL_ROW).to_u64()
                 let flag = if on_panel && y >= PAL_Y && y < PAL_Y + PAL_BOX { flag_at(pal_wide, flags, x - pal_left_in) } else { NONE }
                 let greet = if blank && split_n <= 1u64 { hello_at(x - hello_x, y - hello_y) } else { NONE }
+                let unop_hit = if unopened && !on_ptab && !on_panel && (split_n <= 1u64 || hit_pane == active_pane) { unopened_at(px - unop_x, py - unop_y) } else { NONE }
                 let on_bar = hit_pane < 3u64 && bars[hit_pane] && px >= pw - BAR_W && !on_ptab && !on_panel
                 match ev.kind {
                     .Down { clicks, .. } => {
@@ -179,6 +185,8 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                         else if on_ptab { .Send(.PaneTabHit(hit_pane, px)) }
                         else if on_bar { .Send(.BarDown(hit_pane, py)) }
                         else if greet != NONE { .Send(.Run(HELLO[greet])) }
+                        else if unop_hit != NONE { .Send(.UnopenedAction(unop_hit)) }
+                        else if unopened && (split_n <= 1u64 || hit_pane == active_pane) { .Take }
                         else if split_n > 1u64 && hit_pane != active_pane { .Send(.PaneClick(hit_pane, line, col, ev.mods.shift, clicks)) }
                         else if px < gut && !ev.mods.cmd && !ev.mods.shift && !ev.mods.opt { .Send(.FoldClick(line)) }
                         else if ev.mods.cmd { .Send(.AddCursor(line, col)) }
@@ -190,7 +198,8 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                         else if dragging { .Send(.Drag(line, col)) }
                         else {
                             let z: Zone = if on_row { .Row } else if flag != NONE { .Flag(flag) } else if on_panel { .Panel }
-                                else if greet != NONE { .Hello(greet) } else if on_bar || on_ptab || blank { .Nowhere } else { .Code }
+                                else if greet != NONE { .Hello(greet) } else if unop_hit != NONE { .Unopened(unop_hit) }
+                                else if on_bar || on_ptab || blank || unopened { .Nowhere } else { .Code }
                             if z != zone { .Send(.Over(z)) }
                             else if on_row && row != hit { .Send(.Hover(row)) }
                             else { .Pass }
@@ -204,8 +213,8 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                         else if ev.mods.shift && !ev.mods.cmd { .Send(.HScroll(if dy != 0.0 { dy } else { dx })) }
                         else if std.f32.abs(dx) > std.f32.abs(dy) { .Send(.HScroll(dx)) }
                         else if !ev.mods.cmd {
-                            if split_n > 1u64 { .Send(.PaneWheel(hit_pane, wheel(dy, precise))) }
-                            else { .Send(.Wheel(wheel(dy, precise))) }
+                            if split_n > 1u64 { .Send(.PaneWheel(hit_pane, wheel(dy, precise, scroll_speed))) }
+                            else { .Send(.Wheel(wheel(dy, precise, scroll_speed))) }
                         }
                         else if dy < 0.0 { .Send(.Zoom(1.0)) }
                         else if dy > 0.0 { .Send(.Zoom(-1.0)) }
@@ -227,7 +236,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                     }
                     .Leave => if zone != .Nowhere { .Send(.Over(.Nowhere)) } else { .Pass }
                     .Up { .. } | .Cancel => .Send(.Release)
-                    .Wheel { dy, precise, .. } => .Send(.Wheel(wheel(dy, precise)))
+                    .Wheel { dy, precise, .. } => .Send(.Wheel(wheel(dy, precise, scroll_speed)))
                     _ => .Pass
                 })
             }

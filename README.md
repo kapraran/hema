@@ -19,7 +19,8 @@ Named after Greek *αίμα* (*aíma*, blood).
 - Git branch in the status bar, live diff gutter markers (added / modified / deleted), and hunk navigation (`Alt+F5`)
 - Folder tree with preview tabs, reopen closed tab (`Ctrl+Shift+T`), tabs that scroll when there are many, and a minimap that marks the caret and matches (a scroll bar takes its place when it is off)
 - Reads `.editorconfig`, and otherwise keeps to the indentation a file already uses
-- Settings in a JSON file that allows comments
+- Settings in a JSONC file (`%USERPROFILE%\.hema.json`) — live changes like zoom, theme, sidebar, minimap, and word wrap persist automatically
+- Binary, oversized (>64 MB), or unreadable files open a clean placeholder tab with buttons to open in the default app, choose an app, or reveal in Explorer
 - Highlighting for JS, Go, Markdown and many more (no LSP)
 - 16 colour schemes
 - Open files follow changes on disk; unsaved edits are never replaced
@@ -110,23 +111,34 @@ cd hema
 ## Settings
 
 Run "Preferences: Settings" from the command palette. It opens `%USERPROFILE%\.hema.json`, and saving it applies it.
-Comments and trailing commas are fine.
+Comments and trailing commas are fine. Interactive changes (zoom, theme, sidebar, minimap, word wrap, view toggles) patch only the changed key in `.hema.json` and leave everything else untouched.
 
 ```jsonc
 {
   "ui.theme": "Blood",
-  "editor.fontSize": 13,
-  "editor.tabSize": 4,
-  "editor.insertSpaces": false,
-  "editor.wordWrap": false,
   "ui.sidebar": true,
-  "ui.minimap": true
+  "ui.minimap": true,
+  "ui.lineNumbers": true,
+  "ui.indentGuides": true,
+  "ui.highlightLine": true,
+  "ui.gitGutter": true,
+  "ui.previewTabs": true,
+  "ui.restoreSession": true,
+
+  "editor.fontSize": 13,
+  "editor.lineHeight": 1.54,
+  "editor.indent": "auto",       // "auto" | "spaces" | "tabs"
+  "editor.indentSize": 4,
+  "editor.wordWrap": false,
+  "editor.autoPairs": true,
+  "editor.matchBrackets": true,
+  "editor.trimWhitespace": false,
+  "editor.finalNewline": false,
+  "editor.scrollSpeed": 3
 }
 ```
 
-Indentation comes from `.editorconfig` first, then from what the file already does, then from these settings. From
-`.editorconfig`, Hema uses `indent_style`, `indent_size`, `tab_width`, `end_of_line`, `trim_trailing_whitespace` and
-`insert_final_newline`.
+Indentation comes from `.editorconfig` first, then `editor.indent` (`"auto"` inspects the file and falls back to spaces of `editor.indentSize`; `"spaces"` or `"tabs"` forces it). From `.editorconfig`, Hema uses `indent_style`, `indent_size`, `tab_width`, `end_of_line`, `trim_trailing_whitespace` and `insert_final_newline`.
 
 ## Development
 

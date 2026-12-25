@@ -37,6 +37,11 @@ fn paint_status(mut v: ui.View<Msg>, s: State, width: f32) {
         label(mut v, s.note, 16.0, 0.0, width - 32.0, STATUS_H, color, sans())
         return
     }
+    if s.docs[n].unopened.len() > 0u64 {
+        let info = if s.docs[n].size_bytes > 0u64 { "${s.docs[n].unopened}  ·  ${format_bytes(s.docs[n].size_bytes)}" } else { copy_str(s.docs[n].unopened) }
+        label(mut v, info, 16.0, 0.0, width - 32.0, STATUS_H, color, sans())
+        return
+    }
     let caret = s.docs[n].caret
     let l = line_of(s.docs[n], caret)
     let picked = sel_to(s.docs[n]) - sel_from(s.docs[n])
@@ -44,7 +49,7 @@ fn paint_status(mut v: ui.View<Msg>, s: State, width: f32) {
     let sel = if cursors > 0u64 { "     ${cursors + 1u64} cursors" }
         else if picked > 0u64 { "     ${picked} selected" }
         else { copy_str("") }
-    let git_tag = if s.branch.len() > 0u64 { "${s.branch}     " } else { "" }
+    let git_tag = if s.settings.git_gutter && s.branch.len() > 0u64 { "${s.branch}     " } else { "" }
     let place = "${git_tag}Ln ${l + 1u64}, Col ${column(s.docs[n].text, s.docs[n].lines[l], caret, s.docs[n].tab) + 1u64}${sel}"
     label(mut v, "${place}     ${s.note}", 16.0, 0.0, std.f32.max(width - 260.0, 60.0), STATUS_H, color, sans())
     let ending = if is_crlf(s.docs[n]) { "CRLF" } else { "LF" }

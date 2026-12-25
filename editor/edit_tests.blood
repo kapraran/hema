@@ -36,7 +36,7 @@ test "comment, indent, duplicate and move lines" {
     ctrl(mut s, 47u32, false)
     assert s.docs[0u64].text == "one\ntwo\nthree"
     indent(mut s.docs[0u64], false)
-    assert s.docs[0u64].text == "\tone\n\ttwo\n\tthree"
+    assert s.docs[0u64].text == "    one\n    two\n    three"
     indent(mut s.docs[0u64], true)
     s.docs[0u64].caret = 0u64
     s.docs[0u64].anchor = 0u64
@@ -122,7 +122,7 @@ test "Tab, Enter and Backspace follow the file's indentation" {
     write(mut s, "if (x) {")
     hit(mut s, .Enter)
     write(mut s, "y")
-    assert s.docs[0u64].text == "if (x) {\n\ty\n}"
+    assert s.docs[0u64].text == "if (x) {\n    y\n}"
 
     s = opened("a")
     s.docs[0u64].lang = .Python

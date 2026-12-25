@@ -44,7 +44,7 @@ const ARMED_QUIT: u64 = 18446744073709551615
 @derive(Copy, Eq) pub enum Mode { Edit, Goto, Find, Command, Replace, ReplaceWith, Search, SearchReplace, SearchReplaceWith, Symbol, Browse }
 
 @derive(Copy, Eq) pub enum Request {
-    Nothing, Start, OpenPick, OpenFolder, Save, Copy, Cut, Paste, SaveTheme, Quit, Search, ReplaceFiles, GotoDef
+    Nothing, Start, OpenPick, OpenFolder, Save, Copy, Cut, Paste, Quit, Search, ReplaceFiles, GotoDef
     /// Open the file browser.
     PickFile, PickFolder, PickSave
     /// Read `State.browse_dir` into the browser.
@@ -54,6 +54,8 @@ const ARMED_QUIT: u64 = 18446744073709551615
     /// Make `State.open_next` the open folder.
     SwitchFolder
     Reload, Sync, Reveal, CopyPath
+    /// Open the current file externally (default app or Windows "Open With…" picker).
+    OpenExternal, OpenWith
     /// Open the settings file.
     Settings
 }
@@ -76,6 +78,8 @@ const ARMED_QUIT: u64 = 18446744073709551615
     Flag(u64)
     /// A row of the welcome screen.
     Hello(u64)
+    /// An action button on an unopenable-file placeholder tab.
+    Unopened(u64)
 }
 
 /// One row of the folder sidebar.
@@ -144,6 +148,8 @@ pub enum Msg {
     MenuPick(u64)
     /// The right button was pressed at this point of the window.
     RightClick(f32, f32)
+    /// Click on an action button of an unopenable-file placeholder tab.
+    UnopenedAction(u64)
     /// Something on disk is no longer what is shown.
     DiskChanged
 }
@@ -196,6 +202,8 @@ pub struct State {
     map: bool = true
     /// The user's settings as last read. What is on screen may differ since.
     settings: Settings = Settings {}
+    /// Bitmask of live settings changed by user actions, flushed to `.hema.json` in `perform`.
+    dirty_settings: u64 = 0
     /// Line to jump to once the picked file is open (0 = none).
     goto_line: u64 = 0
     /// The text being replaced, while the replacement is typed.

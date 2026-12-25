@@ -78,7 +78,7 @@ pub fn main() -> u8 {
             }
         }
         // The window is closed: remember the tabs for next time.
-        save_session(mut state)
+        if state.settings.restore_session { save_session(mut state) }
         0u8
     }
 }

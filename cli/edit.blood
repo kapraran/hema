@@ -363,7 +363,7 @@ fn execute_patches(patches: Vec<FilePatch>, dry_run: bool) -> u8 needs { std.sys
         // Apply `.editorconfig` rules on save, matching Hema's GUI editor behavior.
         let abs = slashes(full_path(root, patch.path))
         let rules = rules_for(abs)
-        let final_text = if rules.trim || rules.last_newline || rules.ending != .Keep {
+        let final_text = if rules.trim == .Yes || rules.last_newline == .Yes || rules.ending != .Keep {
             tidied(updated, rules)
         } else {
             updated

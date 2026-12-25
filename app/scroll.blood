@@ -15,7 +15,7 @@ fn scroll_to(mut s: State, y: f32) {
 
 /// The scroll bar stands in where no minimap shows the place: without one, and in split panes.
 fn has_bar(s: State, d: u64) -> bool {
-    (!s.map || s.panes.len() > 1u64) && !s.docs[d].blank
+    (!s.map || s.panes.len() > 1u64) && !s.docs[d].blank && s.docs[d].unopened.len() == 0u64
         && visible_line_count(s.docs[d]).to_f32() * line_h(s) > code_h(s)
 }
 

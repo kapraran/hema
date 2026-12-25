@@ -39,7 +39,7 @@ fn pane_strip(s: State, p: u64) -> Strip {
 
 fn side_w(s: State) -> f32 { if s.side { SIDE_W } else { 0.0 } }
 fn map_w(s: State) -> f32 { if s.map { MAP_W } else { 0.0 } }
-fn line_h(s: State) -> f32 { std.f32.round(s.size * LINE_H / 13.0) }
+fn line_h(s: State) -> f32 { std.f32.round(s.size * s.settings.line_height) }
 
 fn digits(n: u64) -> u64 {
     let d: u64 = 1
@@ -50,6 +50,7 @@ fn digits(n: u64) -> u64 {
 
 /// Line-number column, widened once the file needs more digits.
 fn gutter(s: State) -> f32 {
+    if !s.settings.line_numbers { return if s.settings.git_gutter { 20.0 } else { 14.0 } }
     let n = s.cur
     let need = (digits(s.docs[n].lines.len()) + 3u64).to_f32() * s.size * 0.62
     std.f32.round(std.f32.max(s.size * GUTTER / 13.0, need))
@@ -140,6 +141,23 @@ fn hello_place(s: State) -> [f32; 2] {
 fn hello_at(x: f32, y: f32) -> u64 {
     let down = y - HELLO_HEAD
     if x < -10.0 || x >= HELLO_W + 10.0 || down < 0.0 || down >= 5.0 * HELLO_ROW { NONE } else { (down / HELLO_ROW).to_u64() }
+}
+
+// ---- unopenable file screen -------------------------------------------------
+
+const UNOPENED_W: f32 = 380.0
+const UNOPENED_ROW: f32 = 32.0
+const UNOPENED_HEAD: f32 = 96.0
+const UNOPENED_COUNT: u64 = 4
+
+fn unopened_place(s: State, wide: f32) -> [f32; 2] {
+    [std.f32.max((wide - UNOPENED_W) / 2.0, 24.0), std.f32.max(code_h(s) / 2.0 - 120.0, 24.0)]
+}
+
+fn unopened_at(x: f32, y: f32) -> u64 {
+    let down = y - UNOPENED_HEAD
+    if x < -10.0 || x >= UNOPENED_W + 10.0 || down < 0.0 || down >= UNOPENED_COUNT.to_f32() * UNOPENED_ROW { NONE }
+    else { (down / UNOPENED_ROW).to_u64() }
 }
 
 /// How far the sidebar scrolls.

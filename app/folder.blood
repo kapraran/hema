@@ -79,7 +79,7 @@ fn refresh_tree(mut s: State) -> bool needs { std.sys.Fs } {
 /// Point the sidebar, the watcher and relative paths at the current folder.
 fn show_folder(mut s: State) needs { std.sys.Fs, Win32 } {
     s.root = current_folder()
-    s.branch = read_git_branch()
+    s.branch = if s.settings.git_gutter { read_git_branch() } else { copy_str("") }
     load_gitignore(mut s)
     s.tree.clear()
     s.index.clear()
@@ -122,5 +122,27 @@ fn reveal_in_explorer(mut s: State, path: str) needs { Shell } {
     // ShellExecuteW reports failure as a value of 32 or less.
     if Shell.execute(0u64, verb[..], program[..], args[..], dir[..], 1i32) <= 32u64 {
         s.note = copy_str("could not show it in File Explorer")
+    }
+}
+
+/// Open a file with Windows' default associated application.
+fn open_in_default_app(mut s: State, path: str) needs { Shell } {
+    let verb = std.sys.utf8_to_utf16_nul("open")
+    let file = std.sys.utf8_to_utf16_nul(full_path(s.root, path))
+    let none = std.sys.utf8_to_utf16_nul("")
+    let dir = std.sys.utf8_to_utf16_nul(".")
+    if Shell.execute(0u64, verb[..], file[..], none[..], dir[..], 1i32) <= 32u64 {
+        s.note = copy_str("could not open in default app")
+    }
+}
+
+/// Open Windows' "Open With…" dialog so the user can choose an application.
+fn open_with_picker(mut s: State, path: str) needs { Shell } {
+    let verb = std.sys.utf8_to_utf16_nul("open")
+    let program = std.sys.utf8_to_utf16_nul("rundll32.exe")
+    let args = std.sys.utf8_to_utf16_nul("shell32.dll,OpenAs_RunDLL ${full_path(s.root, path)}")
+    let dir = std.sys.utf8_to_utf16_nul(".")
+    if Shell.execute(0u64, verb[..], program[..], args[..], dir[..], 1i32) <= 32u64 {
+        s.note = copy_str("could not open app picker")
     }
 }

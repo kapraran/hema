@@ -122,6 +122,7 @@ fn paint_caret(mut v: ui.View<Msg>, s: State, n: u64, gut: f32, cw: f32, a: u64,
 }
 
 fn gutter_for(s: State, n: u64) -> f32 {
+    if !s.settings.line_numbers { return if s.settings.git_gutter { 20.0 } else { 14.0 } }
     let need = (digits(s.docs[n].lines.len()) + 3u64).to_f32() * s.size * 0.62
     std.f32.round(std.f32.max(s.size * GUTTER / 13.0, need))
 }
@@ -153,6 +154,7 @@ fn paint_code(mut v: ui.View<Msg>, s: State, cw: f32) {
 fn paint_code_pane(mut v: ui.View<Msg>, s: State, n: u64, top: f32, view_left: u64, wide: f32, active: bool, cw: f32) {
     let th = theme(s.theme)
     if s.docs[n].blank { paint_welcome(mut v, s); return }
+    if s.docs[n].unopened.len() > 0u64 { paint_unopened(mut v, s, n, wide); return }
     let lh = line_h(s)
     let gut = gutter_for(s, n)
     if s.docs[n].ckpts.is_empty() {
@@ -178,7 +180,7 @@ fn paint_code_pane(mut v: ui.View<Msg>, s: State, n: u64, top: f32, view_left: u
     let caret = s.docs[n].caret
     let caret_line = line_of(s.docs[n], caret)
     let plain = sel_from(s.docs[n]) == sel_to(s.docs[n])
-    let marks: Option<Sel> = if active { bracket_pair(s.docs[n].text, caret) } else { .None }
+    let marks: Option<Sel> = if active && s.settings.match_brackets { bracket_pair(s.docs[n].text, caret) } else { .None }
     let wanted = if active { sought_now(s) } else { copy_str("") }
     let picked_a = sel_from(s.docs[n])
     let picked_b = sel_to(s.docs[n])
@@ -189,7 +191,10 @@ fn paint_code_pane(mut v: ui.View<Msg>, s: State, n: u64, top: f32, view_left: u
     let number_right = gut - 18.0
     let number_ink = ink(faint(th))
     let guide_ink = ink(seam(th))
-    let has_git = !s.docs[n].git_marks.is_empty()
+    let show_nums = s.settings.line_numbers
+    let show_guides = s.settings.indent_guides
+    let hi_line = s.settings.highlight_line
+    let has_git = s.settings.git_gutter && !s.docs[n].git_marks.is_empty()
     let has_folds = !s.docs[n].folds.is_empty()
     let doc_bytes: [u8] = s.docs[n].text
     // Without the bold face its stand-in would not line up; headings then stay regular.
@@ -216,7 +221,7 @@ fn paint_code_pane(mut v: ui.View<Msg>, s: State, n: u64, top: f32, view_left: u
         let start_col = if row.start == a { 0u64 } else { column(s.docs[n].text, a, row.start, s.docs[n].tab) }
         let left = if s.wrap { start_col } else { view_left }
         let limit = left + across
-        if active && row.line == caret_line && plain {
+        if active && hi_line && row.line == caret_line && plain {
             fill(mut v, 0.0, y, wide, lh, ink(th.line))
         }
         if active {
@@ -230,9 +235,11 @@ fn paint_code_pane(mut v: ui.View<Msg>, s: State, n: u64, top: f32, view_left: u
                 else if gm == GIT_MODIFIED { fill(mut v, 2.0, y, 2.0, lh, ink(th.accent)) }
                 else if gm == GIT_DELETED { fill(mut v, 2.0, y + lh - 2.0, 5.0, 2.0, ink(th.op)) }
             }
-            let wide_d = digits(row.line + 1u64).to_f32() * cw
-            code_put(mut v, s, "${row.line + 1u64}", number_right - wide_d, y + 1.0, wide_d + 10.0, if active && row.line == caret_line { ink(th.fg) } else { number_ink }, ui.FACE_MONO)
-            if a < b && (doc_bytes[a] == 32u8 || doc_bytes[a] == 9u8) {
+            if show_nums {
+                let wide_d = digits(row.line + 1u64).to_f32() * cw
+                code_put(mut v, s, "${row.line + 1u64}", number_right - wide_d, y + 1.0, wide_d + 10.0, if active && row.line == caret_line { ink(th.fg) } else { number_ink }, ui.FACE_MONO)
+            }
+            if show_guides && a < b && (doc_bytes[a] == 32u8 || doc_bytes[a] == 9u8) {
                 paint_indent_guides(mut v, s.docs[n], cw, gut, lh, left, limit, a, b, y, guide_ink)
             }
         }
@@ -351,5 +358,28 @@ fn paint_welcome(mut v: ui.View<Msg>, s: State) {
         if lit { round_fill(mut v, x - 10.0, row, HELLO_W + 20.0, HELLO_ROW, 6.0, ink(raised(th))) }
         label(mut v, does[k], x, row, 170.0, HELLO_ROW, ink(if lit { th.fg } else { soft(th) }), sans())
         label_end(mut v, menu_text(HELLO[k])[1u64], x + HELLO_W - 110.0, row, 110.0, HELLO_ROW, ink(if lit { dimmed(th) } else { faint(th) }), sans())
+    }
+}
+
+/// Shown when a file cannot be opened as text (binary, >64 MB, or unreadable).
+fn paint_unopened(mut v: ui.View<Msg>, s: State, n: u64, wide: f32) {
+    let th = theme(s.theme)
+    let at = unopened_place(s, wide)
+    let x = at[0u64]
+    let y = at[1u64]
+    let name = base_name(s.docs[n].path)
+    let title_font = ui.Font.sized(22.0, ui.FACE_LIGHT)
+    label(mut v, name, x, y, UNOPENED_W, 32.0, ink(th.fg), title_font)
+    let meta = if s.docs[n].size_bytes > 0u64 { "${s.docs[n].unopened}  ·  ${format_bytes(s.docs[n].size_bytes)}" } else { copy_str(s.docs[n].unopened) }
+    label(mut v, meta, x, y + 36.0, UNOPENED_W + 40.0, 24.0, ink(dimmed(th)), sans())
+    fill(mut v, x, y + 74.0, UNOPENED_W, 1.0, ink(seam(th)))
+    let actions = ["Open in Default App", "Open With…", "Reveal in File Explorer", "Close Tab"]
+    let hints = ["System default", "Choose app", "Explorer", "Ctrl+W"]
+    for k in 0..UNOPENED_COUNT {
+        let row = y + UNOPENED_HEAD + k.to_f32() * UNOPENED_ROW
+        let lit = s.zone == .Unopened(k)
+        if lit { round_fill(mut v, x - 10.0, row, UNOPENED_W + 20.0, UNOPENED_ROW, 6.0, ink(raised(th))) }
+        label(mut v, actions[k], x, row, 240.0, UNOPENED_ROW, ink(if lit { th.fg } else if k == 0u64 { th.accent } else { soft(th) }), sans())
+        label_end(mut v, hints[k], x + UNOPENED_W - 130.0, row, 130.0, UNOPENED_ROW, ink(if lit { dimmed(th) } else { faint(th) }), sans())
     }
 }

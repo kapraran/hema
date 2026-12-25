@@ -42,6 +42,10 @@ pub struct Doc {
     gone: bool = false
     /// Stands in when no file is open. Typing turns it into an untitled file.
     blank: bool = false
+    /// Non-empty when the file could not be opened as text (binary, too large, IO error).
+    unopened: str = ""
+    /// File size in bytes when known (shown on unopenable placeholder tabs).
+    size_bytes: u64 = 0
     /// Opened by a single click in the sidebar; replaced on the next preview click, pinned on edit.
     preview: bool = false
     undo: Vec<Change> = []

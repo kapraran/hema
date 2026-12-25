@@ -1,24 +1,74 @@
 namespace hema
 
 // The user's settings: `.hema.json` in the home folder. It is JSON with comments and trailing
-// commas (JSONC). Hema only ever changes the theme in it, and leaves every other byte alone.
+// commas (JSONC). Hema patches only the changed value in place and leaves every other byte alone.
 // Names are flat and dotted: `ui.` is the window around the text, `editor.` the text itself.
+
+@derive(Copy, Eq) pub enum IndentMode { Auto, Spaces, Tabs }
 
 pub struct Settings {
     pub theme: str = "Blood"
-    pub font_size: f32 = 13.0
-    pub tab_size: u64 = 4
-    pub insert_spaces: bool = false
-    pub word_wrap: bool = false
     pub sidebar: bool = true
     pub minimap: bool = true
+    pub line_numbers: bool = true
+    pub indent_guides: bool = true
+    pub highlight_line: bool = true
+    pub git_gutter: bool = true
+    pub preview_tabs: bool = true
+    pub restore_session: bool = true
+
+    pub font_size: f32 = 13.0
+    pub line_height: f32 = 1.54
+    pub indent: IndentMode = .Auto
+    pub indent_size: u64 = 4
+    pub word_wrap: bool = false
+    pub auto_pairs: bool = true
+    pub match_brackets: bool = true
+    pub trim_whitespace: bool = false
+    pub final_newline: bool = false
+    pub scroll_speed: f32 = 3.0
 }
+
+const DIRTY_THEME: u64 = 1
+const DIRTY_FONT_SIZE: u64 = 2
+const DIRTY_WORD_WRAP: u64 = 4
+const DIRTY_SIDEBAR: u64 = 8
+const DIRTY_MINIMAP: u64 = 16
+const DIRTY_LINE_NUMBERS: u64 = 32
+const DIRTY_INDENT_GUIDES: u64 = 64
+const DIRTY_GIT_GUTTER: u64 = 128
 
 fn home_file(name: str) -> str needs { std.sys.Env } {
     if std.sys.Env.var("USERPROFILE") is .Some(home) { "${slashes(home)}/${name}" } else { copy_str(name) }
 }
 
 fn settings_file() -> str needs { std.sys.Env } { home_file(".hema.json") }
+
+fn indent_label(m: IndentMode) -> str {
+    match m {
+        .Auto => "auto"
+        .Spaces => "spaces"
+        .Tabs => "tabs"
+    }
+}
+
+fn parse_indent(name: str) -> IndentMode {
+    let lo = lowered(name)
+    if lo == "spaces" || lo == "space" { .Spaces }
+    else if lo == "tabs" || lo == "tab" { .Tabs }
+    else { .Auto }
+}
+
+/// Compact decimal formatting for JSON numbers (up to 2 decimal places, trailing zeros trimmed).
+fn fmt_f32(v: f32) -> str {
+    let hundredths = (std.f32.max(v, 0.0) * 100.0 + 0.5).to_u64()
+    let whole = hundredths / 100u64
+    let frac = hundredths % 100u64
+    if frac == 0u64 { "${whole}" }
+    else if frac % 10u64 == 0u64 { "${whole}.${frac / 10u64}" }
+    else if frac < 10u64 { "${whole}.0${frac}" }
+    else { "${whole}.${frac}" }
+}
 
 // ---- comments ---------------------------------------------------------------
 
@@ -82,12 +132,35 @@ fn read_settings(text: str, mut out: Settings) -> str {
         let c = std.json.Cursor.new(json)
         let set = Settings {}
         set.theme = c.str_or("ui.theme", set.theme)?
-        set.font_size = std.num.clamp(c.f64_or("editor.fontSize", 13.0)?, 8.0, 40.0).to_f32()
-        set.tab_size = std.num.clamp(c.u64_or("editor.tabSize", 4u64)?, 1u64, TAB_MAX)
-        set.insert_spaces = c.bool_or("editor.insertSpaces", false)?
-        set.word_wrap = c.bool_or("editor.wordWrap", false)?
         set.sidebar = c.bool_or("ui.sidebar", true)?
         set.minimap = c.bool_or("ui.minimap", true)?
+        set.line_numbers = c.bool_or("ui.lineNumbers", true)?
+        set.indent_guides = c.bool_or("ui.indentGuides", true)?
+        set.highlight_line = c.bool_or("ui.highlightLine", true)?
+        set.git_gutter = c.bool_or("ui.gitGutter", true)?
+        set.preview_tabs = c.bool_or("ui.previewTabs", true)?
+        set.restore_session = c.bool_or("ui.restoreSession", true)?
+
+        set.font_size = std.num.clamp(c.f64_or("editor.fontSize", 13.0)?, 8.0, 40.0).to_f32()
+        set.line_height = std.num.clamp(c.f64_or("editor.lineHeight", 1.54)?, 1.0, 2.5).to_f32()
+        if c.get_field("editor.indent")? is .Some(_) {
+            set.indent = parse_indent(c.str_or("editor.indent", "auto")?)
+        } else if c.get_field("editor.insertSpaces")? is .Some(_) {
+            // Legacy fallback for older `.hema.json` files.
+            set.indent = if c.bool_or("editor.insertSpaces", false)? { .Spaces } else { .Auto }
+        }
+        let raw_size = if c.get_field("editor.indentSize")? is .Some(_) {
+            c.u64_or("editor.indentSize", 4u64)?
+        } else {
+            c.u64_or("editor.tabSize", 4u64)?
+        }
+        set.indent_size = std.num.clamp(raw_size, 1u64, TAB_MAX)
+        set.word_wrap = c.bool_or("editor.wordWrap", false)?
+        set.auto_pairs = c.bool_or("editor.autoPairs", true)?
+        set.match_brackets = c.bool_or("editor.matchBrackets", true)?
+        set.trim_whitespace = c.bool_or("editor.trimWhitespace", false)?
+        set.final_newline = c.bool_or("editor.finalNewline", false)?
+        set.scroll_speed = std.num.clamp(c.f64_or("editor.scrollSpeed", 3.0)?, 0.5, 10.0).to_f32()
         out = move set
         copy_str("")
     } catch {
@@ -109,19 +182,48 @@ fn theme_named(name: str) -> u64 {
     THEME_COUNT
 }
 
-/// Put `set` to use. Only what differs from the settings before is touched, so a zoom or a
-/// hidden side bar outlives saving an unrelated setting.
+/// Put `set` to use. Only what differs from the settings before is touched, so live state stays
+/// aligned with `.hema.json` without triggering a write-back loop.
 fn use_settings(mut s: State, move set: Settings) {
     let was = copy_str(s.settings.theme)
     if set.theme != was || set.theme != theme_name(s.kept) {
         let k = theme_named(set.theme)
         if k < THEME_COUNT { s.theme = k; s.kept = k } else { s.note = "no color scheme is called ${set.theme}" }
     }
-    if set.font_size != s.settings.font_size { set_size(mut s, set.font_size) }
-    if set.word_wrap != s.settings.word_wrap { set_wrap(mut s, set.word_wrap) }
-    if set.sidebar != s.settings.sidebar { s.side = set.sidebar }
-    if set.minimap != s.settings.minimap { s.map = set.minimap }
+    let old_lh = line_h(s)
+    let font_changed = set.font_size != s.settings.font_size
+    let lh_changed = set.line_height != s.settings.line_height
+    let wrap_changed = set.word_wrap != s.settings.word_wrap
+    let side_changed = set.sidebar != s.settings.sidebar
+    let map_changed = set.minimap != s.settings.minimap
+    let git_turned_off = !set.git_gutter && s.settings.git_gutter
+    let new_font = set.font_size
+    let new_wrap = set.word_wrap
+    let new_side = set.sidebar
+    let new_map = set.minimap
     s.settings = move set
+    if font_changed { set_size(mut s, new_font) }
+    else if lh_changed && old_lh > 0.0 {
+        let ratio = line_h(s) / old_lh
+        let k: u64 = 0
+        while k < s.docs.len() {
+            let top = s.docs[k].top * ratio
+            s.docs[k].top = top
+            k += 1u64
+        }
+    }
+    if wrap_changed { set_wrap(mut s, new_wrap) }
+    if side_changed { s.side = new_side }
+    if map_changed { s.map = new_map }
+    if git_turned_off {
+        s.branch = copy_str("")
+        let k: u64 = 0
+        while k < s.docs.len() {
+            s.docs[k].git_loaded = false
+            s.docs[k].git_marks.clear()
+            k += 1u64
+        }
+    }
     let k: u64 = 0
     while k < s.docs.len() { fit_indent(mut s.docs[k], s.settings); k += 1u64 }
 }
@@ -131,6 +233,53 @@ fn set_wrap(mut s: State, on: bool) {
     s.wrap = on
     s.docs[i].left = 0u64
     reveal(mut s)
+}
+
+/// Interactive setting mutators: update state and mark the corresponding key for persistence.
+fn zoom_to(mut s: State, to: f32) {
+    let before = s.size
+    set_size(mut s, to)
+    if s.size != before { s.dirty_settings = s.dirty_settings | DIRTY_FONT_SIZE }
+}
+
+fn toggle_sidebar(mut s: State) {
+    s.side = !s.side
+    s.dirty_settings = s.dirty_settings | DIRTY_SIDEBAR
+}
+
+fn toggle_minimap(mut s: State) {
+    s.map = !s.map
+    s.dirty_settings = s.dirty_settings | DIRTY_MINIMAP
+}
+
+fn toggle_wrap(mut s: State) {
+    let on = !s.wrap
+    set_wrap(mut s, on)
+    s.dirty_settings = s.dirty_settings | DIRTY_WORD_WRAP
+}
+
+fn toggle_line_numbers(mut s: State) {
+    s.settings.line_numbers = !s.settings.line_numbers
+    s.dirty_settings = s.dirty_settings | DIRTY_LINE_NUMBERS
+}
+
+fn toggle_indent_guides(mut s: State) {
+    s.settings.indent_guides = !s.settings.indent_guides
+    s.dirty_settings = s.dirty_settings | DIRTY_INDENT_GUIDES
+}
+
+fn toggle_git_gutter(mut s: State) {
+    s.settings.git_gutter = !s.settings.git_gutter
+    if !s.settings.git_gutter {
+        s.branch = copy_str("")
+        let k: u64 = 0
+        while k < s.docs.len() {
+            s.docs[k].git_loaded = false
+            s.docs[k].git_marks.clear()
+            k += 1u64
+        }
+    }
+    s.dirty_settings = s.dirty_settings | DIRTY_GIT_GUTTER
 }
 
 /// Read the settings file, or the theme an older Hema remembered when there is none.
@@ -156,60 +305,105 @@ fn load_settings(mut s: State) needs { std.sys.Fs, std.sys.Env } {
 
 /// A settings file to start from, with every setting as it is now.
 fn settings_text(s: State) -> str {
-    let quarter = (s.size * 4.0 + 0.5).to_u64()
-    let part = match quarter % 4u64 { 0u64 => "", 1u64 => ".25", 2u64 => ".5", _ => ".75" }
     "{
   // Hema's settings. Saving this file applies them.
   \"ui.theme\": \"${theme_name(s.kept)}\",
-  \"editor.fontSize\": ${quarter / 4u64}${part},
-
-  // Used when neither .editorconfig nor the file itself settles it.
-  \"editor.tabSize\": ${s.settings.tab_size},
-  \"editor.insertSpaces\": ${s.settings.insert_spaces},
-
-  \"editor.wordWrap\": ${s.wrap},
   \"ui.sidebar\": ${s.side},
-  \"ui.minimap\": ${s.map}
+  \"ui.minimap\": ${s.map},
+  \"ui.lineNumbers\": ${s.settings.line_numbers},
+  \"ui.indentGuides\": ${s.settings.indent_guides},
+  \"ui.highlightLine\": ${s.settings.highlight_line},
+  \"ui.gitGutter\": ${s.settings.git_gutter},
+  \"ui.previewTabs\": ${s.settings.preview_tabs},
+  \"ui.restoreSession\": ${s.settings.restore_session},
+
+  \"editor.fontSize\": ${fmt_f32(s.size)},
+  \"editor.lineHeight\": ${fmt_f32(s.settings.line_height)},
+
+  // \"auto\" follows .editorconfig, then the file itself; \"spaces\" or \"tabs\" forces it.
+  \"editor.indent\": \"${indent_label(s.settings.indent)}\",
+  \"editor.indentSize\": ${s.settings.indent_size},
+  \"editor.wordWrap\": ${s.wrap},
+  \"editor.autoPairs\": ${s.settings.auto_pairs},
+  \"editor.matchBrackets\": ${s.settings.match_brackets},
+  \"editor.trimWhitespace\": ${s.settings.trim_whitespace},
+  \"editor.finalNewline\": ${s.settings.final_newline},
+  \"editor.scrollSpeed\": ${fmt_f32(s.settings.scroll_speed)}
 }
 "
 }
 
-/// `text` with its theme set to `name` and nothing else changed. Empty when it isn't an object.
-fn with_theme(text: str, name: str) -> str {
+/// `text` with `key` set to JSON literal `raw_val` and nothing else changed. Empty when invalid.
+fn patch_setting(text: str, key: str, raw_val: str) -> str {
     let json = plain_json(text)
     try {
         let _ = std.json.Value.parse(json)?
         let c = std.json.Cursor.new(json)
-        if c.get_field("ui.theme")? is .Some(v) {
+        if c.get_field(key)? is .Some(v) {
             let len = v.raw()?.len
             // `raw` skips the space before the value; so does this.
             let from = v.offset()
             while from < json.len() && std.json.is_ws(json.byte(from)) { from += 1u64 }
-            return "${text[0u64..from]}\"${name}\"${text[from + len..text.len()]}"
+            return "${text[0u64..from]}${raw_val}${text[from + len..text.len()]}"
         }
         let open = std.bytes.find_byte(json, 0u64, json.len(), '{') + 1u64
+        if open > json.len() { return copy_str("") }
         let first = open
         while first < json.len() && std.json.is_ws(json.byte(first)) { first += 1u64 }
-        let comma = if json.byte(first) == '}' { "" } else { "," }
-        "${text[0u64..open]}\n  \"ui.theme\": \"${name}\"${comma}${text[open..text.len()]}"
+        let comma = if first < json.len() && json.byte(first) == '}' { "" } else { "," }
+        "${text[0u64..open]}\n  \"${key}\": ${raw_val}${comma}${text[open..text.len()]}"
     } catch {
         std.json.Bad { .. } => copy_str("")
     }
 }
 
-/// Remember the chosen color scheme.
-fn save_theme(mut s: State) needs { std.sys.Fs, std.sys.Env } {
+/// Persist all dirty live settings to `.hema.json` in one surgical pass.
+fn save_dirty_settings(mut s: State) needs { std.sys.Fs, std.sys.Env } {
+    let mask = s.dirty_settings
+    if mask == 0u64 { return }
+    s.dirty_settings = 0u64
     let path = settings_file()
-    let name = theme_name(s.kept)
     try {
-        let text = if stamp_of(path).len == 0u64 { settings_text(s) }
-            else { with_theme(std.sys.Fs.read_text(path)?, name) }
-        if text.len() == 0u64 { s.note = copy_str("color scheme not remembered: .hema.json has a mistake in it"); return }
+        let text = if stamp_of(path).len == 0u64 {
+            settings_text(s)
+        } else {
+            let cur = std.sys.Fs.read_text(path)?
+            if (mask & DIRTY_THEME) != 0u64 {
+                cur = patch_setting(cur, "ui.theme", "\"${theme_name(s.kept)}\"")
+            }
+            if cur.len() > 0u64 && (mask & DIRTY_FONT_SIZE) != 0u64 {
+                cur = patch_setting(cur, "editor.fontSize", fmt_f32(s.size))
+            }
+            if cur.len() > 0u64 && (mask & DIRTY_WORD_WRAP) != 0u64 {
+                cur = patch_setting(cur, "editor.wordWrap", if s.wrap { "true" } else { "false" })
+            }
+            if cur.len() > 0u64 && (mask & DIRTY_SIDEBAR) != 0u64 {
+                cur = patch_setting(cur, "ui.sidebar", if s.side { "true" } else { "false" })
+            }
+            if cur.len() > 0u64 && (mask & DIRTY_MINIMAP) != 0u64 {
+                cur = patch_setting(cur, "ui.minimap", if s.map { "true" } else { "false" })
+            }
+            if cur.len() > 0u64 && (mask & DIRTY_LINE_NUMBERS) != 0u64 {
+                cur = patch_setting(cur, "ui.lineNumbers", if s.settings.line_numbers { "true" } else { "false" })
+            }
+            if cur.len() > 0u64 && (mask & DIRTY_INDENT_GUIDES) != 0u64 {
+                cur = patch_setting(cur, "ui.indentGuides", if s.settings.indent_guides { "true" } else { "false" })
+            }
+            if cur.len() > 0u64 && (mask & DIRTY_GIT_GUTTER) != 0u64 {
+                cur = patch_setting(cur, "ui.gitGutter", if s.settings.git_gutter { "true" } else { "false" })
+            }
+            cur
+        }
+        if text.len() == 0u64 { s.note = copy_str("settings not saved: .hema.json has a mistake in it"); return }
         std.sys.write_text(path, text)?
-        s.settings.theme = copy_str(name)
+        if (mask & DIRTY_THEME) != 0u64 { s.settings.theme = copy_str(theme_name(s.kept)) }
+        if (mask & DIRTY_FONT_SIZE) != 0u64 { s.settings.font_size = s.size }
+        if (mask & DIRTY_WORD_WRAP) != 0u64 { s.settings.word_wrap = s.wrap }
+        if (mask & DIRTY_SIDEBAR) != 0u64 { s.settings.sidebar = s.side }
+        if (mask & DIRTY_MINIMAP) != 0u64 { s.settings.minimap = s.map }
     } catch {
-        std.sys.IoError { .. } => { s.note = copy_str("could not remember the color scheme") }
-        std.Malformed { .. } => { s.note = copy_str("color scheme not remembered: .hema.json is not UTF-8 text") }
+        std.sys.IoError { .. } => { s.note = copy_str("could not save .hema.json") }
+        std.Malformed { .. } => { s.note = copy_str("settings not saved: .hema.json is not UTF-8 text") }
     }
 }
 

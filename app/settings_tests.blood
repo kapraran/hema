@@ -4,9 +4,21 @@ const SAMPLE: str = "{
   // é: a comment, with \"quotes\" and a } brace
   \"ui.theme\": /* the best */ \"nord\", // http://x
   \"editor.fontSize\": 15.5,
-  \"editor.tabSize\": 2, /* two
+  \"editor.indent\": \"spaces\",
+  \"editor.indentSize\": 2, /* two
   lines */
-  \"editor.insertSpaces\": true,
+  \"editor.lineHeight\": 1.6,
+  \"editor.autoPairs\": false,
+  \"editor.matchBrackets\": false,
+  \"editor.trimWhitespace\": true,
+  \"editor.finalNewline\": true,
+  \"editor.scrollSpeed\": 4.5,
+  \"ui.lineNumbers\": false,
+  \"ui.indentGuides\": false,
+  \"ui.highlightLine\": false,
+  \"ui.gitGutter\": false,
+  \"ui.previewTabs\": false,
+  \"ui.restoreSession\": false,
   \"url\": \"http://not/a//comment, }\",
 }
 "
@@ -14,7 +26,10 @@ const SAMPLE: str = "{
 test "settings allow comments and trailing commas" {
     let set = Settings {}
     assert read_settings(SAMPLE, mut set) == ""
-    assert set.theme == "nord" && set.font_size == 15.5 && set.tab_size == 2u64 && set.insert_spaces
+    assert set.theme == "nord" && set.font_size == 15.5 && set.indent == .Spaces && set.indent_size == 2u64
+    assert set.line_height == 1.6 && !set.auto_pairs && !set.match_brackets
+    assert set.trim_whitespace && set.final_newline && set.scroll_speed == 4.5
+    assert !set.line_numbers && !set.indent_guides && !set.highlight_line && !set.git_gutter && !set.preview_tabs && !set.restore_session
     assert set.sidebar && set.minimap && !set.word_wrap
     assert plain_json(SAMPLE).len() == SAMPLE.len()
     assert plain_json("[1, /* x */ ]") == "[1          ]"
@@ -22,19 +37,30 @@ test "settings allow comments and trailing commas" {
     assert read_settings("// nothing yet\n", mut set) == ""
 }
 
-test "a mistake names its line and changes nothing" {
-    let set = Settings { tab_size: 3u64 }
-    assert read_settings("{\n  \"editor.tabSize\": 2\n  \"ui.theme\": \"Nord\"\n}", mut set).contains("line 3")
-    assert read_settings("{\n  // ok\n  \"editor.tabSize\": \"two\"\n}", mut set).contains("line 3")
-    assert read_settings("/* open", mut set) == ""
-    assert set.tab_size == 3u64
+test "legacy insertSpaces and tabSize fall back cleanly" {
+    let set = Settings {}
+    assert read_settings("{\n  \"editor.tabSize\": 2,\n  \"editor.insertSpaces\": true\n}", mut set) == ""
+    assert set.indent == .Spaces && set.indent_size == 2u64
+    let set2 = Settings {}
+    assert read_settings("{\n  \"editor.indent\": \"tabs\",\n  \"editor.insertSpaces\": true,\n  \"editor.indentSize\": 8,\n  \"editor.tabSize\": 2\n}", mut set2) == ""
+    assert set2.indent == .Tabs && set2.indent_size == 8u64
 }
 
-test "choosing a theme changes that value and no other byte" {
-    assert with_theme(SAMPLE, "Dracula") == SAMPLE.replace("\"nord\"", "\"Dracula\"")
-    assert with_theme("{ // mine\n  \"editor.tabSize\": 2\n}", "Nord") == "{\n  \"ui.theme\": \"Nord\", // mine\n  \"editor.tabSize\": 2\n}"
-    assert with_theme("{}", "Nord") == "{\n  \"ui.theme\": \"Nord\"}"
-    assert with_theme("{ broken", "Nord") == ""
+test "a mistake names its line and changes nothing" {
+    let set = Settings { indent_size: 3u64 }
+    assert read_settings("{\n  \"editor.indentSize\": 2\n  \"ui.theme\": \"Nord\"\n}", mut set).contains("line 3")
+    assert read_settings("{\n  // ok\n  \"editor.indentSize\": \"two\"\n}", mut set).contains("line 3")
+    assert read_settings("/* open", mut set) == ""
+    assert set.indent_size == 3u64
+}
+
+test "patching a setting changes only that value and no other byte" {
+    assert patch_setting(SAMPLE, "ui.theme", "\"Dracula\"") == SAMPLE.replace("\"nord\"", "\"Dracula\"")
+    assert patch_setting(SAMPLE, "editor.fontSize", "18") == SAMPLE.replace("15.5", "18")
+    assert patch_setting(SAMPLE, "ui.lineNumbers", "true") == SAMPLE.replace("\"ui.lineNumbers\": false", "\"ui.lineNumbers\": true")
+    assert patch_setting("{ // mine\n  \"editor.indentSize\": 2\n}", "ui.theme", "\"Nord\"") == "{\n  \"ui.theme\": \"Nord\", // mine\n  \"editor.indentSize\": 2\n}"
+    assert patch_setting("{}", "ui.theme", "\"Nord\"") == "{\n  \"ui.theme\": \"Nord\"}"
+    assert patch_setting("{ broken", "ui.theme", "\"Nord\"") == ""
 }
 
 test "the starting settings file reads back as what is on screen" {
@@ -42,19 +68,61 @@ test "the starting settings file reads back as what is on screen" {
     set_size(mut s, 14.0)
     s.map = false
     s.wrap = true
+    s.settings.indent = .Tabs
+    s.settings.line_numbers = false
     let set = Settings {}
     assert read_settings(settings_text(s), mut set) == ""
     assert set.theme == "Blood" && set.font_size == 14.0 && !set.minimap && set.sidebar && set.word_wrap
+    assert set.indent == .Tabs && !set.line_numbers
+}
+
+test "live zoom and toggles mark dirty settings for persistence" {
+    let s = new_state()
+    show_doc(mut s, "a.js", "x\n")
+    update(mut s, .Zoom(2.0))
+    assert s.size == 15.0 && (s.dirty_settings & DIRTY_FONT_SIZE) != 0u64
+    s.dirty_settings = 0u64
+    run_command(mut s, 0u64) // Toggle Side Bar
+    assert !s.side && (s.dirty_settings & DIRTY_SIDEBAR) != 0u64
+    run_command(mut s, 38u64) // Toggle Minimap
+    assert !s.map && (s.dirty_settings & DIRTY_MINIMAP) != 0u64
+    run_command(mut s, 19u64) // Toggle Word Wrap
+    assert s.wrap && (s.dirty_settings & DIRTY_WORD_WRAP) != 0u64
+    run_command(mut s, 58u64) // Toggle Line Numbers
+    assert !s.settings.line_numbers && (s.dirty_settings & DIRTY_LINE_NUMBERS) != 0u64
+    run_command(mut s, 59u64) // Toggle Indent Guides
+    assert !s.settings.indent_guides && (s.dirty_settings & DIRTY_INDENT_GUIDES) != 0u64
+    run_command(mut s, 60u64) // Toggle Git Gutter
+    assert !s.settings.git_gutter && (s.dirty_settings & DIRTY_GIT_GUTTER) != 0u64
 }
 
 test "settings are put to use, and an unrelated change keeps a zoom" {
     let s = new_state()
     show_doc(mut s, "a.js", "x\n")
-    use_settings(mut s, Settings { theme: "one light", tab_size: 2u64, insert_spaces: true, minimap: false })
+    use_settings(mut s, Settings { theme: "one light", indent: .Spaces, indent_size: 2u64, minimap: false })
     assert theme_name(s.theme) == "One Light" && !s.map && s.docs[0u64].unit == 2u64
     set_size(mut s, 20.0)
-    use_settings(mut s, Settings { theme: "One Light", tab_size: 8u64, insert_spaces: true, minimap: false })
+    use_settings(mut s, Settings { theme: "One Light", indent: .Spaces, indent_size: 8u64, minimap: false })
     assert s.size == 20.0 && s.docs[0u64].unit == 8u64
     use_settings(mut s, Settings { theme: "No Such" })
     assert theme_name(s.theme) == "One Light" && s.note.contains("No Such")
+}
+
+test "unopenable files open as read-only placeholder tabs" {
+    let s = new_state()
+    open_unopened(mut s, "photo.png", false, "Binary or non-UTF-8 file cannot be displayed as text", 2048u64, Stamp {})
+    assert s.docs[0u64].path == "photo.png" && s.docs[0u64].unopened.len() > 0u64 && s.docs[0u64].size_bytes == 2048u64
+    assert format_bytes(512u64) == "512 B" && format_bytes(2048u64) == "2.0 KB" && format_bytes(1572864u64) == "1.5 MB"
+    // Typing into an unopenable tab does nothing.
+    update(mut s, .Typed("hello"))
+    assert s.docs[0u64].text == "" && !s.docs[0u64].dirty
+    // Actions map to external open / reveal / close.
+    update(mut s, .UnopenedAction(0u64))
+    assert s.request == .OpenExternal
+    update(mut s, .UnopenedAction(1u64))
+    assert s.request == .OpenWith
+    update(mut s, .UnopenedAction(2u64))
+    assert s.request == .Reveal
+    update(mut s, .UnopenedAction(3u64))
+    assert s.docs[0u64].blank
 }

@@ -6,7 +6,7 @@ namespace hema
 fn cursor_for(z: Zone) -> ui.PointerCursor {
     match z {
         .Code => ui.PointerCursor.Text
-        .Tab(_) | .More | .Side(_) | .Row | .Title(_) | .Flag(_) | .Hello(_) => ui.PointerCursor.Pointer
+        .Tab(_) | .More | .Side(_) | .Row | .Title(_) | .Flag(_) | .Hello(_) | .Unopened(_) => ui.PointerCursor.Pointer
         .Nowhere | .Map | .Panel => ui.PointerCursor.Default
     }
 }
@@ -64,11 +64,11 @@ pub fn update(mut s: State, move msg: Msg) {
         .Typed(t) => {
             close_menu(mut s)
             if s.mode != .Edit { type_query(mut s, t) }
-            else { s.armed = 0u64; type_text(mut s.docs[i], t); reveal(mut s) }
+            else if s.docs[i].unopened.len() == 0u64 { s.armed = 0u64; type_text_paired(mut s.docs[i], t, s.settings.auto_pairs); reveal(mut s) }
         }
         .Key(k, m) => key_press(mut s, k, m)
         .Wheel(dy) => { let y = s.docs[i].top + dy; scroll_to(mut s, y) }
-        .Zoom(step) => { let to = s.size + step; set_size(mut s, to) }
+        .Zoom(step) => { let to = s.size + step; zoom_to(mut s, to) }
         .HScroll(dx) => scroll_sideways(mut s, dx)
         .Click(l, col, shift, clicks) => {
             close_palette(mut s)
@@ -183,7 +183,7 @@ pub fn update(mut s: State, move msg: Msg) {
                 if s.tree[row].dir { s.folder_next = row; s.request = .OpenFolder }
                 else {
                     s.open_next = copy_str(s.tree[row].path)
-                    s.open_preview = clicks < 2u32
+                    s.open_preview = s.settings.preview_tabs && clicks < 2u32
                     s.request = .OpenPick
                 }
             }
@@ -233,6 +233,13 @@ pub fn update(mut s: State, move msg: Msg) {
         .MenuHot(k) => s.menu_hot = k
         .MenuPick(k) => { s.refocus = true; pick_entry(mut s, k) }
         .RightClick(x, y) => right_click(mut s, x, y)
+        .UnopenedAction(k) => {
+            s.refocus = true
+            if k == 0u64 { s.request = .OpenExternal }
+            else if k == 1u64 { s.request = .OpenWith }
+            else if k == 2u64 { s.target = copy_str(""); s.request = .Reveal }
+            else if k == 3u64 { close_tab(mut s, s.cur) }
+        }
         .DiskChanged => s.request = .Sync
     }
     sync_active_pane(mut s)
@@ -240,13 +247,15 @@ pub fn update(mut s: State, move msg: Msg) {
     let c = s.cur
     let lh = line_h(s)
     let want = page(s) + 2u64
-    ensure_ckpts(mut s.docs[c], lh)
-    ensure_spans(mut s.docs[c], lh, want)
+    if s.docs[c].unopened.len() == 0u64 {
+        ensure_ckpts(mut s.docs[c], lh)
+        ensure_spans(mut s.docs[c], lh, want)
+    }
     if !s.panes.is_empty() {
         let pk: u64 = 0
         while pk < s.panes.len() {
             let pd = pane_doc(s, pk)
-            if pd != c && pd < s.docs.len() { ensure_ckpts(mut s.docs[pd], lh) }
+            if pd != c && pd < s.docs.len() && s.docs[pd].unopened.len() == 0u64 { ensure_ckpts(mut s.docs[pd], lh) }
             pk += 1u64
         }
     }

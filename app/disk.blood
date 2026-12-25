@@ -27,7 +27,7 @@ fn stamp_of(path: str) -> Stamp needs { std.sys.Fs } {
 fn disk_changed(s: State) -> bool needs { std.sys.Fs } {
     let k: u64 = 0
     while k < s.docs.len() {
-        if s.docs[k].path.len() > 0u64 && stamp_of(s.docs[k].path) != s.docs[k].stamp { return true }
+        if s.docs[k].path.len() > 0u64 && s.docs[k].unopened.len() == 0u64 && stamp_of(s.docs[k].path) != s.docs[k].stamp { return true }
         k += 1u64
     }
     false
@@ -136,7 +136,7 @@ fn read_again(mut s: State, k: u64, now: Stamp) -> bool needs { std.sys.Fs } {
 fn sync_disk(mut s: State) needs { std.sys.Fs, std.sys.Env } {
     let k: u64 = 0
     while k < s.docs.len() {
-        if s.docs[k].path.len() > 0u64 {
+        if s.docs[k].path.len() > 0u64 && s.docs[k].unopened.len() == 0u64 {
             let now = stamp_of(s.docs[k].path)
             if now != s.docs[k].stamp {
                 if now == (Stamp {}) {

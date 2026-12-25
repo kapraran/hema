@@ -29,10 +29,10 @@ test "later sections win, and unset takes a rule back" {
     let text = "root = true\n[*]\nindent_style = Space\nindent_size = 2\nend_of_line = crlf\ntrim_trailing_whitespace = true\n; note\n[*.md]\ntrim_trailing_whitespace = false\n[Makefile]\nindent_style = tab\nindent_size = unset\ntab_width = 8\n"
     assert is_root(text) && !is_root("[*]\nroot = true\n")
     apply_config(text, "a.md", mut r)
-    assert r == (Rules { style: .Spaces, size: 2u64, ending: .Crlf })
+    assert r == (Rules { style: .Spaces, size: 2u64, ending: .Crlf, trim: .No })
     let m = Rules {}
     apply_config(text, "sub/Makefile", mut m)
-    assert m.style == .Tabs && m.size == 0u64 && m.tab == 8u64 && m.trim
+    assert m.style == .Tabs && m.size == 0u64 && m.tab == 8u64 && m.trim == .Yes
 }
 
 test "a file's own indentation is found" {
@@ -43,20 +43,23 @@ test "a file's own indentation is found" {
 }
 
 test "indentation comes from .editorconfig, then the file, then the settings" {
-    let two = Settings { tab_size: 2u64, insert_spaces: true }
+    let two = Settings { indent_size: 2u64, indent: .Auto }
     let d = new_doc("a.js", "a\n")
     fit_indent(mut d, two)
     assert d.unit == 2u64 && d.tab == 2u64
     d = new_doc("a.js", "a {\n    b\n}\n")
     fit_indent(mut d, two)
     assert d.unit == 4u64
+    let tabs_forced = Settings { indent_size: 4u64, indent: .Tabs }
+    fit_indent(mut d, tabs_forced)
+    assert d.unit == 0u64 && d.tab == 4u64
     d.rules = Rules { style: .Tabs, tab: 8u64 }
     fit_indent(mut d, two)
     assert d.unit == 0u64 && d.tab == 8u64
 }
 
 test "tidying a text for saving" {
-    let all = Rules { trim: true, last_newline: true }
+    let all = Rules { trim: .Yes, last_newline: .Yes }
     assert tidied("a  \r\nb\t\r\nc ", all) == "a\r\nb\r\nc\r\n"
     assert tidied("a\nb\n", all) == "a\nb\n"
     assert tidied("", all) == ""
