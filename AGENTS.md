@@ -26,7 +26,7 @@ Every shell call needs this PATH prefix:
 $env:PATH = "$env:LOCALAPPDATA\Programs\Blood\bin;C:\Users\nikos\dev\blood\tools\llvm\LLVM\bin;$env:PATH"
 ```
 
-- **Blood 0.0.22** installed at `%LOCALAPPDATA%\Programs\Blood\bin\blood.exe` (not in the user PATH).
+- **Blood 0.0.23** installed at `%LOCALAPPDATA%\Programs\Blood\bin\blood.exe` (not in the user PATH).
 - **LLVM 23.1.7** extracted (no admin install) to `C:\Users\nikos\dev\blood\tools\llvm\LLVM\bin`.
 - Visual Studio Build Tools 18 + Windows SDK 10.0.26100; `blood build` finds them itself.
 - **Blood source checkout** (reference only): `C:\Users\nikos\dev\blood\blood`. Useful reads: `pkg/ui/view.blood`,
@@ -62,7 +62,7 @@ Every file is `namespace hema`; folders are only for people. `*_tests.blood` sit
 | `lang/` | `highlight` (Lang, lex_line, Go and Markdown), `scanners` (other languages) |
 | `view/` | `draw` (layout and input), `paint` (primitives), `code` (editor and welcome), `tabs` (the top bar), `term` (a terminal's screen), `menu`, `sidebar`, `minimap`, `status`, `prompt`, `rich` (table and hex views), `markdown` (the wrapped preview), `wordmark` (the "hema" lettering, a tinted picture), `theme` (schemes and derived tones) |
 | `installer/` | `hema.nsi` (per-user NSIS installer), `path.ps1` (safe long-PATH add/remove helper) |
-| `.github/` | CI and release workflows; `actions/setup` installs Blood 0.0.22, LLVM and NSIS |
+| `.github/` | CI and release workflows; `actions/setup` installs Blood 0.0.23, LLVM and NSIS |
 | `docs/` | `index.html` — public project website (keep updated when user-facing features, CLI commands, or benchmarks change) |
 | `assets/` | `hema.ico`, and `make-icon.ps1` which draws it (a Greek alpha) and copies it to `docs/`; `build.ps1` puts it in the exe |
 | `bench/` | `bench_tests` |

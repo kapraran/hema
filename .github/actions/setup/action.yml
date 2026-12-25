@@ -3,11 +3,11 @@ description: Install the pinned Blood compiler, NSIS and LLVM on PATH
 runs:
   using: composite
   steps:
-    - name: Install Blood 0.0.22
+    - name: Install Blood 0.0.23
       shell: pwsh
       run: |
         $ErrorActionPreference = 'Stop'
-        $v = '0.0.22'
+        $v = '0.0.23'
         Invoke-WebRequest -Uri "https://raw.githubusercontent.com/anomalyco/blood/v$v/tools/install/install.ps1" -OutFile "$env:RUNNER_TEMP\install-blood.ps1"
         pwsh -NoProfile -File "$env:RUNNER_TEMP\install-blood.ps1" -Version $v -NoPathUpdate -SkipDoctor
         "$env:LOCALAPPDATA\Programs\Blood\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append

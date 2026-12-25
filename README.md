@@ -115,7 +115,7 @@ Setup runs per user into `%LOCALAPPDATA%\Programs\Hema` with no administrator ri
 
 ## Build
 
-Requires Windows x64, [Blood](https://github.com/anomalyco/blood) 0.0.22, LLVM, and Visual Studio Build Tools with a Windows SDK (`blood` and LLVM's `bin` directory on `PATH`). Building the installer also needs NSIS 3 (`makensis` on `PATH`).
+Requires Windows x64, [Blood](https://github.com/anomalyco/blood) 0.0.23, LLVM, and Visual Studio Build Tools with a Windows SDK (`blood` and LLVM's `bin` directory on `PATH`). Building the installer also needs NSIS 3 (`makensis` on `PATH`).
 
 ```powershell
 git clone https://github.com/kapraran/hema
