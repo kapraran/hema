@@ -210,8 +210,9 @@ pub struct State {
     settings: Settings = Settings {}
     /// Bitmask of live settings changed by user actions, flushed to `.hema.json` in `perform`.
     dirty_settings: u64 = 0
-    /// Line to jump to once the picked file is open (0 = none).
+    /// Line and column to jump to once the picked file is open (0 = none).
     goto_line: u64 = 0
+    goto_col: u64 = 0
     /// The text being replaced, while the replacement is typed.
     needle: str = ""
     found: Vec<Found> = []

@@ -347,6 +347,16 @@ fn load_start(mut s: State) needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.
         open_path(mut s, p)
         let ci = s.cur
         if s.docs[ci].path.len() > 0u64 { record_recent_file(mut s, s.docs[ci].path) }
+        if s.goto_line > 0u64 && !is_readonly_doc(s.docs[ci]) {
+            let l = std.num.min(s.goto_line - 1u64, s.docs[ci].lines.len() - 1u64)
+            let c = if s.goto_col > 0u64 { s.goto_col - 1u64 } else { 0u64 }
+            let off = offset_at(s.docs[ci], l, c)
+            s.docs[ci].caret = off
+            s.docs[ci].anchor = off
+            reveal(mut s)
+        }
+        s.goto_line = 0u64
+        s.goto_col = 0u64
     }
     if wrong.len() > 0u64 { s.note = move wrong }
     let c = s.cur

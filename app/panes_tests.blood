@@ -50,3 +50,40 @@ test "reopen closed tab, preview tab reuse, join lines, and select all occurrenc
     join_lines(mut d)
     assert(d.text == "hello world\n")
 }
+
+test "move_tab_step and move_tab_to_other_pane reorder and move tabs" {
+    let s = new_state()
+    show_doc(mut s, "a.blood", "a\n")
+    show_doc(mut s, "b.blood", "b\n")
+    show_doc(mut s, "c.blood", "c\n")
+    assert s.docs[s.cur].path == "c.blood"
+    move_tab_step(mut s, false)
+    assert s.cur == 1u64 && s.docs[1u64].path == "c.blood" && s.docs[2u64].path == "b.blood"
+    move_tab_step(mut s, true)
+    assert s.cur == 2u64 && s.docs[2u64].path == "c.blood"
+
+    move_tab_to_other_pane(mut s)
+    assert s.panes.len() == 2u64
+    let other = pane_doc(s, s.pane)
+    assert s.docs[other].path == "a.blood"
+}
+
+test "enclosing_sym_near finds enclosing declaration and markdown heading" {
+    let d = new_doc("src/app.blood", copy_str("fn alpha() {\n    let x = 1\n    let y = 2\n}\n"))
+    assert enclosing_sym_near(d, 2u64) == "alpha"
+    assert enclosing_sym_near(d, 0u64) == "alpha"
+    let md = new_doc("notes.md", copy_str("# Top\n\ntext\n## Section\nbody\n"))
+    assert enclosing_sym_near(md, 2u64) == "Top"
+    assert enclosing_sym_near(md, 4u64) == "Section"
+}
+
+test "parse_open_target handles file, line, col, and Windows drive letters" {
+    let t1 = parse_open_target("main.blood")
+    assert t1.path == "main.blood" && t1.line == 0u64 && t1.col == 0u64
+    let t2 = parse_open_target("src/main.blood:42")
+    assert t2.path == "src/main.blood" && t2.line == 42u64 && t2.col == 0u64
+    let t3 = parse_open_target("C:\\repo\\main.blood:42:5")
+    assert t3.path == "C:\\repo\\main.blood" && t3.line == 42u64 && t3.col == 5u64
+    let t4 = parse_open_target("C:\\repo\\main.blood")
+    assert t4.path == "C:\\repo\\main.blood" && t4.line == 0u64 && t4.col == 0u64
+}

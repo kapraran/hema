@@ -3,6 +3,58 @@ namespace hema
 // Headless CLI dispatcher. Runs before GPU/window initialization so CLI calls finish in
 // milliseconds with zero D3D12 overhead.
 
+pub struct OpenTarget {
+    pub path: str
+    pub line: u64
+    pub col: u64
+}
+
+fn parse_pos_u64(s: str) -> u64 {
+    if s.len() == 0u64 { return 0u64 }
+    let n: u64 = 0
+    let b: [u8] = s
+    let i: u64 = 0
+    while i < s.len() {
+        let c = b[i]
+        if c < '0' || c > '9' { return 0u64 }
+        if n < 100000000u64 { n = n * 10u64 + (c - 48u8).to_u64() }
+        i += 1u64
+    }
+    n
+}
+
+/// Parse `file[:line[:col]]` safely on Windows (never splits on drive letter `C:`).
+fn parse_open_target(raw: str) -> OpenTarget {
+    let n = raw.len()
+    let b: [u8] = raw
+    // Find last `:` after any slash and after drive letter index 1.
+    let c1 = n
+    let i = n
+    while i > 0u64 {
+        i -= 1u64
+        if b[i] == '/' || b[i] == '\\' { break }
+        if b[i] == ':' && i > 1u64 { c1 = i; break }
+    }
+    if c1 >= n { return OpenTarget { path: copy_str(raw), line: 0u64, col: 0u64 } }
+    let v1 = parse_pos_u64(raw[c1 + 1u64..n])
+    if v1 == 0u64 { return OpenTarget { path: copy_str(raw), line: 0u64, col: 0u64 } }
+    // Check if there is a preceding `:line` before `:col`.
+    let c2 = c1
+    let j = c1
+    while j > 0u64 {
+        j -= 1u64
+        if b[j] == '/' || b[j] == '\\' { break }
+        if b[j] == ':' && j > 1u64 { c2 = j; break }
+    }
+    if c2 < c1 {
+        let v2 = parse_pos_u64(raw[c2 + 1u64..c1])
+        if v2 > 0u64 {
+            return OpenTarget { path: copy_str(raw[0u64..c2]), line: v2, col: v1 }
+        }
+    }
+    OpenTarget { path: copy_str(raw[0u64..c1]), line: v1, col: 0u64 }
+}
+
 fn is_cli_cmd(arg: str) -> bool {
     arg == "outline" || arg == "map" || arg == "files" || arg == "stats"
         || arg == "read" || arg == "find" || arg == "refs" || arg == "edit"
@@ -13,6 +65,7 @@ fn cli_help() -> u8 needs { std.sys.Stdio } {
     let out = std.bytes.Bytes.with_capacity(1536u64)
     out.push_str("hema — ultrafast editor & agent CLI\n\n")
     out.push_str("Commands:\n")
+    out.push_str("  open <file[:line[:col]]>                Open GUI jumped to line/column\n")
     out.push_str("  files [dir] [--ext a,b] [--limit N] [--no-ignore]\n")
     out.push_str("                                          Deterministic .gitignore-aware file list\n")
     out.push_str("  stats [dir] [--ext a,b] [--no-ignore]   Repo file/line/byte totals by extension\n")

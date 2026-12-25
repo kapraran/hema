@@ -93,3 +93,28 @@ fn scan_symbols(d: Doc, mut out: Vec<Found>) {
         l += 1u64
     }
 }
+
+/// Bounded backward scan (max 200 lines) for the enclosing symbol name above `caret_line`.
+fn enclosing_sym_near(d: Doc, caret_line: u64) -> str {
+    if d.lines.is_empty() { return copy_str("") }
+    let tb: [u8] = d.text
+    let md = d.lang == .Markdown
+    let start = std.num.min(caret_line, d.lines.len() - 1u64)
+    let lo = if start > 200u64 { start - 200u64 } else { 0u64 }
+    let l = start
+    loop {
+        let a = d.lines[l]
+        let end = shown_end(d, l)
+        let i = a
+        while i < end && (tb[i] == 9u8 || tb[i] == 32u8) { i += 1u64 }
+        let hit = if md { i == a && i < end && tb[i] == '#' } else { i < end && declares(d.text, i, end) }
+        if hit {
+            let b = std.num.min(end, i + 80u64)
+            while b > i && b < end && is_cont(tb[b]) { b -= 1u64 }
+            return sym_full_name(d.text[i..b], md)
+        }
+        if l <= lo { break }
+        l -= 1u64
+    }
+    copy_str("")
+}

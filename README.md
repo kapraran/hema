@@ -11,8 +11,8 @@ Zero Electron, zero LSPs, ~54 MB RAM. Named after Greek *αίμα* (*aíma*, blo
 
 ## Features
 
-- **Split panes & tabs**: up to 3 side-by-side panes, each with its own scrolling tab bar, preview tabs, and reopen closed tab (`Ctrl+Shift+T`)
-- **Fast navigation**: Goto Anything (`.gitignore`-aware ranked fuzzy search), Goto Symbol (`Ctrl+R`), Open Recent (`Ctrl+Shift+R`), zero-LSP Jump to Definition (`F12`), nav history (`Alt+Left` / `Alt+Right`), and command palette (`Ctrl+Shift+P`)
+- **Split panes & tabs**: up to 3 side-by-side panes, each with its own scrolling tab bar, preview tabs, tab reorder / move-to-pane, and reopen closed tab (`Ctrl+Shift+T`)
+- **Fast navigation**: Goto Anything (`.gitignore`-aware ranked fuzzy search), Goto Symbol (`Ctrl+R`), Open Recent (`Ctrl+Shift+R`), status-bar breadcrumbs (`path › symbol`), zero-LSP Jump to Definition (`F12`), nav history (`Alt+Left` / `Alt+Right`), and command palette (`Ctrl+Shift+P`)
 - **Sidebar & workspace**: folder tree with per-type icons, live watch, right-click New File, New Folder, Rename, Delete, Copy Path, and Copy Relative Path, with open tabs kept in sync
 - **Editing**: multiple cursors (`Ctrl+D`, `Alt+F3` select all, `Alt+drag` box selection), code folding (braces, indentation, Markdown headings), indent guides, join lines, auto-pairs, and bracket matching
 - **Search & replace**: regex (`Alt+R`), whole word (`Alt+W`), exact case (`Alt+C`), in-selection (`Alt+L`), find in files, and replace in files (`Ctrl+Shift+H`)
@@ -39,6 +39,7 @@ hema edit editor/doc.blood --replace 42:k0..45:8r --text "    return 0"
 
 | Command | Purpose | Key flags |
 |---|---|---|
+| `hema open <file[:line[:col]]>` | Open the GUI jumped straight to a line/column | |
 | `hema files [dir]` | Deterministic `.gitignore`-aware file list | `--ext a,b`, `--limit N`, `--no-ignore` |
 | `hema stats [dir]` | Repo file, line, and byte totals by extension | `--ext a,b`, `--no-ignore` |
 | `hema map [dir]` | Token-budgeted repository symbol overview | `--budget N`, `--ext a,b`, `--files`, `--no-ignore` |

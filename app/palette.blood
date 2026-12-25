@@ -402,7 +402,7 @@ fn open_save_as(mut s: State) {
 
 // ---- commands ---------------------------------------------------------------
 
-const ACTION_COUNT: u64 = 65
+const ACTION_COUNT: u64 = 68
 
 /// Entry `i` of the command palette: editor actions, then one per color scheme.
 fn command_name(i: u64) -> str {
@@ -472,7 +472,10 @@ fn command_name(i: u64) -> str {
         61u64 => "File: Open Recent"
         62u64 => "View: Toggle Markdown Preview"
         63u64 => "View: Toggle CSV / TSV Table View"
-        _ => "View: Toggle Hex View"
+        64u64 => "View: Toggle Hex View"
+        65u64 => "View: Move Tab Left"
+        66u64 => "View: Move Tab Right"
+        _ => "View: Move Tab to Other Pane"
     }
     copy_str(n)
 }
@@ -558,10 +561,13 @@ fn run_command(mut s: State, k: u64) {
             if s.docs[i].view_mode == .Table { s.docs[i].view_mode = .Source }
             else { s.docs[i].view_mode = .Table }
         }
-        _ => {
+        64u64 => {
             if s.docs[i].view_mode == .Hex { s.docs[i].view_mode = .Source }
             else { s.request = .LoadHex }
         }
+        65u64 => move_tab_step(mut s, false)
+        66u64 => move_tab_step(mut s, true)
+        _ => move_tab_to_other_pane(mut s)
     }
 }
 

@@ -34,7 +34,15 @@ pub fn main() -> u8 {
         let inited = false
         let host: u64 = 0
         let args = std.os.args()
-        if args.len() > 0u64 { state.open_next = copy_str(args[0u64]) }
+        let raw_open = if args.len() >= 2u64 && args[0u64] == "open" { copy_str(args[1u64]) }
+            else if args.len() > 0u64 { copy_str(args[0u64]) }
+            else { copy_str("") }
+        if raw_open.len() > 0u64 {
+            let tgt = parse_open_target(raw_open)
+            state.open_next = move tgt.path
+            state.goto_line = tgt.line
+            state.goto_col = tgt.col
+        }
         // No flash at launch: load first, paint into a hidden window, then show it.
         load_start(mut state)
         // The first turn has no input to wait for while hidden (it would sleep 2 s).
