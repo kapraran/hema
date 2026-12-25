@@ -207,10 +207,11 @@ fn paint_side(mut v: ui.View<Msg>, s: State, height: f32) {
     let th = theme(s.theme)
     let bright = ink(th.fg)
     let calm = ink(soft(th))
-    let folder_col = ink(dimmed(th))
     let quiet = ink(faint(th))
     let guide = ink(seam(th))
-    fill(mut v, SIDE_W - 1.0, 0.0, 1.0, height, guide)
+    let side = side_w(s)
+    let grip = s.side_sizing || s.zone == .SideEdge
+    fill(mut v, side - (if grip { 2.0 } else { 1.0 }), 0.0, if grip { 2.0 } else { 1.0 }, height, if grip { ink(faint(th)) } else { guide })
     let dirty_any = false
     let dcheck: u64 = 0
     while dcheck < s.docs.len() {
@@ -225,7 +226,7 @@ fn paint_side(mut v: ui.View<Msg>, s: State, height: f32) {
         let x = 12.0 + s.tree[k].depth.to_f32() * 14.0
         let on = s.tree[k].path == s.docs[i].path
         let hover = s.zone is .Side(t) && t == k
-        if on || hover { round_fill(mut v, 8.0, y + 1.0, SIDE_W - 16.0, SIDE_ROW - 2.0, 6.0, ink(if on { raised(th) } else { hovered(th) })) }
+        if on || hover { round_fill(mut v, 8.0, y + 1.0, side - 16.0, SIDE_ROW - 2.0, 6.0, ink(if on { raised(th) } else { hovered(th) })) }
         // One line down from each open folder's arrow.
         let g: u64 = 0
         while g < s.tree[k].depth {
@@ -233,25 +234,26 @@ fn paint_side(mut v: ui.View<Msg>, s: State, height: f32) {
             g += 1u64
         }
         let ink_name = if on || hover { bright } else { calm }
-        let room = std.f32.max(SIDE_W - x - 43.0, 24.0)
+        // An arrow or an icon, then the name.
+        let at = x + 19.0
+        let room = std.f32.max(side - at - 24.0, 24.0)
         if s.tree[k].dir {
-            label_mid(mut v, if s.tree[k].open { GLYPH_DOWN } else { GLYPH_RIGHT }, x, y, 12.0, SIDE_ROW, quiet, glyph(8.0))
-            label_mid(mut v, if s.tree[k].open { GLYPH_FOLDER_OPEN } else { GLYPH_FOLDER }, x + 13.0, y, 14.0, SIDE_ROW, if on || hover { bright } else { folder_col }, glyph(11.5))
-            label(mut v, s.tree[k].name, x + 31.0, y, room, SIDE_ROW, ink_name, sans())
+            label_mid(mut v, if s.tree[k].open { GLYPH_DOWN } else { GLYPH_RIGHT }, x, y, 12.0, SIDE_ROW, if hover { bright } else { quiet }, glyph(8.0))
+            label(mut v, s.tree[k].name, at, y, room, SIDE_ROW, ink_name, sans())
         } else {
             let cut = stem_len(s.tree[k].name)
             let n = s.tree[k].name.len()
             let ic = file_icon(s.tree[k].name, cut)
-            label_mid(mut v, icon_glyph(ic), x + 13.0, y, 14.0, SIDE_ROW, ink(icon_color(ic, th)), glyph(11.5))
+            label_mid(mut v, icon_glyph(ic), x - 1.0, y, 14.0, SIDE_ROW, ink(icon_color(ic, th)), glyph(11.5))
             let wide = v.measure_text(s.tree[k].name[0u64..cut], sans())
-            label(mut v, s.tree[k].name[0u64..cut], x + 31.0, y, room, SIDE_ROW, ink_name, sans())
-            if cut < n && wide < room { label(mut v, s.tree[k].name[cut..n], x + 31.0 + wide, y, room - wide, SIDE_ROW, quiet, sans()) }
+            label(mut v, s.tree[k].name[0u64..cut], at, y, room, SIDE_ROW, ink_name, sans())
+            if cut < n && wide < room { label(mut v, s.tree[k].name[cut..n], at + wide, y, room - wide, SIDE_ROW, quiet, sans()) }
             // Mark unsaved open files in the sidebar (skipped completely when all tabs are clean).
             if dirty_any {
                 let di: u64 = 0
                 while di < s.docs.len() {
                     if s.docs[di].dirty && s.docs[di].path == s.tree[k].path {
-                        round_fill(mut v, SIDE_W - 18.0, y + SIDE_ROW / 2.0 - 3.0, 6.0, 6.0, 3.0, ink(th.accent))
+                        round_fill(mut v, side - 20.0, y + SIDE_ROW / 2.0 - 3.0, 6.0, 6.0, 3.0, ink(th.accent))
                         break
                     }
                     di += 1u64
@@ -264,6 +266,6 @@ fn paint_side(mut v: ui.View<Msg>, s: State, height: f32) {
     if most > 0.0 {
         let tall = std.f32.max(height * height / (most + height), 28.0)
         let lit = s.side_grab || s.zone == .SideBar
-        round_fill(mut v, SIDE_W - (if lit { 7.0 } else { 6.0 }), (height - tall) * std.f32.min(s.side_top / most, 1.0), if lit { 5.0 } else { 3.0 }, tall, 2.0, ink(if lit { faint(th) } else { edge(th) }))
+        round_fill(mut v, side - SIDE_GRIP - (if lit { 6.0 } else { 4.0 }), (height - tall) * std.f32.min(s.side_top / most, 1.0), if lit { 5.0 } else { 3.0 }, tall, 2.0, ink(if lit { faint(th) } else { edge(th) }))
     }
 }

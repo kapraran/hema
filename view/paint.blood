@@ -2,8 +2,10 @@ namespace hema
 
 // Painting primitives and the small helpers the painters share.
 
-/// Behind warnings, on every color scheme.
+/// Behind warnings and the window's close button, on every color scheme.
 const ALARM_RED: u32 = 0xa8001d
+/// The icon's own red, as in `assets/make-icon.ps1`.
+const ICON_RED: u32 = 0xe0213f
 
 /// Faces installed by `add_fonts`.
 const FACE_ICON: u8 = 16
@@ -11,12 +13,12 @@ const FACE_MONO_BOLD: u8 = 17
 const FACE_SANS_BOLD: u8 = 18
 
 // Segoe MDL2 Assets, which both Windows 10 and 11 have.
-const GLYPH_MENU: str = "\u{E700}"
+const GLYPH_MIN: str = "\u{E921}"
+const GLYPH_MAX: str = "\u{E922}"
+const GLYPH_RESTORE: str = "\u{E923}"
 const GLYPH_CLOSE: str = "\u{E8BB}"
 const GLYPH_RIGHT: str = "\u{E76C}"
 const GLYPH_DOWN: str = "\u{E70D}"
-const GLYPH_FOLDER: str = "\u{E8B7}"
-const GLYPH_FOLDER_OPEN: str = "\u{E838}"
 const GLYPH_CODE: str = "\u{E943}"
 const GLYPH_DOC: str = "\u{E8A5}"
 const GLYPH_PAGE: str = "\u{E7C3}"
@@ -31,7 +33,7 @@ const GLYPH_LOCK: str = "\u{E72E}"
 fn ink(rgb: u32) -> ui.Color { ui.Color.from_rgb(rgb, 1.0) }
 fn tint(rgb: u32, alpha: f32) -> ui.Color { ui.Color.from_rgb(rgb, alpha) }
 
-fn sans() -> ui.Font { ui.Font.sized(12.5, ui.FACE_REGULAR) }
+fn sans() -> ui.Font { ui.Font.sized(SANS_PT, ui.FACE_REGULAR) }
 fn glyph(size: f32) -> ui.Font { ui.Font.sized(size, FACE_ICON) }
 
 /// One line of interface text, centred top to bottom in its box: from the left, in the middle,

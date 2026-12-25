@@ -99,7 +99,8 @@ fn drop_term(mut s: State, id: u64) {
 
 /// Give the terminals on screen the size of the pane they are in.
 fn fit_terms(mut s: State) {
-    if s.terms.is_empty() { return }
+    // While the sidebar is being resized the shells would redraw at every step.
+    if s.terms.is_empty() || s.side_sizing { return }
     let rows = std.num.max((std.f32.max(code_h(s) - TERM_PAD, 0.0) / term_h(s)).to_u64(), 2u64)
     for p in 0..pane_count(s) {
         let t = term_at(s, pane_doc(s, p))

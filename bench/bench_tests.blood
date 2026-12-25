@@ -245,7 +245,7 @@ pub fn bench_drag_move(mut b: std.perf.Bencher) -> u64 {
     let s = busy()
     show_doc(mut s, "other.js", big_js(200u64))
     split_pane(mut s)
-    update(mut s, .PaneTabHit(0u64, 20.0, TAB_H + 10.0))
+    update(mut s, .TabPress(0u64, 0u64, SIDE_W + 20.0, 20.0))
     let m = drop_map(s)
     let acc: u64 = 0
     while b.step() {
@@ -260,7 +260,7 @@ pub fn bench_drag_frame(mut b: std.perf.Bencher) -> u64 {
     show_doc(mut s, "other.js", big_js(2000u64))
     let w = ui.Scene.open<Msg>(8192, 1200.0, 760.0)
     let sh = ui.FakeShell {}
-    update(mut s, .TabPress(0u64, 300.0, 20.0))
+    update(mut s, .TabPress(0u64, 0u64, 300.0, 20.0))
     let acc: u64 = 0
     while b.step() {
         update(mut s, .TabOver(.Side(acc % 2u64)))

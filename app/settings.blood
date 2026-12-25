@@ -9,6 +9,7 @@ namespace hema
 pub struct Settings {
     pub theme: str = "Blood"
     pub sidebar: bool = true
+    pub side_wide: f32 = 230.0
     pub minimap: bool = true
     pub line_numbers: bool = true
     pub indent_guides: bool = true
@@ -37,6 +38,7 @@ const DIRTY_MINIMAP: u64 = 16
 const DIRTY_LINE_NUMBERS: u64 = 32
 const DIRTY_INDENT_GUIDES: u64 = 64
 const DIRTY_GIT_GUTTER: u64 = 128
+const DIRTY_SIDE_WIDE: u64 = 256
 
 fn home_file(name: str) -> str needs { std.sys.Env } {
     if std.sys.Env.var("USERPROFILE") is .Some(home) { "${slashes(home)}/${name}" } else { copy_str(name) }
@@ -133,6 +135,7 @@ fn read_settings(text: str, mut out: Settings) -> str {
         let set = Settings {}
         set.theme = c.str_or("ui.theme", set.theme)?
         set.sidebar = c.bool_or("ui.sidebar", true)?
+        set.side_wide = std.f32.round(std.num.clamp(c.f64_or("ui.sidebarWidth", SIDE_W.to_f64())?, SIDE_MIN.to_f64(), SIDE_MAX.to_f64()).to_f32())
         set.minimap = c.bool_or("ui.minimap", true)?
         set.line_numbers = c.bool_or("ui.lineNumbers", true)?
         set.indent_guides = c.bool_or("ui.indentGuides", true)?
@@ -195,6 +198,8 @@ fn use_settings(mut s: State, move set: Settings) {
     let lh_changed = set.line_height != s.settings.line_height
     let wrap_changed = set.word_wrap != s.settings.word_wrap
     let side_changed = set.sidebar != s.settings.sidebar
+    let wide_changed = set.side_wide != s.settings.side_wide
+    let new_wide = set.side_wide
     let map_changed = set.minimap != s.settings.minimap
     let git_turned_off = !set.git_gutter && s.settings.git_gutter
     let new_font = set.font_size
@@ -214,6 +219,7 @@ fn use_settings(mut s: State, move set: Settings) {
     }
     if wrap_changed { set_wrap(mut s, new_wrap) }
     if side_changed { s.side = new_side }
+    if wide_changed { s.side_wide = new_wide }
     if map_changed { s.map = new_map }
     if git_turned_off {
         s.branch = copy_str("")
@@ -245,6 +251,13 @@ fn zoom_to(mut s: State, to: f32) {
 fn toggle_sidebar(mut s: State) {
     s.side = !s.side
     s.dirty_settings = s.dirty_settings | DIRTY_SIDEBAR
+    unsettle_tabs(mut s)
+}
+
+/// The sidebar's edge was let go of: its width is kept from now on.
+fn side_rest(mut s: State) {
+    s.side_sizing = false
+    if s.side_wide != s.settings.side_wide { s.dirty_settings = s.dirty_settings | DIRTY_SIDE_WIDE }
 }
 
 fn toggle_minimap(mut s: State) {
@@ -309,6 +322,7 @@ fn settings_text(s: State) -> str {
   // Hema's settings. Saving this file applies them.
   \"ui.theme\": \"${theme_name(s.kept)}\",
   \"ui.sidebar\": ${s.side},
+  \"ui.sidebarWidth\": ${fmt_f32(s.side_wide)},
   \"ui.minimap\": ${s.map},
   \"ui.lineNumbers\": ${s.settings.line_numbers},
   \"ui.indentGuides\": ${s.settings.indent_guides},
@@ -380,6 +394,9 @@ fn save_dirty_settings(mut s: State) needs { std.sys.Fs, std.sys.Env } {
             if cur.len() > 0u64 && (mask & DIRTY_SIDEBAR) != 0u64 {
                 cur = patch_setting(cur, "ui.sidebar", if s.side { "true" } else { "false" })
             }
+            if cur.len() > 0u64 && (mask & DIRTY_SIDE_WIDE) != 0u64 {
+                cur = patch_setting(cur, "ui.sidebarWidth", fmt_f32(s.side_wide))
+            }
             if cur.len() > 0u64 && (mask & DIRTY_MINIMAP) != 0u64 {
                 cur = patch_setting(cur, "ui.minimap", if s.map { "true" } else { "false" })
             }
@@ -400,6 +417,7 @@ fn save_dirty_settings(mut s: State) needs { std.sys.Fs, std.sys.Env } {
         if (mask & DIRTY_FONT_SIZE) != 0u64 { s.settings.font_size = s.size }
         if (mask & DIRTY_WORD_WRAP) != 0u64 { s.settings.word_wrap = s.wrap }
         if (mask & DIRTY_SIDEBAR) != 0u64 { s.settings.sidebar = s.side }
+        if (mask & DIRTY_SIDE_WIDE) != 0u64 { s.settings.side_wide = s.side_wide }
         if (mask & DIRTY_MINIMAP) != 0u64 { s.settings.minimap = s.map }
     } catch {
         std.sys.IoError { .. } => { s.note = copy_str("could not save .hema.json") }

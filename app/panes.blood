@@ -1,7 +1,7 @@
 namespace hema
 
-// Split panes (2-3 side-by-side columns), each with its own tab strip and scroll state.
-// When `s.panes` is empty, the editor is in single-pane mode using `s.cur` and the top bar.
+// Split panes (2-3 side-by-side columns), each with its own tabs, over it in the bar, and scroll state.
+// When `s.panes` is empty, the editor is in single-pane mode using `s.cur` and every tab.
 
 const MAX_PANES: u64 = 3
 
@@ -72,17 +72,21 @@ fn select_pane_tab(mut s: State, p: u64, tab_idx: u64) {
     s.panes[p].left = s.docs[d].left
 }
 
-/// Keep the first tabs in view as they are now, so later scrolling starts from there.
+/// Keep the first tabs in view as they are now, so later scrolling starts from there. While they
+/// all fit none counts as seen: if they stop fitting, the current one is brought into view.
 fn settle_tabs(mut s: State) {
-    let f = top_strip(s).first
-    let c = s.cur
-    s.tab_first = f
-    s.tab_seen = c
+    if s.panes.is_empty() {
+        let st = bar(s, 0u64)
+        let c = if st.more { s.cur } else { NONE }
+        s.tab_first = st.first
+        s.tab_seen = c
+        return
+    }
     let p: u64 = 0
     while p < s.panes.len() {
-        let pf = pane_strip(s, p).first
-        let pa = s.panes[p].active
-        s.panes[p].first = pf
+        let st = bar(s, p)
+        let pa = if st.more { s.panes[p].active } else { NONE }
+        s.panes[p].first = st.first
         s.panes[p].seen = pa
         p += 1u64
     }
@@ -98,14 +102,14 @@ fn unsettle_tabs(mut s: State) {
 /// How far to scroll a tab strip: a tab back, a tab on, or a stripful that wraps around.
 @derive(Copy, Eq) pub enum Turn { Back, On, Page }
 
-/// Scroll pane `p`'s tabs, or the top bar's when there are no panes.
+/// Scroll pane `p`'s tabs.
 fn turn_tabs(mut s: State, p: u64, by: Turn) {
     settle_tabs(mut s)
     let top = s.panes.is_empty()
-    if !top && p >= s.panes.len() { return }
-    let st = if top { top_strip(s) } else { pane_strip(s, p) }
-    let count = if top { s.docs.len() } else { s.panes[p].tabs.len() }
-    let last = if count > st.shown { count - st.shown } else { 0u64 }
+    if p >= pane_count(s) { return }
+    let st = bar(s, p)
+    if !st.more { return }
+    let last = strip_from(s, p, st.count - 1u64, std.f32.max(st.room - TAB_MORE, 1.0))
     let to = if by == .Page { if st.first >= last { 0u64 } else { std.num.min(st.first + st.shown, last) } }
         else if by == .On { std.num.min(st.first + 1u64, last) }
         else if st.first > 0u64 { st.first - 1u64 } else { 0u64 }
@@ -273,6 +277,16 @@ fn move_tab_to_other_pane(mut s: State) {
     let act = std.num.min(s.panes[src].active, s.panes[src].tabs.len() - 1u64)
     let g = TabGrab { on: true, pane: src, tab: act, back: s.cur }
     drop_from_pane(mut s, g, .Pane(dst))
+}
+
+/// Show the `k`-th tab of pane `p`. Choosing the current one again keeps a preview open.
+fn show_tab(mut s: State, p: u64, k: u64) {
+    if k >= tab_count(s, p) { return }
+    if s.panes.is_empty() { pick_tab(mut s, k); return }
+    s.refocus = true
+    close_palette(mut s)
+    s.armed = 0u64
+    select_pane_tab(mut s, p, k)
 }
 
 /// Adjust pane tab indices after tab `removed` is dropped from `s.docs`.

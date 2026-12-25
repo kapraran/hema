@@ -18,8 +18,11 @@ Package {
             "DeleteProcThreadAttributeList", "CreateJobObjectW", "SetInformationJobObject"
             "AssignProcessToJobObject", "CreateProcessW", "ResumeThread", "TerminateProcess", "Sleep"
             "blood_ui_post_event"
+            "SetWindowSubclass", "RemoveWindowSubclass", "DefSubclassProc", "hema_frame_proc", "SetPropW", "GetPropW"
+            "RemovePropW", "GetDpiForWindow", "GetSystemMetricsForDpi", "IsZoomed", "SetWindowPos", "TrackMouseEvent"
+            "PostMessageW", "RtlMoveMemory", "DragAcceptFiles", "DragQueryFileW", "DragQueryPoint", "DragFinish"
         ]
-        windows: Link { libs: ["shell32", "user32"] }
+        windows: Link { libs: ["shell32", "user32", "comctl32"] }
     }
     deps: [
         Dep { name: "image", source: .Blood }

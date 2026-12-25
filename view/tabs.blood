@@ -1,111 +1,100 @@
 namespace hema
 
-// The top bar: the menu button, then the folder and the tabs, or the menu titles while a menu
-// is open.
+// The top bar: the icon, the folder and the side bar button over the sidebar, each pane's tabs over
+// that pane, and the window buttons. The menu titles take the tabs' place while a menu is open.
 
-fn paint_top(mut v: ui.View<Msg>, s: State) {
-    let th = theme(s.theme)
-    fill(mut v, 0.0, TAB_H - 1.0, s.w, 1.0, ink(seam(th)))
+fn paint_top(mut v: ui.View<Msg>, s: State, m: TopMap, th: Theme) {
+    let block = block_w(s)
+    fill(mut v, if s.side { block } else { 0.0 }, TAB_H - 1.0, s.w, 1.0, ink(seam(th)))
+    if s.side { fill(mut v, block - 1.0, 0.0, 1.0, TAB_H, ink(seam(th))) }
     let open = s.menu is .Bar(_)
-    let lit = open || s.zone is .Title(_)
-    if lit { round_fill(mut v, 8.0, 5.0, 30.0, TAB_H - 10.0, 6.0, ink(raised(th))) }
-    label_mid(mut v, GLYPH_MENU, 8.0, 5.0, 30.0, TAB_H - 10.0, ink(if lit { th.fg } else { soft(th) }), glyph(14.0))
-    if open { paint_titles(mut v, s); return }
-    if s.side { label(mut v, if s.no_folder { copy_str("No folder open") } else { base_name(s.root) }, MENU_BTN + 2.0, 0.0, SIDE_W - MENU_BTN - 12.0, TAB_H, ink(soft(th)), sans()) }
-    // When split into 2-3 panes, each pane renders its own tab bar.
-    if s.panes.len() > 1u64 { return }
-    let st = top_strip(s)
-    let width = st.wide
-    let k = st.first
-    while k < std.num.min(st.first + st.shown, s.docs.len()) && !s.docs[k].blank {
-        let x = tabs_x(s) + (k - st.first).to_f32() * width
-        let on = k == s.cur
-        let closing = s.zone is .TabClose(c) && c == k
-        let hover = closing || (s.zone is .Tab(t) && t == k)
-        if on {
-            round_fill(mut v, x + 2.0, 5.0, width - 4.0, TAB_H - 10.0, 7.0, ink(mix(th.side, th.accent, 140u32)))
-            round_fill(mut v, x + 3.0, 6.0, width - 6.0, TAB_H - 12.0, 6.0, ink(raised(th)))
-        } else if hover {
-            round_fill(mut v, x + 2.0, 5.0, width - 4.0, TAB_H - 10.0, 7.0, ink(hovered(th)))
-        }
-        let label_col = if on || hover { th.fg } else { soft(th) }
-        let icon: f32 = if s.docs[k].term != 0u64 { 18.0 } else { 0.0 }
-        if icon > 0.0 { label(mut v, GLYPH_TERM, x + 13.0, 0.0, 14.0, TAB_H, ink(label_col), glyph(12.0)) }
-        label(mut v, tab_name(s.docs[k]), x + 14.0 + icon, 0.0, width - 44.0 - icon, TAB_H, ink(label_col), sans())
-        if s.docs[k].preview && on {
-            fill(mut v, x + 14.0, TAB_H - 7.0, width - 46.0, 1.0, ink(faint(th)))
-        }
-        if s.docs[k].dirty && !hover {
-            round_fill(mut v, x + width - 21.0, TAB_H / 2.0 - 3.5, 7.0, 7.0, 3.5, ink(th.accent))
-        } else if on || hover {
-            if closing { round_fill(mut v, x + width - 28.0, TAB_H / 2.0 - 10.0, 20.0, 20.0, 5.0, ink(paired(th))) }
-            label_mid(mut v, GLYPH_CLOSE, x + width - 28.0, 0.0, 20.0, TAB_H, ink(if closing { th.fg } else if hover { soft(th) } else { faint(th) }), glyph(9.0))
-        }
-        k += 1u64
-    }
-    if st.more {
-        let after = if st.first + st.shown < s.docs.len() { s.docs.len() - (st.first + st.shown) } else { 0u64 }
-        if st.first > 0u64 { fill(mut v, tabs_x(s), 6.0, 2.0, TAB_H - 12.0, ink(edge(th))) }
-        paint_more(mut v, s, tabs_x(s) + st.shown.to_f32() * width, TAB_H, st.first, after, s.zone == .More)
-    }
-    let mark = drop_mark(s, 0u64, st)
-    if mark >= 0.0 { round_fill(mut v, tabs_x(s) + mark - 1.0, 5.0, 3.0, TAB_H - 10.0, 1.5, ink(th.accent)) }
+    if open || s.zone is .Title(_) { round_fill(mut v, 5.0, 5.0, 32.0, TAB_H - 10.0, 7.0, ink(raised(th))) }
+    round_fill(mut v, 12.0, 10.0, 18.0, 18.0, 5.0, ink(ICON_RED))
+    label_mid(mut v, "α", 12.0, 9.0, 18.0, 18.0, ink(0xfff5f3), ui.Font.sized(14.0, FACE_SANS_BOLD))
+    if s.side { paint_folder(mut v, s, m.name_end, th) }
+    let lit = s.zone == .SideToggle
+    let at = m.toggle
+    if lit { round_fill(mut v, at, 5.0, TOGGLE_W, TAB_H - 10.0, 7.0, ink(hovered(th))) }
+    // A window with its side marked off; filled while the sidebar shows.
+    let line = ink(if lit { th.fg } else { dimmed(th) })
+    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(at + 8.0, 13.0, 14.0, 12.0), fill: ui.Color.clear(), radius: 3.0, border_w: 1.0, border_color: line })
+    if s.side { fill(mut v, at + 9.0, 14.0, 4.0, 10.0, line) } else { fill(mut v, at + 12.0, 13.0, 1.0, 12.0, line) }
+    if open { paint_titles(mut v, s) }
+    else { for p in 0..m.n { paint_tabs(mut v, s, p, m.bars[p], th) } }
+    if s.caption.on { paint_caption(mut v, s, th) }
 }
 
-/// How many tabs are out of view before/after the current strip.
-fn paint_more(mut v: ui.View<Msg>, s: State, x: f32, tall: f32, before: u64, after: u64, lit: bool) {
-    let th = theme(s.theme)
+/// The open folder's name, which lists the recent ones.
+fn paint_folder(mut v: ui.View<Msg>, s: State, end: f32, th: Theme) {
+    let open = s.menu is .Folders(_)
+    if open || s.zone == .Folder { round_fill(mut v, NAME_X, 5.0, end - NAME_X, TAB_H - 10.0, 7.0, ink(if open { raised(th) } else { hovered(th) })) }
+    let name = if s.no_folder { copy_str(NO_FOLDER) } else { base_name(s.root) }
+    label(mut v, name, NAME_X + 8.0, 0.0, end - NAME_X - 28.0, TAB_H, ink(th.fg), ui.Font.sized(SANS_PT, FACE_SANS_BOLD))
+    label_mid(mut v, GLYPH_DOWN, end - 20.0, 1.0, 12.0, TAB_H, ink(dimmed(th)), glyph(8.0))
+}
+
+/// Pane `p`'s tabs, laid out as `st`. The first pane stands for the whole editor when it is not split.
+fn paint_tabs(mut v: ui.View<Msg>, s: State, p: u64, st: Strip, th: Theme) {
+    // The line between two panes goes on through the bar.
+    if p > 0u64 { fill(mut v, st.x - 1.0, 0.0, 1.0, TAB_H, ink(edge(th))) }
+    let split = p < s.panes.len()
+    let act = if split { s.panes[p].active } else { s.cur }
+    let front = !split || p == s.pane
+    for slot in 0..st.shown {
+        let k = st.first + slot
+        let d = tab_doc(s, p, k)
+        let x = slot_x(st, slot)
+        let end = st.x + st.ends[slot]
+        let width = end - x
+        let on = k == act
+        let closing = s.zone == .TabClose(p, k)
+        let hover = closing || s.zone == .Tab(p, k)
+        if on && front {
+            round_fill(mut v, x + 2.0, 5.0, width - 4.0, TAB_H - 10.0, 7.0, ink(mix(th.side, th.accent, 140u32)))
+            round_fill(mut v, x + 3.0, 6.0, width - 6.0, TAB_H - 12.0, 6.0, ink(raised(th)))
+        } else if on || hover {
+            round_fill(mut v, x + 2.0, 5.0, width - 4.0, TAB_H - 10.0, 7.0, ink(hovered(th)))
+        }
+        let color = if (on && front) || hover { th.fg } else { soft(th) }
+        let icon: f32 = if s.docs[d].term != 0u64 { TAB_ICON } else { 0.0 }
+        if icon > 0.0 { label(mut v, GLYPH_TERM, x + TAB_PAD - 1.0, 0.0, 14.0, TAB_H, ink(color), glyph(12.0)) }
+        let room = std.f32.max(width - TAB_PAD - TAB_CLOSE - icon, 1.0)
+        label(mut v, tab_name(s.docs[d]), x + TAB_PAD + icon, 0.0, room, TAB_H, ink(color), sans())
+        if s.docs[d].preview && on { fill(mut v, x + TAB_PAD, TAB_H - 9.0, room, 1.0, ink(faint(th))) }
+        if s.docs[d].dirty && !hover {
+            round_fill(mut v, end - 19.5, TAB_H / 2.0 - 3.5, 7.0, 7.0, 3.5, ink(th.accent))
+        } else if on || hover {
+            if closing { round_fill(mut v, end - 26.0, TAB_H / 2.0 - 10.0, 20.0, 20.0, 5.0, ink(paired(th))) }
+            label_mid(mut v, GLYPH_CLOSE, end - 26.0, 0.0, 20.0, TAB_H, ink(if closing { th.fg } else if hover { soft(th) } else { faint(th) }), glyph(9.0))
+        }
+    }
+    if st.more {
+        if st.first > 0u64 { fill(mut v, st.x, 6.0, 2.0, TAB_H - 12.0, ink(edge(th))) }
+        paint_more(mut v, more_x(st), st.first, st.count - st.first - st.shown, s.zone == .More(p), th)
+    }
+    let mark = drop_mark(s, p, st)
+    if mark >= 0.0 { round_fill(mut v, mark - 1.0, 5.0, 3.0, TAB_H - 10.0, 1.5, ink(th.accent)) }
+}
+
+/// How many tabs are out of view before and after the ones shown.
+fn paint_more(mut v: ui.View<Msg>, x: f32, before: u64, after: u64, lit: bool, th: Theme) {
     let text = if before > 0u64 && after > 0u64 { "‹${before} +${after}" }
         else if before > 0u64 { "‹${before}" }
         else { "+${after}›" }
-    if lit { round_fill(mut v, x + 2.0, 5.0, TAB_MORE - 6.0, tall - 10.0, 6.0, ink(hovered(th))) }
-    else if before > 0u64 && after == 0u64 { round_fill(mut v, x + 2.0, 5.0, TAB_MORE - 6.0, tall - 10.0, 6.0, ink(seam(th))) }
-    label_mid(mut v, text, x, 0.0, TAB_MORE - 2.0, tall, ink(if lit { th.fg } else { dimmed(th) }), sans())
+    if lit { round_fill(mut v, x + 2.0, 5.0, TAB_MORE - 6.0, TAB_H - 10.0, 6.0, ink(hovered(th))) }
+    else if before > 0u64 && after == 0u64 { round_fill(mut v, x + 2.0, 5.0, TAB_MORE - 6.0, TAB_H - 10.0, 6.0, ink(seam(th))) }
+    label_mid(mut v, text, x, 0.0, TAB_MORE - 2.0, TAB_H, ink(if lit { th.fg } else { dimmed(th) }), sans())
 }
 
-/// Tab bar for one split pane (`p`), showing only the tabs belonging to that pane.
-fn paint_pane_tabs(mut v: ui.View<Msg>, s: State, p: u64, wide: f32, active_pane: bool) {
-    let th = theme(s.theme)
-    fill(mut v, 0.0, PANE_TAB_H - 1.0, wide, 1.0, ink(edge(th)))
-    if p >= s.panes.len() { return }
-    let st = pane_strip(s, p)
-    let tw = st.wide
-    let act = s.panes[p].active
-    let k = st.first
-    while k < std.num.min(st.first + st.shown, s.panes[p].tabs.len()) {
-        let d = s.panes[p].tabs[k]
-        if d >= s.docs.len() { k += 1u64; continue }
-        let x = (k - st.first).to_f32() * tw
-        let on = k == act
-        let closing = s.zone is .PaneTabClose(cp, ct) && cp == p && ct == k
-        let hover = closing || (s.zone is .PaneTab(zp, zt) && zp == p && zt == k)
-        if on && active_pane {
-            round_fill(mut v, x + 2.0, 3.0, tw - 4.0, PANE_TAB_H - 6.0, 6.0, ink(mix(th.side, th.accent, 140u32)))
-            round_fill(mut v, x + 3.0, 4.0, tw - 6.0, PANE_TAB_H - 8.0, 5.0, ink(raised(th)))
-        } else if on || hover {
-            round_fill(mut v, x + 2.0, 3.0, tw - 4.0, PANE_TAB_H - 6.0, 6.0, ink(hovered(th)))
-        }
-        let label_col = if on && active_pane { th.fg } else if on { soft(th) } else if hover { th.fg } else { dimmed(th) }
-        let icon: f32 = if s.docs[d].term != 0u64 { 17.0 } else { 0.0 }
-        if icon > 0.0 { label(mut v, GLYPH_TERM, x + 9.0, 0.0, 13.0, PANE_TAB_H, ink(label_col), glyph(11.0)) }
-        label(mut v, tab_name(s.docs[d]), x + 10.0 + icon, 0.0, std.f32.max(tw - 34.0 - icon, 12.0), PANE_TAB_H, ink(label_col), sans())
-        if s.docs[d].preview && on {
-            fill(mut v, x + 10.0, PANE_TAB_H - 5.0, std.f32.max(tw - 38.0, 12.0), 1.0, ink(faint(th)))
-        }
-        if s.docs[d].dirty && !hover {
-            round_fill(mut v, x + tw - 18.0, PANE_TAB_H / 2.0 - 3.5, 7.0, 7.0, 3.5, ink(th.accent))
-        } else if on || hover {
-            if closing { round_fill(mut v, x + tw - 24.0, PANE_TAB_H / 2.0 - 9.0, 18.0, 18.0, 5.0, ink(paired(th))) }
-            label_mid(mut v, GLYPH_CLOSE, x + tw - 24.0, 0.0, 18.0, PANE_TAB_H, ink(if closing { th.fg } else if hover { soft(th) } else { faint(th) }), glyph(8.5))
-        }
-        k += 1u64
+/// Minimize, maximize and close.
+fn paint_caption(mut v: ui.View<Msg>, s: State, th: Theme) {
+    let hits = [HIT_MIN, HIT_MAX, HIT_CLOSE]
+    let faces = [GLYPH_MIN, if s.caption.zoomed { GLYPH_RESTORE } else { GLYPH_MAX }, GLYPH_CLOSE]
+    for k in 0..3u64 {
+        let x = s.w - (3u64 - k).to_f32() * WIN_BTN
+        let hot = s.caption.hot == hits[k].to_u64()
+        let shut = k == 2u64
+        if hot { fill(mut v, x, 0.0, WIN_BTN, TAB_H - 1.0, ink(if shut { ALARM_RED } else { raised(th) })) }
+        label_mid(mut v, faces[k], x, 0.0, WIN_BTN, TAB_H, ink(if hot && shut { 0xffffff } else if hot { th.fg } else { soft(th) }), glyph(10.0))
     }
-    if st.more {
-        let after = if st.first + st.shown < s.panes[p].tabs.len() { s.panes[p].tabs.len() - (st.first + st.shown) } else { 0u64 }
-        if st.first > 0u64 { fill(mut v, 0.0, 5.0, 2.0, PANE_TAB_H - 10.0, ink(edge(th))) }
-        let lit = s.zone is .PaneMore(zp) && zp == p
-        paint_more(mut v, s, st.shown.to_f32() * tw, PANE_TAB_H, st.first, after, lit)
-    }
-    let mark = drop_mark(s, p, st)
-    if mark >= 0.0 { round_fill(mut v, std.f32.min(std.f32.max(mark - 1.0, 0.0), wide - 3.0), 3.0, 3.0, PANE_TAB_H - 6.0, 1.5, ink(th.accent)) }
 }

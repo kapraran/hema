@@ -10,7 +10,7 @@ const DRAG_SLOP: f32 = 6.0
 /// Where a dragged tab would land.
 @derive(Copy, Eq) pub enum Drop {
     Nowhere
-    /// Before the tab at this place in a pane's strip. Pane 0 stands for the top bar when not split.
+    /// Before the tab at this place in a pane's strip. Pane 0 has every tab when not split.
     Into(u64, u64)
     /// At the end of a pane's tabs.
     Pane(u64)
@@ -38,14 +38,9 @@ const DRAG_SLOP: f32 = 6.0
     /// Panes on screen, and the width of one.
     n: u64 = 1
     pw: f32 = 1.0
-    /// Left edge of the first strip.
-    left: f32 = 0.0
     /// The tab is alone in its pane, which goes away when it leaves.
     sole: bool = false
-    first: [u64; 3] = [0, 0, 0]
-    shown: [u64; 3] = [0, 0, 0]
-    count: [u64; 3] = [0, 0, 0]
-    wide: [f32; 3] = [1.0, 1.0, 1.0]
+    bars: [Strip; 3] = [Strip {}; 3]
 }
 
 fn grab_tab(mut s: State, pane: u64, tab: u64, back: u64, x: f32, y: f32) {
@@ -67,35 +62,18 @@ fn drop_map(s: State) -> DropMap {
     m.tall = body_h(s)
     m.n = pane_count(s)
     m.pw = pane_w(s)
-    if m.n <= 1u64 {
-        let st = top_strip(s)
-        m.left = tabs_x(s)
-        m.first[0u64] = st.first
-        m.shown[0u64] = st.shown
-        m.wide[0u64] = st.wide
-        m.count[0u64] = s.docs.len()
-        return m
-    }
-    m.left = side_w(s)
-    m.sole = s.grab.pane < m.n && s.panes[s.grab.pane].tabs.len() == 1u64
-    let p: u64 = 0
-    while p < m.n && p < MAX_PANES {
-        let st = pane_strip(s, p)
-        m.first[p] = st.first
-        m.shown[p] = st.shown
-        m.wide[p] = st.wide
-        m.count[p] = s.panes[p].tabs.len()
-        p += 1u64
-    }
+    m.sole = s.grab.pane < s.panes.len() && s.panes[s.grab.pane].tabs.len() == 1u64
+    for p in 0..std.num.min(m.n, MAX_PANES) { m.bars[p] = bar(s, p) }
     m
 }
 
-/// The gap between tabs of pane `p` nearest to `x`, measured from its strip's left edge. Past the
-/// last one shown (the "+N" count too) it is the end.
+/// The gap between tabs of pane `p` nearest to `x`. Past the last one shown (the "+N" count too) it
+/// is the end.
 fn drop_in_strip(m: DropMap, p: u64, x: f32) -> Drop {
-    let slot = (std.f32.max(x, 0.0) / m.wide[p] + 0.5).to_u64()
-    let past = x >= m.shown[p].to_f32() * m.wide[p]
-    let at = if past { m.count[p] } else { std.num.min(m.first[p] + slot, m.count[p]) }
+    let st = m.bars[p]
+    let at = st.first
+    if x >= tabs_end(st) { at = st.count }
+    else { for k in 0..st.shown { if x >= (slot_x(st, k) + slot_x(st, k + 1u64)) / 2.0 { at += 1u64 } } }
     if p == m.grab.pane && (at == m.grab.tab || at == m.grab.tab + 1u64) { return .Nowhere }
     .Into(p, at)
 }
@@ -103,12 +81,11 @@ fn drop_in_strip(m: DropMap, p: u64, x: f32) -> Drop {
 /// Where the held tab would land with the pointer at `(x, y)` of the window.
 fn drop_at(m: DropMap, x: f32, y: f32) -> Drop {
     if std.f32.abs(x - m.grab.x) < DRAG_SLOP && std.f32.abs(y - m.grab.y) < DRAG_SLOP { return .Nowhere }
-    if m.n <= 1u64 && y < TAB_H { return drop_in_strip(m, 0u64, x - m.left) }
-    if x < m.side || y >= TAB_H + m.tall { return .Nowhere }
     let step = m.pw + 1.0
-    let p = std.num.min(((x - m.side) / step).to_u64(), m.n - 1u64)
+    let p = std.num.min((std.f32.max(x - m.side, 0.0) / step).to_u64(), m.n - 1u64)
+    if y < TAB_H { return drop_in_strip(m, p, x) }
+    if x < m.side || y >= TAB_H + m.tall { return .Nowhere }
     let px = x - m.side - p.to_f32() * step
-    if m.n > 1u64 && y < TAB_H + PANE_TAB_H { return drop_in_strip(m, p, px) }
     // The outer thirds of a pane open a new one beside it.
     if m.n < MAX_PANES || m.sole {
         let at = if px < m.pw / 3.0 { p } else if px > m.pw * 2.0 / 3.0 { p + 1u64 } else { NONE }
@@ -135,11 +112,11 @@ fn drop_span(s: State) -> [f32; 2] {
     [0.0, 0.0]
 }
 
-/// Where the insertion mark goes in the strip `st` of pane `p`, from its left edge; negative for none.
+/// Where the insertion mark goes in the strip `st` of pane `p`; negative for none.
 fn drop_mark(s: State, p: u64, st: Strip) -> f32 {
     if s.grab.on && s.drop is .Into(q, at) && q == p && at >= st.first {
         // The end of a strip that does not fit is marked at the last tab shown.
-        return std.num.min(at - st.first, st.shown).to_f32() * st.wide
+        return slot_x(st, std.num.min(at - st.first, st.shown))
     }
     -1.0
 }

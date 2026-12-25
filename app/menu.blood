@@ -32,7 +32,18 @@ const NONE: u64 = 18446744073709551615
     SideFile
     SideFolder
     SideRoot
+    /// The folder's name in the bar: this many recent folders, and opening another.
+    Folders(u64)
 }
+
+/// The entry of the first recent folder; the others follow.
+const FOLDER_FIRST: u64 = 2000
+
+/// How many recent folders its menu lists.
+fn folder_count(s: State) -> u64 { std.num.min(s.recent_folders.len(), 10u64) }
+
+/// Is the `k`-th recent folder the open one?
+fn is_open_folder(s: State, k: u64) -> bool { !s.no_folder && same_path_ci(s.recent_folders[k], s.root) }
 
 fn title(k: u64) -> str {
     match k {
@@ -46,18 +57,19 @@ fn title(k: u64) -> str {
 
 fn title_w(k: u64) -> f32 { if k == 2u64 { 82.0 } else { 50.0 } }
 
-fn title_x(k: u64) -> f32 {
-    let x = MENU_BTN
+/// Titles start at `left`, where the tabs do.
+fn title_x(left: f32, k: u64) -> f32 {
+    let x = left + 2.0
     let j: u64 = 0
     while j < k { x += title_w(j); j += 1u64 }
     x
 }
 
 /// The bar title under `x`, or `NONE`.
-fn title_at(x: f32) -> u64 {
+fn title_at(left: f32, x: f32) -> u64 {
     let k: u64 = 0
     while k < MENU_TITLES {
-        if x >= title_x(k) && x < title_x(k) + title_w(k) { return k }
+        if x >= title_x(left, k) && x < title_x(left, k) + title_w(k) { return k }
         k += 1u64
     }
     NONE
@@ -79,6 +91,13 @@ fn menu_items(m: Menu) -> Vec<u64> {
         .SideFile => [SIDE_OPEN, SEP, SIDE_NEW_FILE, SIDE_NEW_FOLDER, SIDE_RENAME, SIDE_DELETE, SEP, 33u64, SIDE_COPY_REL, 32u64]
         .SideFolder => [SIDE_OPEN_FOLDER, SEP, SIDE_NEW_FILE, SIDE_NEW_FOLDER, SIDE_RENAME, SIDE_DELETE, SEP, 33u64, SIDE_COPY_REL, 32u64]
         .SideRoot => [SIDE_NEW_FILE, SIDE_NEW_FOLDER, SEP, 33u64, 32u64]
+        .Folders(n) => {
+            let ids: Vec<u64> = []
+            for k in 0..n { ids.push(FOLDER_FIRST + k) }
+            if n > 0u64 { ids.push(SEP) }
+            ids.push(30u64)
+            ids
+        }
     }
 }
 
@@ -207,7 +226,7 @@ fn open_menu(mut s: State, m: Menu, x: f32, y: f32) {
     s.target = copy_str("")
 }
 
-fn open_bar(mut s: State, k: u64) { open_menu(mut s, .Bar(k), title_x(k), TAB_H - 2.0) }
+fn open_bar(mut s: State, k: u64) { let x = title_x(block_w(s), k); open_menu(mut s, .Bar(k), x, TAB_H - 2.0) }
 
 fn close_menu(mut s: State) { s.menu = .Closed; s.menu_hot = NONE }
 
@@ -237,6 +256,10 @@ fn pick_entry(mut s: State, k: u64) {
     else if id == SIDE_RENAME { open_input(mut s, .Rename, copy_str(s.target)) }
     else if id == SIDE_DELETE { open_input(mut s, .Delete, copy_str(s.target)) }
     else if id == SIDE_COPY_REL { s.request = .CopyRelPath }
+    else if id >= FOLDER_FIRST && id < SEP {
+        let f = id - FOLDER_FIRST
+        if f < s.recent_folders.len() && !is_open_folder(s, f) { s.open_next = copy_str(s.recent_folders[f]); s.request = .SwitchFolder }
+    }
     else { run_command(mut s, id) }
 }
 

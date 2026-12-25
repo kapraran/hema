@@ -28,7 +28,7 @@ pub fn main() -> u8 {
             return cli_run(cli_args)
         }
     }
-    provide { std.sys.Host, ui.WindowHost, Dwm, Win32, Shell, Con, std.tasks.PoolTasks } {
+    provide { std.sys.Host, ui.WindowHost, Dwm, Win32, Shell, Con, Frame, std.tasks.PoolTasks } {
         let args = std.os.args()
         let targets = gui_args(args)
         let inst = acquire_instance()
@@ -75,6 +75,9 @@ pub fn main() -> u8 {
         let place_saved = place
         // Turns left to paint at the restored size before the window is seen.
         let cloaked: u64 = 0
+        // The bar stands in for the title bar, and its parts that drag the window as last told.
+        let framed = false
+        let free = FreeBar {}
         // The running terminals. Each has a thread of its own in this scope.
         let live: Vec<Live> = []
         let waiting: Vec<Start> = []
@@ -100,6 +103,7 @@ pub fn main() -> u8 {
                 inited = true
                 appear_at_once(host)
                 set_icon(host)
+                framed = frame_window(host)
                 if state.settings.restore_session && load_place() is .Some(p) {
                     put_back(host, p)
                     place = p
@@ -113,6 +117,47 @@ pub fn main() -> u8 {
                 if cloaked == 0u64 { cloak(Dwm.hwnd(host), false) } else { r.wake_now() }
             }
             if inited && cloaked == 0u64 { place = place_now(Dwm.hwnd(host), place) }
+            if inited {
+                // The bar is the window's title bar: tell Windows where it can be dragged by, and
+                // show what the pointer does to the window buttons.
+                let window = Dwm.hwnd(host)
+                let mouse = frame_mouse(window)
+                let caption = Caption { on: framed && has_caption(window), hot: mouse[0u64], zoomed: Frame.is_zoomed(window) != 0i32 }
+                if caption != state.caption {
+                    let _ = r.send(mut state, ui.app.MAIN, .Framed(caption), |mut s, move msg, mut cmds| { update(mut s, move msg); perform(mut s, mut cmds, host) })
+                }
+                if mouse[1u64] != NONE {
+                    let _ = r.send(mut state, ui.app.MAIN, .NewTabIn(mouse[1u64]), |mut s, move msg, mut cmds| { update(mut s, move msg); perform(mut s, mut cmds, host) })
+                }
+                let free_now = free_spans(state)
+                if free_now != free { free = free_now; free_window(window, free) }
+                let dropped = take_dropped(window)
+                if !dropped.paths.is_empty() {
+                    let folders: Vec<bool> = []
+                    for path in dropped.paths { folders.push(is_folder(path)) }
+                    let picked = pick_dropped(dropped.paths, folders)
+                    for path in picked {
+                        if is_folder(path) {
+                            state.open_next = copy_str(path)
+                            state.request = .SwitchFolder
+                        } else {
+                            let p = local_path(state.root, path)
+                            focus_pane(mut state, drop_pane(state, dropped.x, p))
+                            state.open_next = move p
+                            state.goto_line = 0u64
+                            state.goto_col = 0u64
+                            state.open_preview = false
+                            state.request = .OpenPick
+                        }
+                        let _ = r.send(mut state, ui.app.MAIN, .Nudge, |mut s, move msg, mut cmds| { update(mut s, move msg); perform(mut s, mut cmds, host) })
+                    }
+                    if dropped.paths.len() > DROP_MAX && picked.len() == DROP_MAX {
+                        state.note = "opened the first ${DROP_MAX} of ${dropped.paths.len()} files"
+                        let _ = r.send(mut state, ui.app.MAIN, .Nudge, |mut s, move msg, mut cmds| { update(mut s, move msg); perform(mut s, mut cmds, host) })
+                    }
+                    raise_window(window)
+                }
+            }
             if inited && right_press(mut state, Dwm.hwnd(host)) is .Some(at) {
                 let _ = r.send(mut state, ui.app.MAIN, .RightClick(at[0u64], at[1u64]), |mut s, move msg, mut cmds| { update(mut s, move msg); perform(mut s, mut cmds, host) })
             }

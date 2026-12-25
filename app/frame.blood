@@ -1,0 +1,324 @@
+namespace hema
+
+// The window without a title bar of its own. The style stays the usual one, so snapping, resizing,
+// maximizing and fullscreen are Windows' own: only the caption's height is given to the editor, and
+// the empty parts of the top bar and the window buttons are reported back as if they were in it.
+//
+// `hema_frame_proc` sees every message of the window first, but does something only for the few
+// below. It has no state of its own: what it needs from the editor, and what it has to tell it,
+// are properties of the window.
+
+extern service Frame {
+    fn subclass(window: u64, hook: std.ffi.CFn<fn(u64, u32, u64, i64, u64, u64) -> i64>, id: u64, data: u64) -> i32 = "SetWindowSubclass"
+    fn unsubclass(window: u64, hook: std.ffi.CFn<fn(u64, u32, u64, i64, u64, u64) -> i64>, id: u64) -> i32 = "RemoveWindowSubclass"
+    fn pass_on(window: u64, msg: u32, w: u64, l: i64) -> i64 = "DefSubclassProc"
+    @c_symbol("hema_frame_proc")
+    fn hook() -> std.ffi.CFn<fn(u64, u32, u64, i64, u64, u64) -> i64>
+    fn set_prop(window: u64, @ptr key: [u16], value: u64) -> i32 = "SetPropW"
+    fn prop(window: u64, @ptr key: [u16]) -> u64 = "GetPropW"
+    fn drop_prop(window: u64, @ptr key: [u16]) -> u64 = "RemovePropW"
+    fn dpi(window: u64) -> u32 = "GetDpiForWindow"
+    fn metric_at(which: i32, dpi: u32) -> i32 = "GetSystemMetricsForDpi"
+    fn is_zoomed(window: u64) -> i32 = "IsZoomed"
+    fn style(window: u64, which: i32) -> i64 = "GetWindowLongPtrW"
+    fn into_client(window: u64, @ptr mut point: [i32]) -> i32 = "ScreenToClient"
+    fn client(window: u64, @ptr mut rect: [i32]) -> i32 = "GetClientRect"
+    fn place(window: u64, after: u64, x: i32, y: i32, w: i32, h: i32, flags: u32) -> i32 = "SetWindowPos"
+    fn track(mut t: TrackMouse) -> i32 = "TrackMouseEvent"
+    fn post(window: u64, msg: u32, w: u64, l: i64) -> i32 = "PostMessageW"
+    fn wake(host: u64, kind: u64, mods: u64, a: i64, b: i64) -> u64 = "blood_ui_post_event"
+    fn read_ints(@ptr mut to: [i32], from: u64, size: u64) = "RtlMoveMemory"
+    fn write_ints(to: u64, @ptr from: [i32], size: u64) = "RtlMoveMemory"
+    fn take_drops(window: u64, on: i32) = "DragAcceptFiles"
+    fn drop_name(files: u64, k: u32, @ptr mut to: [u16], room: u32) -> u32 = "DragQueryFileW"
+    fn drop_count(files: u64, k: u32, to: u64, room: u32) -> u32 = "DragQueryFileW"
+    fn drop_point(files: u64, @ptr mut point: [i32]) -> i32 = "DragQueryPoint"
+    fn drop_done(files: u64) = "DragFinish"
+}
+
+/// TRACKMOUSEEVENT.
+@repr(C) @derive(Copy)
+struct TrackMouse {
+    size: u32
+    flags: u32
+    window: u64
+    hover: u32
+}
+
+/// Width of one window button.
+const WIN_BTN: f32 = 46.0
+/// Kept free beside them however many tabs there are, to drag the window by.
+const WIN_GRIP: f32 = 24.0
+/// How far down the top edge still resizes the window.
+const EDGE_H: f32 = 5.0
+
+// What Windows calls the parts of a window (WM_NCHITTEST).
+const HIT_CLIENT: i64 = 1
+const HIT_CAPTION: i64 = 2
+const HIT_MIN: i64 = 8
+const HIT_MAX: i64 = 9
+const HIT_TOP: i64 = 12
+const HIT_CLOSE: i64 = 20
+
+const WM_NCDESTROY: u32 = 0x82
+const WM_NCCALCSIZE: u32 = 0x83
+const WM_NCHITTEST: u32 = 0x84
+const WM_NCMOUSEMOVE: u32 = 0xA0
+const WM_NCLBUTTONDOWN: u32 = 0xA1
+const WM_NCLBUTTONUP: u32 = 0xA2
+const WM_NCLBUTTONDBLCLK: u32 = 0xA3
+const WM_LBUTTONDOWN: u32 = 0x201
+const WM_DROPFILES: u32 = 0x233
+const WM_NCMOUSELEAVE: u32 = 0x2A2
+const WM_SYSCOMMAND: u32 = 0x112
+
+/// Names of the window's properties: "hml" and "hmr" are the free parts of the bar, two to a word
+/// (`pack_span`).
+const PROP_LEFT: [u16; 4] = [104u16, 109u16, 108u16, 0u16]
+const PROP_RIGHT: [u16; 4] = [104u16, 109u16, 114u16, 0u16]
+/// What the pointer is doing in the caption: the bits below.
+const PROP_MOUSE: [u16; 4] = [104u16, 109u16, 109u16, 0u16]
+/// Files that were dropped and not opened yet.
+const PROP_DROP: [u16; 4] = [104u16, 109u16, 100u16, 0u16]
+
+/// In `PROP_MOUSE`: the button under the pointer, the one held down (shifted by 8), that the last
+/// press was on free space, and a double click there with the span it was in (shifted by 18).
+const MOUSE_PRESSED: u64 = 256
+const MOUSE_FREE: u64 = 65536
+const MOUSE_TWICE: u64 = 131072
+const MOUSE_SPAN: u64 = 262144
+
+/// The empty stretches of the bar, in points: beside the folder's name, then after each pane's tabs.
+@derive(Copy, Eq) pub struct FreeBar {
+    left: u64 = 0
+    right: u64 = 0
+}
+
+fn pack_span(from: f32, to: f32) -> u64 {
+    if to <= from { return 0u64 }
+    std.f32.max(from, 0.0).to_u64() | (std.f32.min(to, 65535.0).to_u64() << 16u64)
+}
+
+/// Which free stretch `x` is in: 0 the left one, 1 to 3 a pane's, `NONE` none.
+fn free_at(b: FreeBar, x: f32) -> u64 {
+    if x < 0.0 { return NONE }
+    let at = x.to_u64()
+    for k in 0..4u64 {
+        let v = (if k < 2u64 { b.left } else { b.right }) >> (k % 2u64 * 32u64)
+        let from = v & 65535u64
+        let to = (v >> 16u64) & 65535u64
+        if at >= from && at < to { return k }
+    }
+    NONE
+}
+
+/// The part of the window at a point of a bar `wide`, given in points.
+fn bar_hit(b: FreeBar, x: f32, y: f32, wide: f32) -> i64 {
+    if y >= TAB_H || x < 0.0 || x >= wide { return HIT_CLIENT }
+    if x >= wide - WIN_BTN { return HIT_CLOSE }
+    if x >= wide - 2.0 * WIN_BTN { return HIT_MAX }
+    if x >= wide - 3.0 * WIN_BTN { return HIT_MIN }
+    if free_at(b, x) != NONE { HIT_CAPTION } else { HIT_CLIENT }
+}
+
+/// The two halves of an LPARAM: a point, which can be left of or above the main screen.
+fn point_of(l: i64) -> [i32; 2] {
+    let x = l & 65535i64
+    let y = (l >> 16i64) & 65535i64
+    [(if x > 32767i64 { x - 65536i64 } else { x }).to_i32(), (if y > 32767i64 { y - 65536i64 } else { y }).to_i32()]
+}
+
+/// Fullscreen has no caption, and nothing here applies.
+fn has_caption(window: u64) -> bool needs { Frame } { (Frame.style(window, GWL_STYLE) & WS_CAPTION) == WS_CAPTION }
+
+fn scale_of(window: u64) -> f32 needs { Frame } { std.f32.max(Frame.dpi(window).to_f32() / 96.0, 0.5) }
+
+fn free_bar(window: u64) -> FreeBar needs { Frame } {
+    FreeBar { left: Frame.prop(window, PROP_LEFT[..]), right: Frame.prop(window, PROP_RIGHT[..]) }
+}
+
+/// Remember `now`, and have the editor look when what it shows depends on it.
+fn note_mouse(window: u64, host: u64, was: u64, now: u64) needs { Frame } {
+    if was == now { return }
+    let _ = Frame.set_prop(window, PROP_MOUSE[..], now)
+    if (was & 255u64) != (now & 255u64) || (now & MOUSE_TWICE) != 0u64 { let _ = Frame.wake(host, EV_TERM, 0u64, 0i64, 0i64) }
+}
+
+fn is_button(hit: u64) -> bool { hit == 8u64 || hit == 9u64 || hit == 20u64 }
+
+@c_fn("hema_frame_proc")
+pub fn frame_proc(window: u64, msg: u32, w: u64, l: i64, id: u64, host: u64) -> i64 needs { Frame } {
+    match msg {
+        WM_NCHITTEST => {
+            let hit = Frame.pass_on(window, msg, w, l)
+            if hit != HIT_CLIENT || !has_caption(window) { return hit }
+            let at = point_of(l)
+            let _ = Frame.into_client(window, mut at[..])
+            let scale = scale_of(window)
+            let y = at[1u64].to_f32() / scale
+            if y < EDGE_H && Frame.is_zoomed(window) == 0i32 { return HIT_TOP }
+            if y >= TAB_H { return hit }
+            let rect: [i32; 4] = [0i32; 4]
+            let _ = Frame.client(window, mut rect[..])
+            return bar_hit(free_bar(window), at[0u64].to_f32() / scale, y, rect[2u64].to_f32() / scale)
+        }
+        WM_NCCALCSIZE => {
+            if w == 0u64 || l == 0i64 || !has_caption(window) { return Frame.pass_on(window, msg, w, l) }
+            let was: [i32; 2] = [0i32; 2]
+            Frame.read_ints(mut was[..], l.to_u64(), 8u64)
+            let r = Frame.pass_on(window, msg, w, l)
+            let now: [i32; 2] = [0i32; 2]
+            Frame.read_ints(mut now[..], l.to_u64(), 8u64)
+            // Maximized, the border hangs over the edges of the screen.
+            let over = if Frame.is_zoomed(window) != 0i32 {
+                let dpi = Frame.dpi(window)
+                Frame.metric_at(33i32, dpi) + Frame.metric_at(92i32, dpi)
+            } else { 0i32 }
+            now[1u64] = was[1u64] + over
+            Frame.write_ints(l.to_u64(), now[..], 8u64)
+            return r
+        }
+        WM_NCMOUSEMOVE => {
+            let was = Frame.prop(window, PROP_MOUSE[..])
+            let hot = if is_button(w) { w } else { 0u64 }
+            if hot != 0u64 && (was & 255u64) == 0u64 {
+                // TME_LEAVE | TME_NONCLIENT
+                let t = TrackMouse { size: 24u32, flags: 18u32, window, hover: 0u32 }
+                let _ = Frame.track(mut t)
+            }
+            note_mouse(window, host, was, (was & ~255u64) | hot)
+            // Windows would draw a button of its own.
+            if hot != 0u64 { return 0i64 }
+        }
+        WM_NCMOUSELEAVE => {
+            let was = Frame.prop(window, PROP_MOUSE[..])
+            note_mouse(window, host, was, was & ~65535u64)
+        }
+        WM_NCLBUTTONDOWN | WM_NCLBUTTONDBLCLK => {
+            let was = Frame.prop(window, PROP_MOUSE[..])
+            let base = was & ~(65280u64 | MOUSE_FREE)
+            if is_button(w) {
+                note_mouse(window, host, was, base | (w * MOUSE_PRESSED))
+                return 0i64
+            }
+            if w == HIT_CAPTION.to_u64() && has_caption(window) {
+                if msg == WM_NCLBUTTONDBLCLK {
+                    let at = point_of(l)
+                    let _ = Frame.into_client(window, mut at[..])
+                    let span = free_at(free_bar(window), at[0u64].to_f32() / scale_of(window))
+                    // After the tabs a double click is a new file; elsewhere it maximizes, as in any
+                    // title bar. The first press has to have been on free space too: closing the
+                    // last tab puts that space under the pointer.
+                    if span != 0u64 {
+                        let again = (was & MOUSE_FREE) != 0u64 && span != NONE
+                        note_mouse(window, host, was, if again { base | MOUSE_TWICE | ((span - 1u64) * MOUSE_SPAN) } else { base | MOUSE_FREE })
+                        return 0i64
+                    }
+                }
+                note_mouse(window, host, was, base | MOUSE_FREE)
+            }
+        }
+        WM_LBUTTONDOWN => {
+            let was = Frame.prop(window, PROP_MOUSE[..])
+            note_mouse(window, host, was, was & ~(65280u64 | MOUSE_FREE))
+        }
+        WM_NCLBUTTONUP => {
+            let was = Frame.prop(window, PROP_MOUSE[..])
+            let held = (was / MOUSE_PRESSED) & 255u64
+            note_mouse(window, host, was, was & ~65280u64)
+            if is_button(w) {
+                if held == w {
+                    let what = if w == 8u64 { 0xF020u64 } else if w == 20u64 { 0xF060u64 } else if Frame.is_zoomed(window) != 0i32 { 0xF120u64 } else { 0xF030u64 }
+                    let _ = Frame.post(window, WM_SYSCOMMAND, what, 0i64)
+                }
+                return 0i64
+            }
+        }
+        WM_DROPFILES => {
+            let before = Frame.prop(window, PROP_DROP[..])
+            if before != 0u64 { Frame.drop_done(before) }
+            let _ = Frame.set_prop(window, PROP_DROP[..], w)
+            let _ = Frame.wake(host, EV_TERM, 0u64, 0i64, 0i64)
+            return 0i64
+        }
+        WM_NCDESTROY => {
+            for key in [PROP_LEFT, PROP_RIGHT, PROP_MOUSE, PROP_DROP] { let _ = Frame.drop_prop(window, key[..]) }
+            let _ = Frame.unsubclass(window, Frame.hook(), id)
+        }
+        _ => {}
+    }
+    Frame.pass_on(window, msg, w, l)
+}
+
+/// Take over the caption of the still hidden window, and let files be dropped on it.
+fn frame_window(host: u64) -> bool needs { Dwm, Frame } {
+    let window = Dwm.hwnd(host)
+    if window == 0u64 || Frame.subclass(window, Frame.hook(), 1u64, host) == 0i32 { return false }
+    Frame.take_drops(window, 1i32)
+    // Not moved, sized or raised, only measured again: SWP_FRAMECHANGED and friends.
+    let _ = Frame.place(window, 0u64, 0i32, 0i32, 0i32, 0i32, 0x37u32)
+    true
+}
+
+/// Tell the hook which parts of the bar are free.
+fn free_window(window: u64, b: FreeBar) needs { Frame } {
+    let _ = Frame.set_prop(window, PROP_LEFT[..], b.left)
+    let _ = Frame.set_prop(window, PROP_RIGHT[..], b.right)
+}
+
+/// The window button under the pointer (0 for none), and the pane whose empty bar was double
+/// clicked since the last look, or `NONE`.
+fn frame_mouse(window: u64) -> [u64; 2] needs { Frame } {
+    let m = Frame.prop(window, PROP_MOUSE[..])
+    if (m & MOUSE_TWICE) == 0u64 { return [m & 255u64, NONE] }
+    let _ = Frame.set_prop(window, PROP_MOUSE[..], m & (MOUSE_TWICE - 1u64))
+    [m & 255u64, (m / MOUSE_SPAN) & 3u64]
+}
+
+// ---- dropped files ----------------------------------------------------------
+
+/// More than this at once is taken for a slip.
+const DROP_MAX: u64 = 50
+
+struct Dropped {
+    paths: Vec<str> = []
+    /// Where, in points.
+    x: f32 = 0.0
+}
+
+/// What was dropped on the window since the last look.
+fn take_dropped(window: u64) -> Dropped needs { Frame } {
+    let out = Dropped {}
+    let files = Frame.prop(window, PROP_DROP[..])
+    if files == 0u64 { return out }
+    let _ = Frame.drop_prop(window, PROP_DROP[..])
+    let at: [i32; 2] = [0i32; 2]
+    let _ = Frame.drop_point(files, mut at[..])
+    out.x = at[0u64].to_f32() / scale_of(window)
+    let count = Frame.drop_count(files, 0xFFFFFFFFu32, 0u64, 0u32)
+    for k in 0..count {
+        let size = Frame.drop_count(files, k, 0u64, 0u32) + 1u32
+        let buf = Vec.filled<u16>(size.to_u64(), 0u16)
+        let got = Frame.drop_name(files, k, mut buf[..], size)
+        if got > 0u32 { out.paths.push(slashes(std.utf16.utf16_to_utf8_lossy(buf[0u64..got.to_u64()]))) }
+    }
+    Frame.drop_done(files)
+    out
+}
+
+/// What to open of what was dropped: the files, or a folder when there is nothing else.
+fn pick_dropped(paths: Vec<str>, folders: Vec<bool>) -> Vec<str> {
+    let out: Vec<str> = []
+    for k in 0..paths.len() { if !folders[k] && out.len() < DROP_MAX { out.push(copy_str(paths[k])) } }
+    if out.is_empty() && !paths.is_empty() { out.push(copy_str(paths[0u64])) }
+    out
+}
+
+/// The pane to open a file dropped at `x` in: the one that shows it already, or the one there.
+fn drop_pane(s: State, x: f32, path: str) -> u64 {
+    for p in 0..s.panes.len() {
+        for t in s.panes[p].tabs { if t < s.docs.len() && s.docs[t].path == path { return p } }
+    }
+    if s.panes.len() < 2u64 || x < side_w(s) { return s.pane }
+    std.num.min(((x - side_w(s)) / (pane_w(s) + 1.0)).to_u64(), s.panes.len() - 1u64)
+}

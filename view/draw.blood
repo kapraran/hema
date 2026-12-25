@@ -16,20 +16,19 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
     let area = v.style(ui.Style { bg: .Some(ink(th.bg)), clip_children: true })
     let height = body_h(s)
     let width = s.w
-    let tabs_left = tabs_x(s)
-    let tabs = top_strip(s)
-    let tab_wide = tabs.wide
-    let tab_first = tabs.first
+    let tops = top_map(s)
+    let titles_left = block_w(s)
+    let side_now = side_w(s)
+    let side_least = side_fit(s, 0.0)
+    let side_most_wide = side_fit(s, SIDE_MAX)
+    let side_sizing = s.side_sizing
+    let side_off = s.side_off
     let blank = s.docs[n].blank
     let unopened = s.docs[n].unopened.len() > 0u64
     // Nothing to click in: no text, or a viewer that shows no caret.
     let readonly = is_readonly_doc(s.docs[n]) || s.docs[n].view_mode != .Source
     let scroll_speed = s.settings.scroll_speed
-    let bare = s.panes.len() > 1u64 || (blank && s.docs.len() == 1u64)
-    let open_tabs: u64 = if bare { 0u64 } else { tabs.shown }
-    let more_tabs = tabs.more && !bare
-    // Split panes have tab bars of their own.
-    let top_tabs = s.panes.len() <= 1u64
+    let folders = folder_count(s)
     let marks = status_marks(mut v, s, width)
     let top = s.docs[n].top
     let left = s.docs[n].left
@@ -73,23 +72,17 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
     v.stack("frame", ui.Box { h: .Fill }) { mut v =>
     v.col("root", ui.Box { h: .Fill, style: root }) { mut v =>
         v.stack("top", ui.Box { h: .Fixed(TAB_H), style: chrome }) { mut v =>
-            v.col("tabs", ui.Box { h: .Fill }) { mut v => paint_top(mut v, s) }
+            v.col("tabs", ui.Box { h: .Fill }) { mut v => paint_top(mut v, s, tops, th) }
             v.on_input(|move ev| {
-                let on_button = ev.x < MENU_BTN
-                // Counted from the first tab in view.
-                let slot = if ev.x < tabs_left { NONE } else { ((ev.x - tabs_left) / tab_wide).to_u64() }
-                let on_tab = slot < open_tabs
-                let t = if on_tab { tab_first + slot } else { NONE }
-                let on_more = more_tabs && slot != NONE && !on_tab
-                let on_close = on_tab && ev.x - tabs_left - slot.to_f32() * tab_wide > tab_wide - TAB_CLOSE
                 match ev.kind {
-                    .Down { clicks, .. } => {
-                        if on_button { .Send(.ShowMenu(.Bar(0u64))) }
-                        else if on_more { .Send(.TabPage(0u64)) }
-                        else if top_tabs && slot != NONE && !on_tab { .Send(.TabSpace(0u64, clicks)) }
-                        else if !on_tab { .Take }
-                        else if on_close { .Send(.CloseTab(t)) }
-                        else { .Send(.TabPress(t, ev.x, ev.y)) }
+                    .Down { clicks, .. } => match top_zone(tops, ev.x) {
+                        .Title(_) => .Send(.ShowMenu(.Bar(0u64)))
+                        .Folder => .Send(.ShowMenu(.Folders(folders)))
+                        .SideToggle => .Send(.Run(0u64))
+                        .Tab(p, k) => .Send(.TabPress(p, k, ev.x, ev.y))
+                        .TabClose(p, k) => .Send(.CloseTab(p, k))
+                        .More(p) => .Send(.TabPage(p))
+                        _ => { let p = top_pane(tops, ev.x); if p == NONE { .Take } else { .Send(.TabSpace(p, clicks)) } }
                     }
                     .Up { .. } => if held { .Send(.Release) } else { .Pass }
                     .Cancel => if held { .Send(.DragOff) } else { .Pass }
@@ -100,37 +93,46 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                         }
                         // Press and slide: the bar still holds the pointer.
                         if menu is .Bar(o) {
-                            let to = title_at(ev.x)
+                            let to = title_at(titles_left, ev.x)
                             if to != NONE && to != o { .Send(.ShowMenu(.Bar(to))) } else { .Take }
                         } else {
-                            let z: Zone = if on_button { .Title(0u64) } else if on_close { .TabClose(t) } else if on_tab { .Tab(t) } else if on_more { .More } else { .Nowhere }
+                            let z = top_zone(tops, ev.x)
                             if z != zone { .Send(.Over(z)) } else { .Pass }
                         }
                     }
                     .Leave => if zone != .Nowhere { .Send(.Over(.Nowhere)) } else { .Pass }
-                    .Wheel { dy, .. } => if more_tabs && dy != 0.0 { .Send(.TabWheel(0u64, dy > 0.0)) } else { .Pass }
+                    .Wheel { dy, .. } => {
+                        let p = top_pane(tops, ev.x)
+                        if p != NONE && tops.bars[p].more && dy != 0.0 { .Send(.TabWheel(p, dy > 0.0)) } else { .Pass }
+                    }
                     _ => .Pass
                 }
             })
         }
         v.row("body", ui.Box { h: .Fixed(height) }) { mut v =>
             if s.side {
-                v.col("side", ui.Box { w: .Fixed(SIDE_W), h: .Fill, style: chrome }) { mut v => paint_side(mut v, s, height) }
+                v.col("side", ui.Box { w: .Fixed(side_now), h: .Fill, style: chrome }) { mut v => paint_side(mut v, s, height) }
                 v.on_input(|move ev| {
                     let y = ev.y
-                    let on_sbar = side_scroll && ev.x >= SIDE_W - 10.0
+                    let on_edge = ev.x >= side_now - SIDE_GRIP
+                    let on_sbar = side_scroll && !on_edge && ev.x >= side_now - SIDE_GRIP - 10.0
                     let row = (std.f32.max(y - SIDE_HEAD + side_top, 0.0) / SIDE_ROW).to_u64()
                     match ev.kind {
-                        .Down { clicks, .. } => if on_sbar { .Send(.SideBarDown(y)) } else if y < SIDE_HEAD { .Pass } else { .Send(.Side(row, clicks)) }
+                        .Down { clicks, .. } => if on_edge { .Send(.SideEdgeDown(side_now - ev.x, clicks)) } else if on_sbar { .Send(.SideBarDown(y)) } else if y < SIDE_HEAD { .Pass } else { .Send(.Side(row, clicks)) }
                         .Move => {
-                            if side_grab { .Send(.SideBarDrag(y)) }
+                            if side_sizing {
+                                // A frame only for a new width.
+                                let to = std.f32.round(std.f32.max(std.f32.min(ev.x + side_off, side_most_wide), side_least))
+                                if to != side_now { .Send(.SideSize(to)) } else { .Take }
+                            }
+                            else if side_grab { .Send(.SideBarDrag(y)) }
                             else {
-                                let z: Zone = if on_sbar { .SideBar } else if y >= SIDE_HEAD && row < side_rows { .Side(row) } else { .Nowhere }
+                                let z: Zone = if on_edge { .SideEdge } else if on_sbar { .SideBar } else if y >= SIDE_HEAD && row < side_rows { .Side(row) } else { .Nowhere }
                                 if z != zone { .Send(.Over(z)) } else { .Pass }
                             }
                         }
                         .Leave => if zone != .Nowhere { .Send(.Over(.Nowhere)) } else { .Pass }
-                        .Up { .. } | .Cancel => if side_grab { .Send(.Release) } else { .Pass }
+                        .Up { .. } | .Cancel => if side_grab || side_sizing { .Send(.Release) } else { .Pass }
                         .Wheel { dy, precise, .. } => .Send(.SideWheel(wheel(dy, precise, scroll_speed)))
                         _ => .Pass
                     }
@@ -143,10 +145,6 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
             let ptops: [f32; 3] = [0.0, 0.0, 0.0]
             let plefts: [u64; 3] = [0u64, 0u64, 0u64]
             let pguts: [f32; 3] = [gut, gut, gut]
-            let pt_first: [u64; 3] = [0u64, 0u64, 0u64]
-            let pt_shown: [u64; 3] = [0u64, 0u64, 0u64]
-            let pt_wide: [f32; 3] = [TAB_W, TAB_W, TAB_W]
-            let pt_more: [bool; 3] = [false, false, false]
             let bars: [bool; 3] = [split_n <= 1u64 && has_bar(s, n), false, false]
             if split_n > 1u64 {
                 let pi: u64 = 0
@@ -156,11 +154,6 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                     bars[pi] = has_bar(s, pd)
                     plefts[pi] = if pi == active_pane { s.docs[n].left } else { s.panes[pi].left }
                     pguts[pi] = gutter_for(s, pd)
-                    let pst = pane_strip(s, pi)
-                    pt_first[pi] = pst.first
-                    pt_shown[pi] = pst.shown
-                    pt_wide[pi] = pst.wide
-                    pt_more[pi] = pst.more
                     pi += 1u64
                 }
             }
@@ -184,13 +177,9 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                             let ptop = ptops[pk]
                             let pleft = plefts[pk]
                             let pdoc = if is_act { n } else { pane_doc(s, pk) }
-                            v.col("pane_${pk}", ui.Box { w: .Fixed(pw), h: .Fill, style: area }) { mut v =>
-                                v.col("ptabs_${pk}", ui.Box { h: .Fixed(PANE_TAB_H), style: chrome }) { mut v =>
-                                    paint_pane_tabs(mut v, s, pk, pw, is_act)
-                                }
-                                v.col("pcode_${pk}", ui.Box { h: .Fill, style: area }) { mut v =>
-                                    paint_code_pane(mut v, s, pdoc, ptop, pleft, pw, is_act, cw)
-                                }
+                            let wide = if pk + 1u64 == split_n { std.f32.max(code_w(s) - pk.to_f32() * (pw + 1.0), pw) } else { pw }
+                            v.col("pane_${pk}", ui.Box { w: .Fixed(wide), h: .Fill, style: area }) { mut v =>
+                                paint_code_pane(mut v, s, pdoc, ptop, pleft, wide, is_act, cw)
                             }
                             pk += 1u64
                         }
@@ -203,12 +192,10 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                 let y = ev.y
                 let hit_pane: u64 = if split_n <= 1u64 { 0u64 } else { std.num.min((std.f32.max(x, 0.0) / (pw + 1.0)).to_u64(), split_n - 1u64) }
                 let px = if split_n <= 1u64 { x } else { x - hit_pane.to_f32() * (pw + 1.0) }
-                let on_ptab = split_n > 1u64 && y >= 0.0 && y < PANE_TAB_H
-                let py = if split_n > 1u64 { std.f32.max(y - PANE_TAB_H, 0.0) } else { y }
                 let p_top = if split_n > 1u64 && hit_pane < 3u64 { ptops[hit_pane] } else { top }
                 let p_left = if split_n > 1u64 && hit_pane < 3u64 { plefts[hit_pane] } else { left }
                 let p_gut = if split_n > 1u64 && hit_pane < 3u64 { pguts[hit_pane] } else { gut }
-                let line = (std.f32.max(py + p_top, 0.0) / lh).to_u64()
+                let line = (std.f32.max(y + p_top, 0.0) / lh).to_u64()
                 let col = (std.f32.max(px - p_gut, 0.0) / cw + 0.5).to_u64() + p_left
                 let on_panel = palette && x >= pal_left_in && x < pal_left_in + pal_wide && y >= 0.0 && y < PAL_Y + pal_tall
                 let down = y - PAL_Y - PAL_HEAD
@@ -216,19 +203,17 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                 let row = first_row + (std.f32.max(down, 0.0) / PAL_ROW).to_u64()
                 let flag = if on_panel && y >= PAL_Y && y < PAL_Y + PAL_BOX { flag_at(pal_wide, flags, x - pal_left_in) } else { NONE }
                 let greet = if blank && split_n <= 1u64 { hello_at(x - hello_x, y - hello_y) } else { NONE }
-                let unop_hit = if unopened && !on_ptab && !on_panel && (split_n <= 1u64 || hit_pane == active_pane) { unopened_at(px - unop_x, py - unop_y) } else { NONE }
-                let on_bar = hit_pane < 3u64 && bars[hit_pane] && px >= pw - BAR_W && !on_ptab && !on_panel
-                let in_term = hit_pane < 3u64 && terms[hit_pane] && !on_ptab
-                let t_row = (std.f32.max(py - TERM_PAD, 0.0) / tlh).to_u64()
+                let unop_hit = if unopened && !on_panel && (split_n <= 1u64 || hit_pane == active_pane) { unopened_at(px - unop_x, y - unop_y) } else { NONE }
+                let on_bar = hit_pane < 3u64 && bars[hit_pane] && px >= pw - BAR_W && !on_panel
+                let in_term = hit_pane < 3u64 && terms[hit_pane]
+                let t_row = (std.f32.max(y - TERM_PAD, 0.0) / tlh).to_u64()
                 let t_col = (std.f32.max(px - TERM_PAD, 0.0) / cw).to_u64()
                 match ev.kind {
                     .Down { clicks, .. } => {
                         if on_row { .Send(.Pick(row)) }
                         else if flag != NONE { .Send(.FindFlag(flag)) }
                         else if on_panel { .Take }
-                        else if on_ptab && hit_pane < 3u64 && !pt_more[hit_pane] && px >= pt_shown[hit_pane].to_f32() * pt_wide[hit_pane] { .Send(.TabSpace(hit_pane, clicks)) }
-                        else if on_ptab { .Send(.PaneTabHit(hit_pane, px, y + TAB_H)) }
-                        else if on_bar { .Send(.BarDown(hit_pane, py)) }
+                        else if on_bar { .Send(.BarDown(hit_pane, y)) }
                         else if in_term { .Send(.TermDown(hit_pane, t_row, t_col, ev.mods.shift, clicks)) }
                         else if greet != NONE { .Send(.Run(HELLO[greet])) }
                         // Beside the welcome screen's rows, a double click starts an untitled file.
@@ -247,19 +232,10 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                             let d = drop_at(drops, x + drops.side, y + TAB_H)
                             if d != drops.drop { .Send(.TabOver(d)) } else { .Take }
                         }
-                        else if bar_grab { .Send(.BarDrag(py)) }
+                        else if bar_grab { .Send(.BarDrag(y)) }
                         else if dragging { .Send(if on_term { .TermDrag(t_row, t_col) } else { .Drag(line, col) }) }
                         else {
                             let z: Zone = if on_row { .Row } else if flag != NONE { .Flag(flag) } else if on_panel { .Panel }
-                                else if on_ptab && hit_pane < 3u64 {
-                                    let pslot = (std.f32.max(px, 0.0) / pt_wide[hit_pane]).to_u64()
-                                    if pslot < pt_shown[hit_pane] {
-                                        let pt = pt_first[hit_pane] + pslot
-                                        if px - pslot.to_f32() * pt_wide[hit_pane] > pt_wide[hit_pane] - PANE_TAB_CLOSE { .PaneTabClose(hit_pane, pt) } else { .PaneTab(hit_pane, pt) }
-                                    }
-                                    else if pt_more[hit_pane] { .PaneMore(hit_pane) }
-                                    else { .Nowhere }
-                                }
                                 else if greet != NONE { .Hello(greet) } else if unop_hit != NONE { .Unopened(unop_hit) }
                                 else if in_term && !on_bar { .Code }
                                 else if on_bar || blank || readonly { .Nowhere } else if px < p_gut { .Gutter } else { .Code }
@@ -273,7 +249,6 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                     .Cancel => .Send(if held { .DragOff } else { .Release })
                     .Wheel { dx, dy, precise, .. } => {
                         if on_panel { if dy != 0.0 { .Send(.PalWheel(dy > 0.0)) } else { .Take } }
-                        else if on_ptab { if dy != 0.0 { .Send(.TabWheel(hit_pane, dy > 0.0)) } else { .Take } }
                         else if in_term && !ev.mods.cmd { if dy != 0.0 { .Send(.TermWheel(hit_pane, wheel(dy, precise, scroll_speed), t_row, t_col)) } else { .Take } }
                         else if ev.mods.shift && !ev.mods.cmd { .Send(.HScroll(if dy != 0.0 { dy } else { dx })) }
                         else if std.f32.abs(dx) > std.f32.abs(dy) { .Send(.HScroll(dx)) }
@@ -361,7 +336,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
             let x = ev.x
             let y = ev.y
             let k = entry_under(menu, mut_x, mut_y, x, y)
-            let t = if y < TAB_H && menu is .Bar(_) { title_at(x) } else { NONE }
+            let t = if y < TAB_H && menu is .Bar(_) { title_at(titles_left, x) } else { NONE }
             match ev.kind {
                 .Down { .. } => {
                     if k < count { .Send(.MenuPick(k)) }

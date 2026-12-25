@@ -53,7 +53,7 @@ fn across(s: State, p: u64, at: f32) -> f32 { side_w(s) + p.to_f32() * (pane_w(s
 
 test "tabs are dragged along the top bar, and a click or a small slip moves nothing" {
     let s = four_tabs()
-    let w = top_strip(s).wide
+    let w = bar(s, 0u64).ends[0u64]
     drag_tab(mut s, SIDE_W + 20.0, 20.0, SIDE_W + w * 2.0 + 10.0, 20.0)
     assert layout_of(s) == "ba*cd"
     drag_tab(mut s, SIDE_W + w * 3.0 + 20.0, 20.0, SIDE_W + 5.0, 20.0)
@@ -67,12 +67,12 @@ test "tabs are dragged along the top bar, and a click or a small slip moves noth
 
 test "a tab dragged to a side of the editor opens a pane there, and the others stay in view" {
     let s = four_tabs()
-    let w = top_strip(s).wide
+    let w = bar(s, 0u64).ends[0u64]
     // "d" was shown, so it still is on the left.
     drag_tab(mut s, SIDE_W + w + 20.0, 20.0, 1100.0, 400.0)
     assert layout_of(s) == "acd*|>b*"
     // The middle of the other pane moves it there; the emptied pane goes and the order stays.
-    drag_tab(mut s, across(s, 1u64, 0.0) + 20.0, TAB_H + 10.0, across(s, 0u64, 0.5), 400.0)
+    drag_tab(mut s, across(s, 1u64, 0.0) + 20.0, 20.0, across(s, 0u64, 0.5), 400.0)
     assert layout_of(s) == "acdb*"
     drag_tab(mut s, SIDE_W + 20.0, 20.0, SIDE_W + 30.0, 400.0)
     assert layout_of(s) == ">a*|cdb*"
@@ -82,22 +82,22 @@ test "tabs are dragged between panes to a place in the strip, and into a third p
     let s = four_tabs()
     drag_tab(mut s, SIDE_W + 20.0, 20.0, 1100.0, 400.0)
     assert layout_of(s) == "bcd*|>a*"
-    let w = pane_strip(s, 0u64).wide
-    drag_tab(mut s, across(s, 0u64, 0.0) + w + 10.0, TAB_H + 10.0, across(s, 1u64, 0.0) + 5.0, TAB_H + 10.0)
+    let w = bar(s, 0u64).ends[0u64]
+    drag_tab(mut s, across(s, 0u64, 0.0) + w + 10.0, 20.0, across(s, 1u64, 0.0) + 5.0, 20.0)
     assert layout_of(s) == "bd*|>c*a"
     // Between the two: the inner side of the first pane.
-    drag_tab(mut s, across(s, 1u64, 0.0) + 10.0, TAB_H + 10.0, across(s, 0u64, 0.9), 400.0)
+    drag_tab(mut s, across(s, 1u64, 0.0) + 10.0, 20.0, across(s, 0u64, 0.9), 400.0)
     assert layout_of(s) == "bd*|>c*|a*"
     // With three panes a tab that has company only moves; a lone one takes its pane along.
-    drag_tab(mut s, across(s, 0u64, 0.0) + 10.0, TAB_H + 10.0, across(s, 2u64, 0.9), 400.0)
+    drag_tab(mut s, across(s, 0u64, 0.0) + 10.0, 20.0, across(s, 2u64, 0.9), 400.0)
     assert layout_of(s) == "d*|c*|>ab*"
-    drag_tab(mut s, across(s, 0u64, 0.0) + 10.0, TAB_H + 10.0, across(s, 2u64, 0.9), 400.0)
+    drag_tab(mut s, across(s, 0u64, 0.0) + 10.0, 20.0, across(s, 2u64, 0.9), 400.0)
     assert layout_of(s) == "c*|ab*|>d*"
 }
 
 test "the only tab can be split, and letting go outside or pressing Escape leaves tabs alone" {
     let s = four_tabs()
-    update(mut s, .TabPress(1u64, 300.0, 20.0))
+    update(mut s, .TabPress(0u64, 1u64, 300.0, 20.0))
     update(mut s, .TabOver(.Side(1u64)))
     assert drop_span(s)[1u64] > 0.0
     update(mut s, .Key(ui.KeyIn.Escape, ui.Mods {}))
@@ -120,7 +120,7 @@ test "each pane keeps its own scroll place when a tab leaves" {
     update(mut s, .Window(1200.0, 760.0))
     s.docs[0u64].top = 100.0
     s.docs[1u64].top = 700.0
-    update(mut s, .TabPress(1u64, 0.0, 0.0))
+    update(mut s, .TabPress(0u64, 1u64, 0.0, 0.0))
     update(mut s, .TabOver(.Side(1u64)))
     update(mut s, .Release)
     assert layout_of(s) == "a*|>b*"
@@ -129,7 +129,7 @@ test "each pane keeps its own scroll place when a tab leaves" {
 
 test "pointer moves that change nothing draw nothing" {
     let s = four_tabs()
-    update(mut s, .TabPress(0u64, SIDE_W + 20.0, 20.0))
+    update(mut s, .TabPress(0u64, 0u64, SIDE_W + 20.0, 20.0))
     let m = drop_map(s)
     let first = drop_at(m, 1000.0, 300.0)
     assert first == .Side(1u64)

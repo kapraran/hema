@@ -56,7 +56,7 @@ Every file is `namespace hema`; folders are only for people. `*_tests.blood` sit
 | Where | What |
 |---|---|
 | `main.blood` | `main`, the window loop, the window title |
-| `app/` | `state` (State, Msg, sizes), `update` (the only place messages change state), `keys`, `tabs` (and discard confirmation), `panes`, `drag` (dragging tabs), `palette`, `scroll`, `layout` (geometry, word wrap), `settings` (`.hema.json`, applying `.editorconfig` to tabs), `files` (`load_start`; `perform`: disk, clipboard, window), `session`, `disk` (tabs follow their files), `folder` (open folder, tree), `browse` (Open/Save As picker), `choose` (status bar pickers), `menu`, `term` (terminal tabs), `console` (the shell behind one, and its thread), `watch` (Win32: folder watch, right button, Explorer), `snap` (no fade-in, title bar colours, window icon) |
+| `app/` | `state` (State, Msg, sizes), `update` (the only place messages change state), `keys`, `tabs` (and discard confirmation), `panes`, `drag` (dragging tabs), `palette`, `scroll`, `layout` (geometry, word wrap), `settings` (`.hema.json`, applying `.editorconfig` to tabs), `files` (`load_start`; `perform`: disk, clipboard, window), `session`, `disk` (tabs follow their files), `folder` (open folder, tree), `browse` (Open/Save As picker), `choose` (status bar pickers), `menu`, `term` (terminal tabs), `console` (the shell behind one, and its thread), `watch` (Win32: folder watch, right button, Explorer), `snap` (no fade-in, title bar colours, window icon), `frame` (the window without a title bar: dragging, window buttons, dropped files) |
 | `editor/` | `doc` (text, line index, lex checkpoints), `edit`, `cursors`, `editorconfig` (rules, globs, found indentation, tidying on save), `find`, `symbols`, `complete` |
 | `cli/` | `cli` (headless dispatcher), `hash` (2-char base32 FNV-1a hashlines, workspace walker), `outline` (`outline`, token-budgeted `map`), `read` (batch symbol/range hashline reader), `find` (lexer-aware SIMD search), `edit` (hash-anchored atomic single/batch patches) |
 | `lang/` | `highlight` (Lang, lex_line, Go and Markdown), `scanners` (other languages) |
@@ -73,9 +73,16 @@ Every file is `namespace hema`; folders are only for people. `*_tests.blood` sit
   for matches and `paired` for brackets, in `view/theme`) are mixed from
   each scheme's own background and text. Don't add chrome colours per scheme, or fixed reds: the accent is for the caret,
   unsaved work, matches and (mixed down) the outline of the active tab; solid red (`ALARM_RED`) is for warnings only.
-- One 38 px top bar holds the menu button, the folder name and the tabs. The menu titles take its place while a menu is open.
-- Tabs never get narrower than `TAB_MIN`: the strip scrolls (wheel, or the "+N" button). `Strip` in `app/layout` is worked
-  out from the current tab, `first` and `seen`, for clicks and paint alike; `settle_tabs` stores it after each message.
+  Two exceptions: the α icon that opens the menu, and the window's close button under the pointer.
+- One 38 px top bar is the title bar too. Over the sidebar: the icon, the folder's name (recent folders) and the button
+  that hides the sidebar. Over each pane: that pane's tabs, so a split adds no second row. At the end: the window
+  buttons. The menu titles take the tabs' place while a menu is open.
+- Tabs are as wide as their names (`tab_natural`, `TAB_LEAST` to `TAB_W`). When they don't fit the longest give way
+  first, down to `TAB_MIN`; past that the strip scrolls (wheel, or the "+N" button). `bar` in `app/layout` works out
+  a pane's `Strip` from the current tab, `first` and `seen`, for clicks and paint alike; `settle_tabs` stores it after
+  each message. Widths come from letter widths, since `update` has no renderer to ask.
+- The sidebar is `side_wide` (`ui.sidebarWidth`), dragged by its edge and clamped by `side_fit`. Terminals are refitted
+  and the setting is written once, on release.
 - The minimap marks matches with a plain scan of the lines it shows. Regex matches aren't marked: that would be too slow.
 - Interface text is the sans face and goes through `label`, `label_mid` or `label_end`, which centre it. `PaintText.pin_y`
   centres in the whole node, not in the text's box.
@@ -160,6 +167,14 @@ Every file is `namespace hema`; folders are only for people. `*_tests.blood` sit
 - The window's normal rectangle, maximized and fullscreen (F11, Blood's own) are in `sessions/window` (`app/place.blood`).
   At launch the hidden window is cloaked, put back, painted for two turns and then uncloaked, so it never jumps.
 - To try the app without touching the user's settings or session, start it with another `USERPROFILE` and `LOCALAPPDATA`.
+- The title bar is taken over in `app/frame` by a window hook (`hema_frame_proc`), not by changing the window's style:
+  without `WS_CAPTION` snapping, maximizing and Blood's fullscreen break. `WM_NCCALCSIZE` gives its height to the
+  editor and `WM_NCHITTEST` reports the free parts of the bar and the window buttons, so Windows itself drags, snaps
+  and shows snap layouts. The hook has no state: `free_window` hands it the free parts, and it leaves what happened in
+  window properties for `frame_mouse` and `take_dropped`. It runs for every message, so keep it to the few it handles.
+- The empty bar after the tabs drags the window, and a double click there is a new file (the user's wish). Beside the
+  folder's name a double click maximizes.
+- Files dropped on the window open in the pane under them; a folder dropped alone is opened as the folder.
 - "Blood" is scheme 0 and the default.
 - A clean tab always shows the file as it is on disk. Unsaved edits are never replaced: the tab is flagged, and
   saving over someone else's change takes a second Ctrl+S.

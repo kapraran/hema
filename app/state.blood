@@ -2,22 +2,36 @@ namespace hema
 
 // The app's state, its messages and the fixed sizes of the window.
 
-/// The one bar on top: the menu button, the folder and the tabs.
+/// The one bar on top: the icon that opens the menu, the folder, the tabs and the window buttons.
 const TAB_H: f32 = 38.0
-/// Height of each split pane's own tab bar (only shown when split into 2-3 panes).
-const PANE_TAB_H: f32 = 30.0
-const MENU_BTN: f32 = 44.0
+/// Its part over the sidebar: where the folder's name starts, the width of the side bar button,
+/// and how wide it stays with the sidebar hidden.
+const NAME_X: f32 = 40.0
+const TOGGLE_W: f32 = 30.0
+const BLOCK_W: f32 = 78.0
 const STATUS_H: f32 = 26.0
+/// The sidebar's width at first, and how far it can be dragged.
 const SIDE_W: f32 = 230.0
+const SIDE_MIN: f32 = 160.0
+const SIDE_MAX: f32 = 480.0
+/// The end of the sidebar that resizes it.
+const SIDE_GRIP: f32 = 5.0
 const MAP_W: f32 = 84.0
-const TAB_W: f32 = 180.0
-/// Tabs never get narrower than this: the ones that do not fit are scrolled to instead.
+/// The widest tab. Names decide the rest.
+const TAB_W: f32 = 240.0
+/// The narrowest: room to press a tab beside its close button however short the name.
+const TAB_LEAST: f32 = 72.0
+/// Long names are cut no shorter than this: the tabs that do not fit are scrolled to instead.
 const TAB_MIN: f32 = 110.0
 /// The count of hidden tabs, at the end of a strip that does not fit.
 const TAB_MORE: f32 = 56.0
-/// The end of a tab that closes it, in the top bar and in a split pane's.
-const TAB_CLOSE: f32 = 30.0
-const PANE_TAB_CLOSE: f32 = 28.0
+/// Left of a tab's name, what a terminal's icon adds, and the end that closes the tab.
+const TAB_PAD: f32 = 13.0
+const TAB_ICON: f32 = 18.0
+const TAB_CLOSE: f32 = 28.0
+/// Size of the interface text.
+const SANS_PT: f32 = 12.5
+const NO_FOLDER: str = "No folder open"
 const LINE_H: f32 = 20.0
 const SIDE_ROW: f32 = 26.0
 /// Room above the first sidebar row.
@@ -79,20 +93,22 @@ const ARMED_QUIT: u64 = 18446744073709551615
     /// The palette panel, off its rows, and on one of them.
     Panel
     Row
-    Tab(u64)
+    /// A tab: its pane (0 without a split) and place there.
+    Tab(u64, u64)
     /// A tab's close button.
-    TabClose(u64)
-    /// The count of tabs out of view.
-    More
-    /// A tab, its close button or the overflow button inside a split pane.
-    PaneTab(u64, u64)
-    PaneTabClose(u64, u64)
-    PaneMore(u64)
+    TabClose(u64, u64)
+    /// The count of a pane's tabs out of view.
+    More(u64)
     Side(u64)
     /// The sidebar's scroll bar strip.
     SideBar
+    /// The edge that resizes the sidebar.
+    SideEdge
     /// The menu button.
     Title(u64)
+    /// The open folder's name, and the button that hides the sidebar.
+    Folder
+    SideToggle
     /// A toggle in the find box.
     Flag(u64)
     /// A row of the welcome screen.
@@ -101,6 +117,15 @@ const ARMED_QUIT: u64 = 18446744073709551615
     Unopened(u64)
     /// The indentation, line ending or language in the status bar.
     Status(u64)
+}
+
+/// The window buttons, which `app/frame` keeps up with.
+@derive(Copy, Eq) pub struct Caption {
+    /// Fullscreen has none.
+    on: bool = true
+    /// The one under the pointer, as Windows numbers them (`HIT_MIN` and so on), 0 for none.
+    hot: u64 = 0
+    zoomed: bool = false
 }
 
 /// One row of the folder sidebar.
@@ -133,22 +158,25 @@ pub enum Msg {
     FoldClick(u64, u64)
     /// Click inside split pane `p` (pane, line, col, shift, clicks)
     PaneClick(u64, u64, u64, bool, u32)
-    /// Click inside split pane `p`'s tab strip at local x coordinate `px`, `y` from the window's top
-    PaneTabHit(u64, f32, f32)
     /// Scroll wheel inside split pane `p`
     PaneWheel(u64, f32)
     Drag(u64, u64)
     Release
     Tab(u64)
-    /// Press on a tab of the top bar at this point of the window: selects it, and may start a drag.
-    TabPress(u64, f32, f32)
+    /// Press on a tab (pane, place there) at this point of the window: selects it, and may start a drag.
+    TabPress(u64, u64, f32, f32)
     /// The held tab would now land somewhere else.
     TabOver(Drop)
     /// Stop dragging a tab and leave it where it was.
     DragOff
-    CloseTab(u64)
-    /// Press on the empty end of pane `p`'s tab bar, or the top one: pane, click count
+    /// pane, place there
+    CloseTab(u64, u64)
+    /// Press on the empty end of pane `p`'s tabs: pane, click count. Only in fullscreen: otherwise
+    /// that space drags the window, and a double click there arrives as `NewTabIn`.
     TabSpace(u64, u32)
+    NewTabIn(u64)
+    /// The window buttons have changed.
+    Framed(Caption)
     /// Scroll the tabs of pane `p` by one; true moves on to later ones.
     TabWheel(u64, bool)
     /// Show the next stripful of pane `p`'s tabs, from the start again after the last.
@@ -157,6 +185,9 @@ pub enum Msg {
     SideWheel(f32)
     SideBarDown(f32)
     SideBarDrag(f32)
+    /// Press on the sidebar's edge (distance from the edge, click count), then drag it to a width.
+    SideEdgeDown(f32, u32)
+    SideSize(f32)
     /// pointer y in the minimap, first line the minimap shows
     MapDown(f32, u64)
     MapDrag(f32)
@@ -208,6 +239,12 @@ pub struct State {
     tree: Vec<Node> = []
     side_top: f32 = 0.0
     side: bool = true
+    /// The width asked for; `side_w` keeps it within the window.
+    side_wide: f32 = 230.0
+    /// Its edge is held down, this far from the pointer.
+    side_sizing: bool = false
+    side_off: f32 = 0.0
+    caption: Caption = Caption {}
     /// Every file below the folder, for Ctrl+P.
     index: Vec<str> = []
     mode: Mode = .Edit

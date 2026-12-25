@@ -6,7 +6,8 @@ namespace hema
 fn cursor_for(z: Zone) -> ui.PointerCursor {
     match z {
         .Code => ui.PointerCursor.Text
-        .Gutter | .Tab(_) | .TabClose(_) | .More | .PaneTab(_, _) | .PaneTabClose(_, _) | .PaneMore(_) | .Side(_) | .Row | .Title(_) | .Flag(_) | .Hello(_) | .Unopened(_) | .Status(_) => ui.PointerCursor.Pointer
+        .Gutter | .Tab(_, _) | .TabClose(_, _) | .More(_) | .Side(_) | .Row | .Title(_) | .Folder | .SideToggle | .Flag(_) | .Hello(_) | .Unopened(_) | .Status(_) => ui.PointerCursor.Pointer
+        .SideEdge => ui.PointerCursor.ResizeEW
         .Nowhere | .Map | .Panel | .SideBar => ui.PointerCursor.Default
     }
 }
@@ -25,14 +26,18 @@ fn right_click(mut s: State, x: f32, y: f32) {
     s.refocus = true
     close_palette(mut s)
     if y < top {
-        let st = top_strip(s)
-        let slot = (std.f32.max(x - tabs_x(s), 0.0) / st.wide).to_u64()
-        let t = st.first + slot
-        // Split panes have tab bars of their own.
-        if s.panes.is_empty() && x >= tabs_x(s) && slot < st.shown && t < s.docs.len() && !s.docs[t].blank {
-            s.cur = t
-            open_menu(mut s, .TabTitle, x, top - 6.0)
-        } else { close_menu(mut s) }
+        match top_zone(top_map(s), x) {
+            .Tab(p, k) | .TabClose(p, k) => {
+                // Choosing the current tab again would pin a preview.
+                if s.panes.is_empty() { s.cur = k }
+                else {
+                    if p != s.pane { focus_pane(mut s, p) }
+                    if k != s.panes[p].active { select_pane_tab(mut s, p, k) }
+                }
+                open_menu(mut s, .TabTitle, x, top - 6.0)
+            }
+            _ => close_menu(mut s)
+        }
     } else if x < side_w(s) {
         let inside = y - top - SIDE_HEAD
         let row = (std.f32.max(inside + s.side_top, 0.0) / SIDE_ROW).to_u64()
@@ -53,18 +58,6 @@ fn right_click(mut s: State, x: f32, y: f32) {
             let step = pane_w(s) + 1.0
             let p = std.num.min((px / step).to_u64(), s.panes.len() - 1u64)
             px -= p.to_f32() * step
-            if py < PANE_TAB_H {
-                let st = pane_strip(s, p)
-                let slot = (px / st.wide).to_u64()
-                let t = st.first + slot
-                if slot >= st.shown || t >= s.panes[p].tabs.len() { close_menu(mut s); return }
-                // Choosing the current tab again would pin a preview.
-                if p != s.pane { focus_pane(mut s, p) }
-                if t != s.panes[p].active { select_pane_tab(mut s, p, t) }
-                open_menu(mut s, .TabTitle, x, top + PANE_TAB_H - 4.0)
-                return
-            }
-            py -= PANE_TAB_H
             focus_pane(mut s, p)
         }
         let i = s.cur
@@ -207,27 +200,17 @@ pub fn update(mut s: State, move msg: Msg) {
             s.space_press = !again
             if again { focus_pane(mut s, p); new_tab(mut s) }
         }
-        .PaneTabHit(p, px, y) => {
-            s.space_press = false
+        .NewTabIn(p) => {
             s.refocus = true
             close_palette(mut s)
             s.armed = 0u64
-            if p < s.panes.len() && !s.panes[p].tabs.is_empty() {
-                let st = pane_strip(s, p)
-                let tw = st.wide
-                let slot = (std.f32.max(px, 0.0) / tw).to_u64()
-                let t = st.first + slot
-                if slot >= st.shown { if st.more { turn_tabs(mut s, p, .Page) } }
-                else if t < s.panes[p].tabs.len() {
-                    if px - slot.to_f32() * tw > tw - PANE_TAB_CLOSE { close_pane_tab(mut s, p, t) }
-                    else {
-                        let back = pane_doc(s, p)
-                        select_pane_tab(mut s, p, t)
-                        let x = side_w(s) + p.to_f32() * (pane_w(s) + 1.0) + px
-                        grab_tab(mut s, p, t, back, x, y)
-                    }
-                }
-            }
+            focus_pane(mut s, p)
+            new_tab(mut s)
+        }
+        .Framed(c) => {
+            // The window buttons take room from the tabs, which counts as a resize.
+            if c.on != s.caption.on { unsettle_tabs(mut s) }
+            s.caption = c
         }
         .PaneWheel(p, dy) => {
             if p == s.pane || s.panes.is_empty() {
@@ -249,12 +232,21 @@ pub fn update(mut s: State, move msg: Msg) {
             }
             reveal(mut s)
         }
-        .Release => { s.dragging = false; s.box_drag = false; s.map_grab = false; s.bar_grab = false; s.side_grab = false; tidy_cursors(mut s.docs[i]); term_release(mut s); drop_dragged(mut s) }
+        .Release => { s.dragging = false; s.box_drag = false; s.map_grab = false; s.bar_grab = false; s.side_grab = false; side_rest(mut s); tidy_cursors(mut s.docs[i]); term_release(mut s); drop_dragged(mut s) }
         .Tab(t) => pick_tab(mut s, t)
-        .TabPress(t, x, y) => { pick_tab(mut s, t); if t < s.docs.len() { grab_tab(mut s, 0u64, t, i, x, y) } }
+        .TabPress(p, k, x, y) => {
+            s.space_press = false
+            let back = pane_doc(s, p)
+            if k < tab_count(s, p) { show_tab(mut s, p, k); grab_tab(mut s, p, k, back, x, y) }
+        }
         .TabOver(d) => s.drop = d
         .DragOff => let_go(mut s)
-        .CloseTab(t) => { s.space_press = false; s.refocus = true; close_palette(mut s); close_tab(mut s, t) }
+        .CloseTab(p, k) => {
+            s.space_press = false
+            s.refocus = true
+            close_palette(mut s)
+            if s.panes.is_empty() { close_tab(mut s, k) } else { close_pane_tab(mut s, p, k) }
+        }
         .TabWheel(p, down) => turn_tabs(mut s, p, if down { .On } else { .Back })
         .TabPage(p) => turn_tabs(mut s, p, .Page)
         .Side(row, clicks) => {
@@ -300,6 +292,13 @@ pub fn update(mut s: State, move msg: Msg) {
                 s.side_top = std.f32.min(std.f32.max(to, 0.0), most)
             }
         }
+        .SideEdgeDown(off, clicks) => {
+            s.refocus = true
+            // A double click puts the usual width back.
+            if clicks == 2u32 { s.side_wide = SIDE_W; unsettle_tabs(mut s); side_rest(mut s) }
+            else { s.side_sizing = true; s.side_off = off }
+        }
+        .SideSize(w) => if s.side_sizing { s.side_wide = side_fit(s, w); unsettle_tabs(mut s) }
         .MapDown(y, first) => {
             // Outside the viewport box, jump there first; inside it, just grab.
             let line = first.to_f32() + y / MAP_ROW
@@ -334,6 +333,7 @@ pub fn update(mut s: State, move msg: Msg) {
             match m {
                 .Closed => close_menu(mut s)
                 .Bar(k) => open_bar(mut s, k)
+                .Folders(_) => { let n = folder_count(s); open_menu(mut s, .Folders(n), NAME_X, TAB_H - 2.0) }
                 _ => {}
             }
         }

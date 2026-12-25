@@ -1,0 +1,176 @@
+namespace hema
+
+test "the ends of the bar are the window buttons, and only its free parts drag the window" {
+    let b = FreeBar { left: pack_span(100.0, 190.0) | (pack_span(400.0, 600.0) << 32u64), right: pack_span(800.0, 1062.0) }
+    assert bar_hit(b, 1199.0, 20.0, 1200.0) == HIT_CLOSE && bar_hit(b, 1154.0, 20.0, 1200.0) == HIT_CLOSE
+    assert bar_hit(b, 1153.0, 20.0, 1200.0) == HIT_MAX && bar_hit(b, 1107.0, 20.0, 1200.0) == HIT_MIN
+    assert bar_hit(b, 1061.0, 20.0, 1200.0) == HIT_CAPTION && bar_hit(b, 150.0, 20.0, 1200.0) == HIT_CAPTION
+    // A tab, the folder's name, and the text below the bar are the editor's.
+    assert bar_hit(b, 300.0, 20.0, 1200.0) == HIT_CLIENT && bar_hit(b, 99.0, 20.0, 1200.0) == HIT_CLIENT
+    assert bar_hit(b, 1199.0, TAB_H, 1200.0) == HIT_CLIENT && bar_hit(b, 150.0, TAB_H, 1200.0) == HIT_CLIENT
+    assert free_at(b, 150.0) == 0u64 && free_at(b, 599.0) == 1u64 && free_at(b, 600.0) == NONE && free_at(b, 900.0) == 2u64
+    assert free_at(FreeBar {}, 0.0) == NONE && pack_span(20.0, 20.0) == 0u64
+}
+
+test "a point on a screen left of or above the main one is read as negative" {
+    let l = ((65535i64 - 9i64) << 16i64) | (65535i64 - 99i64)
+    let at = point_of(l)
+    assert at[0u64] == -100i32 && at[1u64] == -10i32
+}
+
+test "the free parts follow the tabs, and never cover one" {
+    let s = four_tabs()
+    let end = tabs_end(bar(s, 0u64))
+    let b = free_spans(s)
+    assert free_at(b, end - 5.0) == NONE && free_at(b, end + 2.0) == 1u64
+    assert free_at(b, s.w - 3.0 * WIN_BTN - 1.0) == 1u64
+    // The folder's button and the one that hides the sidebar are not free; what is between them is.
+    assert free_at(b, NAME_X + 5.0) == NONE && free_at(b, toggle_x(s) + 5.0) == NONE && free_at(b, toggle_x(s) - 5.0) == 0u64
+    // Tabs that fill the bar still leave some to drag by.
+    for k in 0..30u64 { show_doc(mut s, "file number ${k}.js", "x") }
+    update(mut s, .Release)
+    assert bar(s, 0u64).more
+    let full = free_spans(s)
+    assert free_at(full, s.w - 3.0 * WIN_BTN - 5.0) == 1u64 && free_at(full, more_x(bar(s, 0u64)) + 5.0) == NONE
+    // Each pane has its own.
+    let two = four_tabs()
+    split_pane(mut two)
+    let c = free_spans(two)
+    assert free_at(c, across(two, 0u64, 0.9)) == 1u64 && free_at(c, across(two, 1u64, 0.5)) == 2u64
+    // An open menu takes every click.
+    update(mut two, .ShowMenu(.Bar(0u64)))
+    assert free_spans(two) == (FreeBar {})
+}
+
+test "tabs are as wide as their names until they no longer fit" {
+    let s = new_state()
+    for n in ["src/a.js", "a much longer file name.js", "b.js"] { show_doc(mut s, n, "x") }
+    update(mut s, .Window(1200.0, 760.0))
+    let st = bar(s, 0u64)
+    assert !st.more && st.shown == 3u64
+    let a = st.ends[0u64]
+    let long = st.ends[1u64] - st.ends[0u64]
+    assert a == TAB_LEAST && long > a && long <= TAB_W && long == tab_natural(s.docs[1u64])
+    // With less room the long one gives way first.
+    update(mut s, .Window(716.0, 760.0))
+    let small = bar(s, 0u64)
+    assert !small.more && small.ends[0u64] == a && small.ends[1u64] - small.ends[0u64] < long
+    assert tabs_end(small) <= small.x + small.room
+}
+
+test "the current tab stays in view when the tabs stop fitting" {
+    let s = new_state()
+    for k in 0..8u64 { show_doc(mut s, "file number ${k}.js", "x") }
+    update(mut s, .Window(1250.0, 760.0))
+    update(mut s, .Framed(Caption { on: false }))
+    assert !s.caption.on && !bar(s, 0u64).more && s.cur == 7u64
+    // The window buttons come back after fullscreen.
+    update(mut s, .Framed(Caption { on: true }))
+    let st = bar(s, 0u64)
+    assert st.more && st.first + st.shown == 8u64
+    // A name that grows takes the room as well.
+    let t = new_state()
+    for k in 0..8u64 { show_doc(mut t, "${k}.js", "x") }
+    update(mut t, .Window(1100.0, 760.0))
+    update(mut t, .Release)
+    assert !bar(t, 0u64).more
+    for k in 0..8u64 { t.docs[k].path = "a much longer file name ${k}.js" }
+    let long = bar(t, 0u64)
+    assert long.more && long.first + long.shown == 8u64
+}
+
+test "names in a strip that scrolls use the room that is left" {
+    let s = new_state()
+    for k in 0..9u64 { show_doc(mut s, "a much longer file name ${k}.js", "x") }
+    for w in 700..1400u64 {
+        update(mut s, .Window(w.to_f32(), 760.0))
+        let st = bar(s, 0u64)
+        assert tabs_end(st) <= st.x + st.room
+        if !st.more { continue }
+        assert tabs_end(st) <= more_x(st) && st.first + st.shown == 9u64
+        // Less than a point each is lost to rounding, unless every name is whole.
+        assert more_x(st) - tabs_end(st) <= st.shown.to_f32() || st.ends[0u64] == tab_natural(s.docs[st.first])
+    }
+}
+
+test "the sidebar is dragged between its limits, keeps its width, and a double click resets it" {
+    let s = four_tabs()
+    let w = ui.Scene.open<Msg>(4096, 1200.0, 760.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    w.input_with(mut s, .Move { x: SIDE_W - 2.0, y: 300.0 }, draw, test_on)
+    assert s.zone == .SideEdge && s.pointer == ui.PointerCursor.ResizeEW
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    w.input_with(mut s, .Down { x: SIDE_W - 2.0, y: 300.0 }, draw, test_on)
+    for to in [[318.0f32, 320.0f32], [900.0f32, SIDE_MAX], [20.0f32, SIDE_MIN], [298.0f32, 300.0f32]] {
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+        w.input_with(mut s, .Move { x: to[0u64], y: 300.0 }, draw, test_on)
+        assert side_w(s) == to[1u64] && bar(s, 0u64).x == to[1u64]
+    }
+    assert s.dirty_settings == 0u64
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    w.input_with(mut s, .Up { x: 298.0, y: 300.0 }, draw, test_on)
+    assert !s.side_sizing && s.dirty_settings == DIRTY_SIDE_WIDE
+    update(mut s, .SideSize(400.0))
+    assert side_w(s) == 300.0
+    // A narrow window takes room from it for as long as it is narrow.
+    update(mut s, .Window(500.0, 760.0))
+    assert side_w(s) == 250.0
+    update(mut s, .Window(1200.0, 760.0))
+    assert side_w(s) == 300.0
+    update(mut s, .SideEdgeDown(2.0, 2u32))
+    assert side_w(s) == SIDE_W && !s.side_sizing
+}
+
+test "the sidebar's width is read from the settings, within its limits" {
+    let set = Settings {}
+    assert read_settings("{ \"ui.sidebarWidth\": 312 }", mut set) == "" && set.side_wide == 312.0
+    assert read_settings("{ \"ui.sidebarWidth\": 5 }", mut set) == "" && set.side_wide == SIDE_MIN
+    let s = new_state()
+    use_settings(mut s, move set)
+    assert s.side_wide == SIDE_MIN && settings_text(s).contains("\"ui.sidebarWidth\": 160,")
+}
+
+test "dropped files are opened, a folder only when it is alone" {
+    let some = pick_dropped(["C:/a.js", "C:/src", "C:/b.js"], [false, true, false])
+    assert some.len() == 2u64 && some[1u64] == "C:/b.js"
+    let folder = pick_dropped(["C:/src"], [true])
+    assert folder.len() == 1u64 && folder[0u64] == "C:/src"
+    let many: Vec<str> = []
+    let none: Vec<bool> = []
+    for k in 0..80u64 { many.push("C:/${k}"); none.push(false) }
+    assert pick_dropped(many, none).len() == DROP_MAX
+}
+
+test "a dropped file goes to the pane under it, or the one that has it" {
+    let s = four_tabs()
+    assert drop_pane(s, 1000.0, "new.js") == 0u64
+    drag_tab(mut s, SIDE_W + 20.0, 20.0, 1100.0, 400.0)
+    assert layout_of(s) == "bcd*|>a*"
+    assert drop_pane(s, across(s, 0u64, 0.5), "new.js") == 0u64 && drop_pane(s, across(s, 1u64, 0.5), "new.js") == 1u64
+    assert drop_pane(s, across(s, 1u64, 0.5), "c") == 0u64
+    // Over the sidebar it is the focused one.
+    assert drop_pane(s, 50.0, "new.js") == 1u64
+}
+
+test "the folder's name lists the recent folders and switches to the one picked" {
+    let s = four_tabs()
+    s.no_folder = false
+    s.root = copy_str("C:/dev/one")
+    s.recent_folders = ["C:/dev/one", "C:/dev/two"]
+    let w = ui.Scene.open<Msg>(4096, 1200.0, 760.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    w.input_with(mut s, .Down { x: NAME_X + 10.0, y: 20.0 }, draw, test_on)
+    assert s.menu == .Folders(2u64)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    // The open one only closes the list.
+    update(mut s, .MenuPick(0u64))
+    assert s.menu == .Closed && s.request == .Nothing
+    update(mut s, .ShowMenu(.Folders(2u64)))
+    update(mut s, .MenuPick(1u64))
+    assert s.request == .SwitchFolder && s.open_next == "C:/dev/two"
+    update(mut s, .ShowMenu(.Folders(2u64)))
+    update(mut s, .MenuPick(3u64))
+    assert s.request == .PickFolder
+}

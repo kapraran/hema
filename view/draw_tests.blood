@@ -66,25 +66,26 @@ test "tabs that do not fit are scrolled to, and the current one stays in view" {
     let s = new_state()
     for k in 0..20u64 { show_doc(mut s, "f${k}.js", "one\n") }
     update(mut s, .Window(1200.0, 760.0))
-    let st = top_strip(s)
-    assert st.more && st.wide >= TAB_MIN && s.cur == 19u64
+    let st = bar(s, 0u64)
+    assert st.more && st.ends[0u64] == tab_natural(s.docs[st.first]) && s.cur == 19u64
+    let count = more_x(st) + 20.0
     assert st.first + st.shown == 20u64
     // The count at the end turns to the first tabs; the wheel moves by one.
     let w = ui.Scene.open<Msg>(4096, 1200.0, 760.0)
     let sh = ui.FakeShell {}
     let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
-    w.input_with(mut s, .Down { x: 1190.0, y: 20.0 }, draw, test_on)
-    assert top_strip(s).first == 0u64 && s.cur == 19u64
+    w.input_with(mut s, .Down { x: count, y: 20.0 }, draw, test_on)
+    assert bar(s, 0u64).first == 0u64 && s.cur == 19u64
     update(mut s, .TabWheel(0u64, true))
-    assert top_strip(s).first == 1u64
+    assert bar(s, 0u64).first == 1u64
     // A click lands on the tab shown there, not on the one counted from the start.
-    w.input_with(mut s, .Up { x: 1190.0, y: 20.0 }, draw, test_on)
+    w.input_with(mut s, .Up { x: count, y: 20.0 }, draw, test_on)
     let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
     w.input_with(mut s, .Down { x: SIDE_W + 20.0, y: 20.0 }, draw, test_on)
-    assert s.cur == 1u64 && top_strip(s).first == 1u64
+    assert s.cur == 1u64 && bar(s, 0u64).first == 1u64
     // A tab reached another way is brought into view, before any message settles it.
     s.cur = 15u64
-    let to = top_strip(s)
+    let to = bar(s, 0u64)
     assert to.first <= 15u64 && 15u64 < to.first + to.shown
 }
 
@@ -212,7 +213,7 @@ test "a double click on the empty end of the tab bar starts an untitled tab" {
     double_click(mut s, 900.0, 20.0)
     assert s.docs.len() == 2u64 && s.cur == 1u64 && s.docs[1u64].path.len() == 0u64
     // Closing the last tab puts the empty end under the pointer: the next press is not a double click.
-    let end = tabs_x(s) + 2.0 * top_strip(s).wide
+    let end = tabs_end(bar(s, 0u64))
     double_click(mut s, end - TAB_CLOSE + 2.0, 20.0)
     assert s.docs.len() == 1u64 && s.docs[0u64].path == "a.js"
 }
@@ -224,12 +225,14 @@ test "a double click on a split pane's empty tab bar starts the tab in that pane
     update(mut s, .Window(1200.0, 760.0))
     split_pane(mut s)
     assert s.pane == 1u64
-    double_click(mut s, side_w(s) + pane_w(s) - 20.0, TAB_H + 10.0)
+    double_click(mut s, side_w(s) + pane_w(s) - 20.0, 20.0)
     assert s.pane == 0u64 && s.panes[0u64].tabs.len() == 2u64 && s.panes[1u64].tabs.len() == 1u64
     assert s.docs.len() == 3u64 && s.docs[s.cur].path.len() == 0u64
-    // The bar above the panes holds no tabs.
     double_click(mut s, 900.0, 20.0)
-    assert s.docs.len() == 3u64
+    assert s.pane == 1u64 && s.panes[1u64].tabs.len() == 2u64 && s.docs.len() == 4u64
+    // Beside the folder's name it does nothing.
+    double_click(mut s, toggle_x(s) - 10.0, 20.0)
+    assert s.docs.len() == 4u64
 }
 
 test "the pointer's place is tracked for hover and cursor shape" {
@@ -240,18 +243,18 @@ test "the pointer's place is tracked for hover and cursor shape" {
     let sh = ui.FakeShell {}
     let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
     w.input_with(mut s, .Move { x: SIDE_W + 20.0, y: 20.0 }, draw, test_on)
-    assert s.zone == .Tab(0u64) && s.pointer == ui.PointerCursor.Pointer
+    assert s.zone == .Tab(0u64, 0u64) && s.pointer == ui.PointerCursor.Pointer
     let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
     w.input_with(mut s, .Move { x: SIDE_W + GUTTER + 40.0, y: TOP + 10.0 }, draw, test_on)
     assert s.zone == .Code && s.pointer == ui.PointerCursor.Text
     // A tab's close button lights on its own, over exactly the part that closes.
     let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
-    let end = tabs_x(s) + top_strip(s).wide
+    let end = tabs_end(bar(s, 0u64))
     w.input_with(mut s, .Move { x: end - TAB_CLOSE - 2.0, y: 20.0 }, draw, test_on)
-    assert s.zone == .Tab(0u64)
+    assert s.zone == .Tab(0u64, 0u64)
     let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
     w.input_with(mut s, .Move { x: end - TAB_CLOSE + 2.0, y: 20.0 }, draw, test_on)
-    assert s.zone == .TabClose(0u64)
+    assert s.zone == .TabClose(0u64, 0u64)
     let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
     w.input_with(mut s, .Down { x: end - TAB_CLOSE + 2.0, y: 20.0 }, draw, test_on)
     assert s.docs[0u64].blank
@@ -267,14 +270,14 @@ test "a right click in a split pane acts on that pane" {
     let step = pane_w(s) + 1.0
     let there = pane_doc(s, 1u64)
     // The second line of the second pane.
-    update(mut s, .RightClick(side_w(s) + step + gutter_for(s, there) + 1.0, TAB_H + PANE_TAB_H + LINE_H * 1.5))
+    update(mut s, .RightClick(side_w(s) + step + gutter_for(s, there) + 1.0, TAB_H + LINE_H * 1.5))
     assert s.pane == 1u64 && s.cur == there && s.menu == .Text
     assert line_of(s.docs[there], s.docs[there].caret) == 1u64
     // The first pane's tab.
-    update(mut s, .RightClick(side_w(s) + 20.0, TAB_H + 10.0))
+    update(mut s, .RightClick(side_w(s) + 20.0, 20.0))
     assert s.pane == 0u64 && s.menu == .TabTitle && s.cur == pane_doc(s, 0u64)
     // Past the last tab there is nothing to act on.
-    update(mut s, .RightClick(side_w(s) + step - 4.0, TAB_H + 10.0))
+    update(mut s, .RightClick(side_w(s) + step - 4.0, 20.0))
     assert s.menu == .Closed
 }
 
@@ -393,7 +396,7 @@ test "a click in the gutter folds, in either pane" {
     let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
     let there = pane_doc(s, 1u64)
     let x = side_w(s) + pane_w(s) + 6.0
-    let y = TAB_H + PANE_TAB_H + 5.0
+    let y = TAB_H + 5.0
     w.input_with(mut s, .Move { x, y }, draw, test_on)
     assert s.zone == .Gutter && s.pointer == ui.PointerCursor.Pointer
     let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
@@ -444,21 +447,22 @@ test "the menu bar opens, slides, runs an entry and closes" {
     let w = ui.Scene.open<Msg>(4096, 1200.0, 760.0)
     let sh = ui.FakeShell {}
     let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let view = title_x(block_w(s), 4u64)
     // The button on the left opens "File".
     w.input_with(mut s, .Down { x: 16.0, y: 12.0 }, draw, test_on)
     assert s.menu == .Bar(0u64)
     w.input_with(mut s, .Up { x: 16.0, y: 12.0 }, draw, test_on)
     let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
     // Sliding to "View" switches menus.
-    w.input_with(mut s, .Move { x: title_x(4u64) + 10.0, y: 12.0 }, draw, test_on)
+    w.input_with(mut s, .Move { x: view + 10.0, y: 12.0 }, draw, test_on)
     assert s.menu == .Bar(4u64)
     let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
     // Its fourth entry, under a separator, toggles the side bar.
     let shown = s.side
     let y = TAB_H - 2.0 + MENU_PAD + 2.0 * MENU_ROW + MENU_GAP + MENU_ROW / 2.0
-    w.input_with(mut s, .Down { x: title_x(4u64) + 20.0, y }, draw, test_on)
+    w.input_with(mut s, .Down { x: view + 20.0, y }, draw, test_on)
     assert s.menu == .Closed && s.side != shown
-    w.input_with(mut s, .Up { x: title_x(4u64) + 20.0, y }, draw, test_on)
+    w.input_with(mut s, .Up { x: view + 20.0, y }, draw, test_on)
     let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
     // A click elsewhere closes without doing anything.
     w.input_with(mut s, .Down { x: 16.0, y: 12.0 }, draw, test_on)
