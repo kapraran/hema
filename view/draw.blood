@@ -82,7 +82,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                     let y = ev.y
                     let row = (std.f32.max(y - SIDE_HEAD + side_top, 0.0) / SIDE_ROW).to_u64()
                     match ev.kind {
-                        .Down { .. } => if y < SIDE_HEAD { .Pass } else { .Send(.Side(row)) }
+                        .Down { clicks, .. } => if y < SIDE_HEAD { .Pass } else { .Send(.Side(row, clicks)) }
                         .Move => {
                             let z: Zone = if y >= SIDE_HEAD && row < side_rows { .Side(row) } else { .Nowhere }
                             if z != zone { .Send(.Over(z)) } else { .Pass }
@@ -93,15 +93,41 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                     }
                 })
             }
+            let split_n = pane_count(s)
+            let pw = pane_w(s)
+            let active_pane = s.pane
+            let divider = v.style(ui.Style { bg: .Some(ink(edge(th))) })
             v.col("code", ui.Box { h: .Fill, style: area }) { mut v =>
-                paint_code(mut v, s, cw)
+                if split_n <= 1u64 {
+                    paint_code(mut v, s, cw)
+                } else {
+                    v.row("panes", ui.Box { h: .Fill }) { mut v =>
+                        let pk: u64 = 0
+                        while pk < split_n {
+                            if pk > 0u64 {
+                                v.col("div_${pk}", ui.Box { w: .Fixed(1.0), h: .Fill, style: divider }) { mut _v => }
+                            }
+                            let p = s.panes[pk]
+                            let is_act = pk == active_pane
+                            let ptop = if is_act { s.docs[n].top } else { p.top }
+                            let pleft = if is_act { s.docs[n].left } else { p.left }
+                            let pdoc = if is_act { n } else { p.doc }
+                            v.col("pane_${pk}", ui.Box { w: .Fixed(pw), h: .Fill, style: area }) { mut v =>
+                                paint_code_pane(mut v, s, pdoc, ptop, pleft, pw, is_act, cw)
+                            }
+                            pk += 1u64
+                        }
+                    }
+                }
             }
             v.on_input(|move ev| {
                 // `ev.x`/`ev.y` are already relative to this node.
                 let x = ev.x
                 let y = ev.y
+                let hit_pane: u64 = if split_n <= 1u64 { 0u64 } else { std.num.min((std.f32.max(x, 0.0) / (pw + 1.0)).to_u64(), split_n - 1u64) }
+                let px = if split_n <= 1u64 { x } else { x - hit_pane.to_f32() * (pw + 1.0) }
                 let line = (std.f32.max(y + top, 0.0) / lh).to_u64()
-                let col = (std.f32.max(x - gut, 0.0) / cw + 0.5).to_u64() + left
+                let col = (std.f32.max(px - gut, 0.0) / cw + 0.5).to_u64() + left
                 let on_panel = palette && x >= pal_left_in && x < pal_left_in + pal_wide && y >= 0.0 && y < PAL_Y + pal_tall
                 let down = y - PAL_Y - PAL_HEAD
                 let on_row = on_panel && down >= 0.0 && down < rows.to_f32() * PAL_ROW
@@ -110,7 +136,10 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                     .Down { clicks, .. } => {
                         if on_row { .Send(.Pick(row)) }
                         else if on_panel { .Take }
+                        else if split_n > 1u64 && hit_pane != active_pane { .Send(.PaneClick(hit_pane, line, col, ev.mods.shift, clicks)) }
+                        else if px < gut && !ev.mods.cmd && !ev.mods.shift && !ev.mods.opt { .Send(.FoldClick(line)) }
                         else if ev.mods.cmd { .Send(.AddCursor(line, col)) }
+                        else if ev.mods.opt { .Send(.BoxClick(line, col)) }
                         else { .Send(.Click(line, col, ev.mods.shift, clicks)) }
                     }
                     .Move => {
@@ -128,7 +157,10 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                         if on_panel { if dy != 0.0 { .Send(.PalWheel(dy > 0.0)) } else { .Take } }
                         else if ev.mods.shift && !ev.mods.cmd { .Send(.HScroll(if dy != 0.0 { dy } else { dx })) }
                         else if std.f32.abs(dx) > std.f32.abs(dy) { .Send(.HScroll(dx)) }
-                        else if !ev.mods.cmd { .Send(.Wheel(wheel(dy, precise))) }
+                        else if !ev.mods.cmd {
+                            if split_n > 1u64 { .Send(.PaneWheel(hit_pane, wheel(dy, precise))) }
+                            else { .Send(.Wheel(wheel(dy, precise))) }
+                        }
                         else if dy < 0.0 { .Send(.Zoom(1.0)) }
                         else if dy > 0.0 { .Send(.Zoom(-1.0)) }
                         else { .Pass }

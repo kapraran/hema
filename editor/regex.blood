@@ -1,0 +1,276 @@
+namespace aima
+
+// Lightweight, fuel-bounded pure-Blood regex matcher for Find & Replace (`Alt+R`).
+// Supports: `.`, `*`, `+`, `?`, `^`, `$`, `[a-z]`, `[^...]`, `\d`, `\D`, `\w`, `\W`, `\s`, `\S`, `\b`,
+// `|`, `(...)`, and `\x` escapes. Never backtracks past `REGEX_FUEL` steps.
+
+const REGEX_FUEL: u64 = 40000
+
+fn rx_eq(a: u8, b: u8, exact: bool) -> bool {
+    if exact { a == b } else { a == b || lower(a) == lower(b) }
+}
+
+fn rx_is_digit(c: u8) -> bool { c >= '0' && c <= '9' }
+fn rx_is_space(c: u8) -> bool { c == 32u8 || c == 9u8 || c == 10u8 || c == 13u8 }
+
+fn rx_in_class(p: str, a: u64, b: u64, c: u8, exact: bool) -> bool {
+    let pb: [u8] = p
+    let neg = a < b && pb[a] == '^'
+    let i = if neg { a + 1u64 } else { a }
+    let hit = false
+    while i < b {
+        if pb[i] == '\\' && i + 1u64 < b {
+            let esc = pb[i + 1u64]
+            if esc == 'd' { if rx_is_digit(c) { hit = true } }
+            else if esc == 'D' { if !rx_is_digit(c) { hit = true } }
+            else if esc == 'w' { if is_word(c) { hit = true } }
+            else if esc == 'W' { if !is_word(c) { hit = true } }
+            else if esc == 's' { if rx_is_space(c) { hit = true } }
+            else if esc == 'S' { if !rx_is_space(c) { hit = true } }
+            else if esc == 't' { if c == 9u8 { hit = true } }
+            else if esc == 'n' { if c == 10u8 { hit = true } }
+            else if rx_eq(c, esc, exact) { hit = true }
+            i += 2u64
+        } else if i + 2u64 < b && pb[i + 1u64] == '-' {
+            let lo = pb[i]
+            let hi = pb[i + 2u64]
+            if exact {
+                if c >= lo && c <= hi { hit = true }
+            } else {
+                let lc = lower(c)
+                if lc >= lower(lo) && lc <= lower(hi) { hit = true }
+            }
+            i += 3u64
+        } else {
+            if rx_eq(c, pb[i], exact) { hit = true }
+            i += 1u64
+        }
+    }
+    hit != neg
+}
+
+/// Find matching `)` for `(` at `pos`, or `end`.
+fn rx_close_paren(p: str, pos: u64, end: u64) -> u64 {
+    let pb: [u8] = p
+    let depth: u64 = 0
+    let i = pos
+    while i < end {
+        let c = pb[i]
+        if c == '\\' { i += 2u64; continue }
+        if c == '[' {
+            i += 1u64
+            while i < end && pb[i] != ']' {
+                if pb[i] == '\\' { i += 1u64 }
+                i += 1u64
+            }
+        } else if c == '(' { depth += 1u64 }
+        else if c == ')' {
+            depth -= 1u64
+            if depth == 0u64 { return i }
+        }
+        i += 1u64
+    }
+    end
+}
+
+/// Find top-level `|` inside `p[pa..pb]`, or `pb`.
+fn rx_find_pipe(p: str, pa: u64, pe: u64) -> u64 {
+    let pb: [u8] = p
+    let depth: u64 = 0
+    let i = pa
+    while i < pe {
+        let c = pb[i]
+        if c == '\\' { i += 2u64; continue }
+        if c == '[' {
+            i += 1u64
+            while i < pe && pb[i] != ']' {
+                if pb[i] == '\\' { i += 1u64 }
+                i += 1u64
+            }
+        } else if c == '(' { depth += 1u64 }
+        else if c == ')' && depth > 0u64 { depth -= 1u64 }
+        else if c == '|' && depth == 0u64 { return i }
+        i += 1u64
+    }
+    pe
+}
+
+/// Match one single atom `p[pa..atom_end]` against `t[ti]`. Returns `.Some(next_ti)` or `.None`.
+fn rx_match_atom(t: str, ti: u64, tn: u64, p: str, pa: u64, atom_end: u64, exact: bool) -> Option<u64> {
+    let pb: [u8] = p
+    let tb: [u8] = t
+    let c = pb[pa]
+    if c == '^' {
+        if ti == 0u64 || tb[ti - 1u64] == 10u8 { return .Some(ti) }
+        return .None
+    }
+    if c == '$' {
+        if ti == tn || tb[ti] == 10u8 || tb[ti] == 13u8 { return .Some(ti) }
+        return .None
+    }
+    if c == '\\' && pa + 1u64 < atom_end {
+        let esc = pb[pa + 1u64]
+        if esc == 'b' {
+            let left = ti > 0u64 && is_word(tb[ti - 1u64])
+            let right = ti < tn && is_word(tb[ti])
+            return if left != right { .Some(ti) } else { .None }
+        }
+        if ti >= tn { return .None }
+        let ch = tb[ti]
+        let ok = if esc == 'd' { rx_is_digit(ch) }
+            else if esc == 'D' { !rx_is_digit(ch) }
+            else if esc == 'w' { is_word(ch) }
+            else if esc == 'W' { !is_word(ch) }
+            else if esc == 's' { rx_is_space(ch) }
+            else if esc == 'S' { !rx_is_space(ch) }
+            else if esc == 't' { ch == 9u8 }
+            else if esc == 'n' { ch == 10u8 }
+            else if esc == 'r' { ch == 13u8 }
+            else { rx_eq(ch, esc, exact) }
+        return if ok { .Some(next_char(t, ti)) } else { .None }
+    }
+    if ti >= tn { return .None }
+    let ch = tb[ti]
+    if c == '.' {
+        if ch == 10u8 || ch == 13u8 { return .None }
+        return .Some(next_char(t, ti))
+    }
+    if c == '[' && atom_end >= pa + 2u64 && pb[atom_end - 1u64] == ']' {
+        if rx_in_class(p, pa + 1u64, atom_end - 1u64, ch, exact) { return .Some(next_char(t, ti)) }
+        return .None
+    }
+    if rx_eq(ch, c, exact) { .Some(ti + 1u64) } else { .None }
+}
+
+/// Match `p[pa..pe]` starting at `t[ti..tn]`. Returns `.Some(end_offset)` or `.None`.
+fn rx_match(t: str, ti: u64, tn: u64, p: str, pa: u64, pe: u64, exact: bool, mut fuel: u64) -> Option<u64> {
+    if fuel == 0u64 { return .None }
+    fuel -= 1u64
+    // Handle alternation `a|b`.
+    let pipe = rx_find_pipe(p, pa, pe)
+    if pipe < pe {
+        if rx_match(t, ti, tn, p, pa, pipe, exact, mut fuel) is .Some(end) { return .Some(end) }
+        return rx_match(t, ti, tn, p, pipe + 1u64, pe, exact, mut fuel)
+    }
+    if pa >= pe { return .Some(ti) }
+    let pb: [u8] = p
+    // Determine the next atom `[pa, atom_end)`.
+    let atom_end = pa + 1u64
+    let is_group = false
+    if pb[pa] == '\\' && pa + 1u64 < pe { atom_end = pa + 2u64 }
+    else if pb[pa] == '[' {
+        let j = pa + 1u64
+        if j < pe && pb[j] == '^' { j += 1u64 }
+        if j < pe && pb[j] == ']' { j += 1u64 }
+        while j < pe && pb[j] != ']' {
+            if pb[j] == '\\' { j += 1u64 }
+            j += 1u64
+        }
+        atom_end = if j < pe { j + 1u64 } else { pe }
+    } else if pb[pa] == '(' {
+        let close = rx_close_paren(p, pa, pe)
+        if close < pe {
+            is_group = true
+            atom_end = close + 1u64
+        }
+    }
+    // Check quantifier after atom: `*`, `+`, `?` (plus optional lazy `?`).
+    let quant: u8 = if atom_end < pe && (pb[atom_end] == '*' || pb[atom_end] == '+' || pb[atom_end] == '?') { pb[atom_end] } else { 0u8 }
+    let rest = if quant != 0u8 { atom_end + 1u64 } else { atom_end }
+    let lazy = quant != 0u8 && rest < pe && pb[rest] == '?'
+    if lazy { rest += 1u64 }
+
+    if quant == 0u8 {
+        if is_group {
+            // Simple group without quantifier: match inner then rest.
+            if rx_match(t, ti, tn, p, pa + 1u64, atom_end - 1u64, exact, mut fuel) is .Some(mid) {
+                return rx_match(t, mid, tn, p, rest, pe, exact, mut fuel)
+            }
+            return .None
+        }
+        if rx_match_atom(t, ti, tn, p, pa, atom_end, exact) is .Some(mid) {
+            return rx_match(t, mid, tn, p, rest, pe, exact, mut fuel)
+        }
+        return .None
+    }
+
+    if quant == '?' {
+        if lazy {
+            if rx_match(t, ti, tn, p, rest, pe, exact, mut fuel) is .Some(end) { return .Some(end) }
+            let mid = if is_group { rx_match(t, ti, tn, p, pa + 1u64, atom_end - 1u64, exact, mut fuel) }
+                else { rx_match_atom(t, ti, tn, p, pa, atom_end, exact) }
+            if mid is .Some(m) { return rx_match(t, m, tn, p, rest, pe, exact, mut fuel) }
+            return .None
+        }
+        let mid = if is_group { rx_match(t, ti, tn, p, pa + 1u64, atom_end - 1u64, exact, mut fuel) }
+            else { rx_match_atom(t, ti, tn, p, pa, atom_end, exact) }
+        if mid is .Some(m) {
+            if rx_match(t, m, tn, p, rest, pe, exact, mut fuel) is .Some(end) { return .Some(end) }
+        }
+        return rx_match(t, ti, tn, p, rest, pe, exact, mut fuel)
+    }
+
+    // `*` or `+`: collect reachable positions.
+    let min_rep: u64 = if quant == '+' { 1u64 } else { 0u64 }
+    let stops: Vec<u64> = []
+    let cur = ti
+    if min_rep == 0u64 { stops.push(cur) }
+    let reps: u64 = 0
+    while fuel > 0u64 && reps < 4096u64 {
+        let next = if is_group { rx_match(t, cur, tn, p, pa + 1u64, atom_end - 1u64, exact, mut fuel) }
+            else { rx_match_atom(t, cur, tn, p, pa, atom_end, exact) }
+        if next is .Some(m) {
+            if m == cur { break }
+            cur = m
+            reps += 1u64
+            if reps >= min_rep { stops.push(cur) }
+        } else { break }
+    }
+    if lazy {
+        let k: u64 = 0
+        while k < stops.len() {
+            if rx_match(t, stops[k], tn, p, rest, pe, exact, mut fuel) is .Some(end) { return .Some(end) }
+            k += 1u64
+        }
+    } else {
+        let k = stops.len()
+        while k > 0u64 {
+            k -= 1u64
+            if rx_match(t, stops[k], tn, p, rest, pe, exact, mut fuel) is .Some(end) { return .Some(end) }
+        }
+    }
+    .None
+}
+
+/// First regex match of `pat` starting in `[from, to)` within `t`.
+fn regex_find(t: str, from: u64, to: u64, pat: str, exact: bool) -> Option<Sel> {
+    let n = t.len()
+    let pn = pat.len()
+    if pn == 0u64 || from > to { return .None }
+    let lim = std.num.min(to, n)
+    let pb: [u8] = pat
+    // Fast literal prefix skip when pattern starts with a plain non-quantified char and has no top-level `|`.
+    let has_pipe = rx_find_pipe(pat, 0u64, pn) < pn
+    let c0 = pb[0u64]
+    let plain_lead = !has_pipe && c0 != '^' && c0 != '$' && c0 != '.' && c0 != '[' && c0 != '(' && c0 != '\\'
+        && !(pn > 1u64 && (pb[1u64] == '*' || pb[1u64] == '?'))
+    let lo0 = lower(c0)
+    let hi0 = if lo0 >= 'a' && lo0 <= 'z' { lo0 - 32u8 } else { lo0 }
+    let i = from
+    while i <= lim {
+        if plain_lead {
+            if i >= lim { break }
+            i = if exact { std.bytes.find_byte(t, i, lim, c0) } else { std.bytes.find_byte2(t, i, lim, lo0, hi0) }
+            if i >= lim { break }
+        }
+        let fuel = REGEX_FUEL
+        if rx_match(t, i, n, pat, 0u64, pn, exact, mut fuel) is .Some(end) {
+            if end <= n && (end > i || i < lim) {
+                return .Some(Sel { anchor: i, caret: end })
+            }
+        }
+        if i >= lim { break }
+        i = next_char(t, i)
+    }
+    .None
+}

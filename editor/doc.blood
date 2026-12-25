@@ -42,6 +42,8 @@ pub struct Doc {
     gone: bool = false
     /// Stands in when no file is open. Typing turns it into an untitled file.
     blank: bool = false
+    /// Opened by a single click in the sidebar; replaced on the next preview click, pinned on edit.
+    preview: bool = false
     undo: Vec<Change> = []
     redo: Vec<Change> = []
     /// The run going on, and the one that was before the last edit.
@@ -65,6 +67,12 @@ pub struct Doc {
     span_cols: Vec<u64> = []
     span_states: Vec<LexState> = []
     spans: Vec<TokSpan> = []
+    /// Active code folds (sorted, non-overlapping).
+    folds: Vec<Fold> = []
+    /// Git HEAD line hashes and per-line diff marks for the gutter.
+    git_loaded: bool = false
+    git_head: Vec<u64> = []
+    git_marks: Vec<u8> = []
 }
 
 fn copy_str(a: str) -> str {
@@ -311,6 +319,7 @@ fn patch_span_line(mut d: Doc, l0: u64) {
 
 /// Replace `[at, at+old_len)` with `ins`. The line index is patched, not rebuilt.
 fn apply(mut d: Doc, at: u64, old_len: u64, ins: str) {
+    d.preview = false
     let l0 = line_of(d, at)
     let end = at + old_len
     let need = d.text.len() - old_len + ins.len()
@@ -347,7 +356,9 @@ fn apply(mut d: Doc, at: u64, old_len: u64, ins: str) {
         }
         if added == 0u64 { patch_span_line(mut d, l0) }
         else if l0 < d.span_from + d.span_lines { d.span_lines = 0u64 }
+        if !d.folds.is_empty() { let _ = unfold_line(mut d, l0) }
     } else {
+        d.folds.clear()
         let tail: Vec<u64> = []
         let i = after
         while i < d.lines.len() {
@@ -370,6 +381,7 @@ fn apply(mut d: Doc, at: u64, old_len: u64, ins: str) {
     d.anchor = d.caret
     d.dirty = true
     d.blank = false
+    if d.git_loaded && !d.git_head.is_empty() { compute_git_diff(mut d) }
 }
 
 /// An undoable replacement of `[a, b)` by `ins`.

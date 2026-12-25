@@ -1,0 +1,213 @@
+namespace aima
+
+// Code folding: sorted non-overlapping folded line ranges per document,
+// reusing `cli/outline` brace/indent/Markdown span detection.
+
+@derive(Copy, Eq) pub struct Fold {
+    /// Visible header line (0-based).
+    pub start: u64
+    /// Inclusive last hidden line (0-based, strictly > start).
+    pub end: u64
+}
+
+/// Detect a foldable range starting on `line`, if any (brace block, indent block, or Markdown heading).
+fn fold_range_at(d: Doc, line: u64) -> Option<Fold> {
+    let nlines = d.lines.len()
+    if line + 1u64 >= nlines { return .None }
+    let tb: [u8] = d.text
+    let a = d.lines[line]
+    let e = line_end(d, line)
+    let i = a
+    while i < e && (tb[i] == 32u8 || tb[i] == 9u8) { i += 1u64 }
+    if i >= e { return .None }
+    // Markdown heading or symbol declaration: reuse `sym_end_line`.
+    if d.lang == .Markdown {
+        if i == a && tb[i] == '#' {
+            let end = sym_end_line(d, line)
+            if end > line { return .Some(Fold { start: line, end }) }
+        }
+        return .None
+    }
+    if declares(d.text, i, e) {
+        let end = sym_end_line(d, line)
+        if end > line { return .Some(Fold { start: line, end }) }
+    }
+    // Generic brace block starting on `line`.
+    let saw_open = false
+    let depth = brace_delta(d.text, a, e, mut saw_open)
+    if saw_open && depth > 0i64 {
+        let l = line + 1u64
+        let cap = std.num.min(nlines, line + 4000u64)
+        while l < cap {
+            depth += brace_delta(d.text, d.lines[l], line_end(d, l), mut saw_open)
+            if depth <= 0i64 { return .Some(Fold { start: line, end: l }) }
+            l += 1u64
+        }
+        return .None
+    }
+    // Generic indentation block (Python/YAML/Ruby/Lua/Plain).
+    let base_w = lead_width(d, line)
+    let l = line + 1u64
+    let last = line
+    let cap = std.num.min(nlines, line + 4000u64)
+    while l < cap {
+        let la = d.lines[l]
+        let le = line_end(d, l)
+        let k = la
+        while k < le && (tb[k] == 32u8 || tb[k] == 9u8) { k += 1u64 }
+        if k < le {
+            if lead_width(d, l) <= base_w { break }
+            last = l
+        }
+        l += 1u64
+    }
+    if last > line { .Some(Fold { start: line, end: last }) } else { .None }
+}
+
+/// If `line` is the header of an active fold, return that fold.
+fn fold_at_start(d: Doc, line: u64) -> Option<Fold> {
+    if d.folds.is_empty() { return .None }
+    let lo: u64 = 0
+    let hi = d.folds.len()
+    while lo < hi {
+        let mid = (lo + hi) / 2u64
+        let f = d.folds[mid]
+        if f.start == line { return .Some(f) }
+        if f.start < line { lo = mid + 1u64 } else { hi = mid }
+    }
+    .None
+}
+
+/// Skip past any fold hiding `line`. O(1) when no folds exist.
+fn next_visible_line(d: Doc, line: u64) -> u64 {
+    if d.folds.is_empty() { return line }
+    let l = line
+    for f in d.folds {
+        if l > f.start && l <= f.end { l = f.end + 1u64 }
+        else if f.start >= l { break }
+    }
+    l
+}
+
+/// Total number of visible (unfolded) lines in `d`.
+fn visible_line_count(d: Doc) -> u64 {
+    let n = d.lines.len()
+    if d.folds.is_empty() { return n }
+    let hidden: u64 = 0
+    for f in d.folds {
+        if f.end > f.start { hidden += f.end - f.start }
+    }
+    if n > hidden { n - hidden } else { 1u64 }
+}
+
+/// Map 0-based visual row index (without word wrap) to 0-based document line.
+fn visual_to_doc_line(d: Doc, vrow: u64) -> u64 {
+    let last = d.lines.len() - 1u64
+    if d.folds.is_empty() { return std.num.min(vrow, last) }
+    let doc_l = vrow
+    for f in d.folds {
+        if f.start < doc_l { doc_l += f.end - f.start }
+        else { break }
+    }
+    std.num.min(doc_l, last)
+}
+
+/// Map 0-based document line to 0-based visual row index (without word wrap).
+fn doc_to_visual_line(d: Doc, line: u64) -> u64 {
+    if d.folds.is_empty() { return line }
+    let hidden: u64 = 0
+    for f in d.folds {
+        if f.end < line { hidden += f.end - f.start }
+        else if f.start < line { hidden += line - f.start; break }
+        else { break }
+    }
+    if line > hidden { line - hidden } else { 0u64 }
+}
+
+/// Insert `f` into `d.folds`, removing any nested folds inside `f` and keeping sorted order.
+fn add_fold(mut d: Doc, f: Fold) {
+    let next: Vec<Fold> = []
+    let inserted = false
+    for cur in d.folds {
+        // Drop any existing fold covered by or overlapping `f`.
+        if cur.start >= f.start && cur.start <= f.end { continue }
+        if f.start >= cur.start && f.start <= cur.end { return }
+        if !inserted && f.start < cur.start { next.push(f); inserted = true }
+        next.push(cur)
+    }
+    if !inserted { next.push(f) }
+    d.folds = move next
+}
+
+/// Remove any fold whose header is `line` or that hides `line`. Returns true if anything unfolded.
+fn unfold_line(mut d: Doc, line: u64) -> bool {
+    if d.folds.is_empty() { return false }
+    let next: Vec<Fold> = []
+    let removed = false
+    for f in d.folds {
+        if line >= f.start && line <= f.end { removed = true }
+        else { next.push(f) }
+    }
+    if removed { d.folds = move next }
+    removed
+}
+
+/// Fold at `line` (or walk up to the nearest enclosing foldable block). Returns true if folded.
+fn fold_line(mut d: Doc, line: u64) -> bool {
+    if fold_at_start(d, line) is .Some(_) { return false }
+    if fold_range_at(d, line) is .Some(f) {
+        add_fold(mut d, f)
+        // Move caret out of hidden lines onto the fold header.
+        let cl = line_of(d, d.caret)
+        if cl > f.start && cl <= f.end {
+            let p = d.lines[f.start]
+            d.caret = p
+            d.anchor = p
+            d.extra.clear()
+        }
+        return true
+    }
+    // Walk up to find an enclosing block containing `line`.
+    let l = line
+    while l > 0u64 {
+        l -= 1u64
+        if fold_range_at(d, l) is .Some(f) && f.end >= line {
+            add_fold(mut d, f)
+            let p = d.lines[f.start]
+            d.caret = p
+            d.anchor = p
+            d.extra.clear()
+            return true
+        }
+    }
+    false
+}
+
+/// Toggle fold on `line`.
+fn toggle_fold(mut d: Doc, line: u64) -> bool {
+    if unfold_line(mut d, line) { return true }
+    fold_line(mut d, line)
+}
+
+/// Fold all top-level declarations / Markdown headings in `d`.
+fn fold_all(mut d: Doc) {
+    d.folds.clear()
+    let syms: Vec<Found> = []
+    scan_symbols(d, mut syms)
+    for sym in syms {
+        let end = sym_end_line(d, sym.line)
+        if end > sym.line { add_fold(mut d, Fold { start: sym.line, end }) }
+    }
+    let cl = line_of(d, d.caret)
+    for f in d.folds {
+        if cl > f.start && cl <= f.end {
+            let p = d.lines[f.start]
+            d.caret = p
+            d.anchor = p
+            d.extra.clear()
+            break
+        }
+    }
+}
+
+fn unfold_all(mut d: Doc) { d.folds.clear() }

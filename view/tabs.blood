@@ -18,7 +18,8 @@ fn paint_top(mut v: ui.View<Msg>, s: State) {
         let on = k == s.cur
         let hover = s.zone is .Tab(t) && t == k
         if on || hover { round_fill(mut v, x + 2.0, 5.0, width - 4.0, TAB_H - 10.0, 7.0, ink(if on { raised(th) } else { hovered(th) })) }
-        label(mut v, base_name(s.docs[k].path), x + 14.0, 0.0, width - 44.0, TAB_H, ink(if on { th.fg } else { soft(th) }), sans())
+        let label_col = if s.docs[k].preview { if on { dimmed(th) } else { faint(th) } } else if on { th.fg } else { soft(th) }
+        label(mut v, base_name(s.docs[k].path), x + 14.0, 0.0, width - 44.0, TAB_H, ink(label_col), sans())
         if s.docs[k].dirty && !hover {
             round_fill(mut v, x + width - 21.0, TAB_H / 2.0 - 3.5, 7.0, 7.0, 3.5, ink(th.accent))
         } else if on || hover {

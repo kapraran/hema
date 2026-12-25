@@ -23,8 +23,7 @@ fn tone_ink(th: Theme, t: Tok) -> ui.Color {
 /// Paint `[a, b)` in one colour from column `col`, splitting at tabs and skipping what is scrolled
 /// away; nothing past column `limit` is walked. Returns the column reached, so a line is walked
 /// once however many spans it has.
-fn paint_run(mut v: ui.View<Msg>, s: State, cw: f32, gut: f32, lh: f32, left: u64, limit: u64, a: u64, b: u64, col: u64, y: f32, color: ui.Color, face: u8) -> u64 {
-    let n = s.cur
+fn paint_run(mut v: ui.View<Msg>, s: State, n: u64, cw: f32, gut: f32, lh: f32, left: u64, limit: u64, a: u64, b: u64, col: u64, y: f32, color: ui.Color, face: u8) -> u64 {
     let tab = s.docs[n].tab
     let bytes: [u8] = s.docs[n].text
     let i = a
@@ -62,48 +61,100 @@ fn paint_run(mut v: ui.View<Msg>, s: State, cw: f32, gut: f32, lh: f32, left: u6
     at_col
 }
 
-fn paint_selection(mut v: ui.View<Msg>, s: State, cw: f32, a: u64, row: Row, left: u64, y: f32, anchor: u64, caret: u64) {
+fn paint_selection(mut v: ui.View<Msg>, s: State, n: u64, gut: f32, cw: f32, a: u64, row: Row, left: u64, y: f32, anchor: u64, caret: u64) {
     let sa = std.num.min(anchor, caret)
     let sb = std.num.max(anchor, caret)
     if sa == sb || sa > row.end || sb <= row.start { return }
-    let n = s.cur
     let c0 = column(s.docs[n].text, a, std.num.max(sa, row.start), s.docs[n].tab)
     let past = sb > row.end && row.end == shown_end(s.docs[n], row.line)
     let c1 = column(s.docs[n].text, a, std.num.min(sb, row.end), s.docs[n].tab) + if past { 1u64 } else { 0u64 }
     let v0 = std.num.max(c0, left)
-    if c1 > v0 { round_fill(mut v, gutter(s) + (v0 - left).to_f32() * cw, y, (c1 - v0).to_f32() * cw, line_h(s), 3.0, ink(theme(s.theme).sel)) }
+    if c1 > v0 { round_fill(mut v, gut + (v0 - left).to_f32() * cw, y, (c1 - v0).to_f32() * cw, line_h(s), 3.0, ink(theme(s.theme).sel)) }
 }
 
 /// Underline columns `[c0, c1)` of a row.
-fn paint_under(mut v: ui.View<Msg>, s: State, cw: f32, left: u64, c0: u64, c1: u64, y: f32, color: u32) {
+fn paint_under(mut v: ui.View<Msg>, s: State, gut: f32, cw: f32, left: u64, c0: u64, c1: u64, y: f32, color: u32) {
     let v0 = std.num.max(c0, left)
-    if c1 > v0 { fill(mut v, gutter(s) + (v0 - left).to_f32() * cw, y + line_h(s) - 2.0, (c1 - v0).to_f32() * cw, 2.0, ink(color)) }
+    if c1 > v0 { fill(mut v, gut + (v0 - left).to_f32() * cw, y + line_h(s) - 2.0, (c1 - v0).to_f32() * cw, 2.0, ink(color)) }
 }
 
-fn paint_caret(mut v: ui.View<Msg>, s: State, cw: f32, a: u64, row: Row, left: u64, y: f32, at: u64) {
+/// Subtle 1 px vertical indent guides for leading whitespace on a visible row.
+fn paint_indent_guides(mut v: ui.View<Msg>, d: Doc, cw: f32, gut: f32, lh: f32, left: u64, limit: u64, a: u64, b: u64, y: f32, guide_ink: ui.Color) {
+    let step = if d.unit == 0u64 { d.tab } else { d.unit }
+    if step == 0u64 { return }
+    let bytes: [u8] = d.text
+    let col: u64 = 0
+    let i = a
+    while i < b {
+        let c = bytes[i]
+        if c == 32u8 { col += 1u64 }
+        else if c == 9u8 { col = (col / d.tab + 1u64) * d.tab }
+        else { break }
+        i += 1u64
+    }
+    let g = step
+    while g < col && g < limit {
+        if g >= left {
+            let x = gut + (g - left).to_f32() * cw
+            fill(mut v, x, y, 1.0, lh, guide_ink)
+        }
+        g += step
+    }
+}
+
+fn paint_caret(mut v: ui.View<Msg>, s: State, n: u64, gut: f32, cw: f32, a: u64, row: Row, left: u64, y: f32, at: u64) {
     if at < row.start || at > row.end { return }
-    let n = s.cur
     // The end of a wrapped row is the start of the next one.
     if at == row.end && row.end != shown_end(s.docs[n], row.line) { return }
     let col = column(s.docs[n].text, a, at, s.docs[n].tab)
     if col < left { return }
     let th = theme(s.theme)
-    let x = gutter(s) + (col - left).to_f32() * cw
+    let x = gut + (col - left).to_f32() * cw
     fill(mut v, x, y + 1.0, 2.0, line_h(s) - 2.0, ink(th.accent))
 }
 
+fn gutter_for(s: State, n: u64) -> f32 {
+    let need = (digits(s.docs[n].lines.len()) + 3u64).to_f32() * s.size * 0.62
+    std.f32.round(std.f32.max(s.size * GUTTER / 13.0, need))
+}
+
+fn visible_rows_for(s: State, n: u64, first: u64, count: u64) -> Vec<Row> {
+    let cols = text_cols(s)
+    let out: Vec<Row> = []
+    let l = visual_to_doc_line(s.docs[n], first)
+    while l < s.docs[n].lines.len() && out.len() < count {
+        let a = s.docs[n].lines[l]
+        let b = shown_end(s.docs[n], l)
+        let from = a
+        loop {
+            let to = if s.wrap { wrap_end(s.docs[n].text, a, from, b, cols, s.docs[n].tab) } else { b }
+            out.push(Row { line: l, start: from, end: to })
+            if to >= b || out.len() >= count { break }
+            from = to
+        }
+        l = next_visible_line(s.docs[n], l + 1u64)
+    }
+    out
+}
+
 fn paint_code(mut v: ui.View<Msg>, s: State, cw: f32) {
-    let th = theme(s.theme)
     let n = s.cur
+    paint_code_pane(mut v, s, n, s.docs[n].top, s.docs[n].left, code_w(s), true, cw)
+}
+
+fn paint_code_pane(mut v: ui.View<Msg>, s: State, n: u64, top: f32, view_left: u64, wide: f32, active: bool, cw: f32) {
+    let th = theme(s.theme)
     if s.docs[n].blank { paint_welcome(mut v, s); return }
     let lh = line_h(s)
-    let gut = gutter(s)
-    if s.docs[n].ckpts.is_empty() { fill(mut v, gut, 2.0, 2.0, lh - 4.0, ink(th.accent)); return }
-    let top = s.docs[n].top
+    let gut = gutter_for(s, n)
+    if s.docs[n].ckpts.is_empty() {
+        if active { fill(mut v, gut, 2.0, 2.0, lh - 4.0, ink(th.accent)) }
+        return
+    }
     let first = (top / lh).to_u64()
-    let rows = visible_rows(s, first, page(s) + 2u64)
+    let rows = visible_rows_for(s, n, first, page(s) + 2u64)
     let last_line = if rows.is_empty() { first } else { rows[rows.len() - 1u64].line + 1u64 }
-    let cached = s.docs[n].span_lines > 0u64 && s.docs[n].span_tab == s.docs[n].tab && s.docs[n].span_lang == s.docs[n].lang && first >= s.docs[n].span_from && last_line <= s.docs[n].span_from + s.docs[n].span_lines
+    let cached = s.docs[n].folds.is_empty() && s.docs[n].span_lines > 0u64 && s.docs[n].span_tab == s.docs[n].tab && s.docs[n].span_lang == s.docs[n].lang && first >= s.docs[n].span_from && last_line <= s.docs[n].span_from + s.docs[n].span_lines
     let k = std.num.min(first / STRIDE, s.docs[n].ckpts.len() - 1u64)
     let st = s.docs[n].ckpts[k]
     let out: Vec<TokSpan> = []
@@ -119,14 +170,18 @@ fn paint_code(mut v: ui.View<Msg>, s: State, cw: f32) {
     let caret = s.docs[n].caret
     let caret_line = line_of(s.docs[n], caret)
     let plain = sel_from(s.docs[n]) == sel_to(s.docs[n])
-    let marks = bracket_pair(s.docs[n].text, caret)
-    let wanted = copy_str(if s.mode == .Find { s.query } else if s.mode == .ReplaceWith { s.needle } else { "" })
+    let marks: Option<Sel> = if active { bracket_pair(s.docs[n].text, caret) } else { .None }
+    let wanted = copy_str(if active && s.mode == .Find { s.query } else if active && s.mode == .ReplaceWith { s.needle } else { "" })
     let finding = wanted.len() > 0u64
     let exact = finding && exact_case(wanted)
     let piv = if finding { pivot(wanted) } else { 0u64 }
-    let across = (code_w(s) / cw).to_u64() + 1u64
+    let across = (wide / cw).to_u64() + 1u64
     let number_right = gut - 18.0
     let number_ink = ink(faint(th))
+    let guide_ink = ink(edge(th))
+    let has_git = !s.docs[n].git_marks.is_empty()
+    let has_folds = !s.docs[n].folds.is_empty()
+    let doc_bytes: [u8] = s.docs[n].text
     // Without the bold face its stand-in would not line up; headings then stay regular.
     let heavy = if s.docs[n].lang == .Markdown && std.f32.abs(v.measure_text("00000000000000000000000000000000", ui.Font.sized(s.size, FACE_MONO_BOLD)) / 32.0 - cw) < 0.02 { FACE_MONO_BOLD } else { ui.FACE_MONO }
     let y = first.to_f32() * lh - top
@@ -134,20 +189,42 @@ fn paint_code(mut v: ui.View<Msg>, s: State, cw: f32) {
         let a = s.docs[n].lines[row.line]
         let b = shown_end(s.docs[n], row.line)
         if !cached && row.start == a {
+            if !s.docs[n].folds.is_empty() {
+                // Re-sync lex state from nearest checkpoint if a fold jumped over lines.
+                let ck = std.num.min(row.line / STRIDE, s.docs[n].ckpts.len() - 1u64)
+                st = s.docs[n].ckpts[ck]
+                let sl = ck * STRIDE
+                while sl < row.line {
+                    out.clear()
+                    lex_line(mut st, s.docs[n].lang, s.docs[n].text[s.docs[n].lines[sl]..shown_end(s.docs[n], sl)], mut out, mut raw)
+                    sl += 1u64
+                }
+            }
             out.clear()
             lex_line(mut st, s.docs[n].lang, s.docs[n].text[a..b], mut out, mut raw)
         }
         let start_col = if row.start == a { 0u64 } else { column(s.docs[n].text, a, row.start, s.docs[n].tab) }
-        let left = if s.wrap { start_col } else { s.docs[n].left }
+        let left = if s.wrap { start_col } else { view_left }
         let limit = left + across
-        if row.line == caret_line && plain {
-            fill(mut v, 0.0, y, code_w(s), lh, ink(th.line))
+        if active && row.line == caret_line && plain {
+            fill(mut v, 0.0, y, wide, lh, ink(th.line))
         }
-        paint_selection(mut v, s, cw, a, row, left, y, s.docs[n].anchor, caret)
-        for e in s.docs[n].extra { paint_selection(mut v, s, cw, a, row, left, y, e.anchor, e.caret) }
+        if active {
+            paint_selection(mut v, s, n, gut, cw, a, row, left, y, s.docs[n].anchor, caret)
+            for e in s.docs[n].extra { paint_selection(mut v, s, n, gut, cw, a, row, left, y, e.anchor, e.caret) }
+        }
         if row.start == a {
-            let wide = digits(row.line + 1u64).to_f32() * cw
-            code_put(mut v, s, "${row.line + 1u64}", number_right - wide, y + 1.0, wide + 10.0, if row.line == caret_line { ink(th.fg) } else { number_ink }, ui.FACE_MONO)
+            if has_git && row.line < s.docs[n].git_marks.len() {
+                let gm = s.docs[n].git_marks[row.line]
+                if gm == GIT_ADDED { fill(mut v, 2.0, y, 2.0, lh, ink(th.string)) }
+                else if gm == GIT_MODIFIED { fill(mut v, 2.0, y, 2.0, lh, ink(th.accent)) }
+                else if gm == GIT_DELETED { fill(mut v, 2.0, y + lh - 2.0, 5.0, 2.0, ink(th.op)) }
+            }
+            let wide_d = digits(row.line + 1u64).to_f32() * cw
+            code_put(mut v, s, "${row.line + 1u64}", number_right - wide_d, y + 1.0, wide_d + 10.0, if active && row.line == caret_line { ink(th.fg) } else { number_ink }, ui.FACE_MONO)
+            if a < b && (doc_bytes[a] == 32u8 || doc_bytes[a] == 9u8) {
+                paint_indent_guides(mut v, s.docs[n], cw, gut, lh, left, limit, a, b, y, guide_ink)
+            }
         }
         let done = row.start
         let col = start_col
@@ -163,9 +240,9 @@ fn paint_code(mut v: ui.View<Msg>, s: State, cw: f32) {
                 let to = std.num.min(a + span.end, row.end)
                 si += 1u64
                 if from < done || to <= from { continue }
-                if from > done { col = paint_run(mut v, s, cw, gut, lh, left, limit, done, from, col, y + 1.0, fg_ink, ui.FACE_MONO) }
+                if from > done { col = paint_run(mut v, s, n, cw, gut, lh, left, limit, done, from, col, y + 1.0, fg_ink, ui.FACE_MONO) }
                 let face = if span.tone == .Heading || span.tone == .Bold { heavy } else { ui.FACE_MONO }
-                col = paint_run(mut v, s, cw, gut, lh, left, limit, from, to, col, y + 1.0, tone_ink(th, span.tone), face)
+                col = paint_run(mut v, s, n, cw, gut, lh, left, limit, from, to, col, y + 1.0, tone_ink(th, span.tone), face)
                 done = to
             }
         } else {
@@ -174,48 +251,74 @@ fn paint_code(mut v: ui.View<Msg>, s: State, cw: f32) {
                 let from = std.num.max(a + span.start, row.start)
                 let to = std.num.min(a + span.end, row.end)
                 if from < done || to <= from { continue }
-                if from > done { col = paint_run(mut v, s, cw, gut, lh, left, limit, done, from, col, y + 1.0, fg_ink, ui.FACE_MONO) }
+                if from > done { col = paint_run(mut v, s, n, cw, gut, lh, left, limit, done, from, col, y + 1.0, fg_ink, ui.FACE_MONO) }
                 let face = if span.tone == .Heading || span.tone == .Bold { heavy } else { ui.FACE_MONO }
-                col = paint_run(mut v, s, cw, gut, lh, left, limit, from, to, col, y + 1.0, tone_ink(th, span.tone), face)
+                col = paint_run(mut v, s, n, cw, gut, lh, left, limit, from, to, col, y + 1.0, tone_ink(th, span.tone), face)
                 done = to
             }
         }
-        if done < row.end { let _ = paint_run(mut v, s, cw, gut, lh, left, limit, done, row.end, col, y + 1.0, fg_ink, ui.FACE_MONO) }
+        if done < row.end { col = paint_run(mut v, s, n, cw, gut, lh, left, limit, done, row.end, col, y + 1.0, fg_ink, ui.FACE_MONO) }
+        // Fold indicator: chevron in gutter + `… N` pill at end of folded header line.
+        if has_folds && row.start == a && fold_at_start(s.docs[n], row.line) is .Some(f) {
+            code_put(mut v, s, "▸", gut - 14.0, y + 1.0, 14.0, ink(th.accent), ui.FACE_MONO)
+            if col >= left && col < limit {
+                let badge = " … ${f.end - f.start} "
+                let bx = gut + (col - left).to_f32() * cw + 6.0
+                let bw = badge.len().to_f32() * cw
+                round_fill(mut v, bx, y + 2.0, bw, lh - 4.0, 4.0, ink(raised(th)))
+                code_put(mut v, s, badge, bx, y + 1.0, bw + 8.0, ink(soft(th)), ui.FACE_MONO)
+            }
+        }
         // Every other match on screen is underlined while the find box is open.
         if finding {
             let j = row.start
             let at_col = start_col
+            let opts = find_opts(s)
             while j < row.end && at_col < limit {
-                let hit = scan_from(s.docs[n].text, j, row.end, wanted, exact, piv)
-                if hit >= row.end { break }
-                at_col = column_from(s.docs[n].text, j, hit, at_col, s.docs[n].tab)
+                let hit_a = row.end
+                let hit_b = row.end
+                if !opts.word && !opts.regex && !opts.exact {
+                    hit_a = scan_from(s.docs[n].text, j, row.end, wanted, exact, piv)
+                    hit_b = std.num.min(hit_a + wanted.len(), row.end)
+                } else if scan_match(s.docs[n].text, j, row.end, wanted, opts, piv) is .Some(m) {
+                    hit_a = m.anchor
+                    hit_b = std.num.min(m.caret, row.end)
+                }
+                if hit_a >= row.end { break }
+                at_col = column_from(s.docs[n].text, j, hit_a, at_col, s.docs[n].tab)
                 if at_col >= limit { break }
-                let end_col = column_from(s.docs[n].text, hit, std.num.min(hit + wanted.len(), row.end), at_col, s.docs[n].tab)
-                paint_under(mut v, s, cw, left, at_col, end_col, y, th.accent)
+                let end_col = column_from(s.docs[n].text, hit_a, hit_b, at_col, s.docs[n].tab)
+                if end_col > at_col { paint_under(mut v, s, gut, cw, left, at_col, end_col, y, th.accent) }
                 at_col = end_col
-                j = hit + wanted.len()
+                j = if hit_b > j { hit_b } else { next_char(s.docs[n].text, j) }
             }
         }
         if marks is .Some(m) {
             for at in [m.anchor, m.caret] {
                 if at >= row.start && at < row.end {
                     let c0 = column(s.docs[n].text, a, at, s.docs[n].tab)
-                    paint_under(mut v, s, cw, left, c0, c0 + 1u64, y, soft(th))
+                    paint_under(mut v, s, gut, cw, left, c0, c0 + 1u64, y, soft(th))
                 }
             }
         }
-        paint_caret(mut v, s, cw, a, row, left, y, caret)
-        for e in s.docs[n].extra { paint_caret(mut v, s, cw, a, row, left, y, e.caret) }
+        if active {
+            paint_caret(mut v, s, n, gut, cw, a, row, left, y, caret)
+            for e in s.docs[n].extra { paint_caret(mut v, s, n, gut, cw, a, row, left, y, e.caret) }
+        }
         y += lh
     }
+    // Active split pane top accent indicator.
+    if active && s.panes.len() > 1u64 {
+        fill(mut v, 0.0, 0.0, wide, 2.0, ink(th.accent))
+    }
     // A thin bar along the bottom, only while something on screen runs past the edge.
-    if !s.wrap {
+    if active && !s.wrap {
         let fit = text_cols(s)
-        let most = std.num.max(widest(s), s.docs[n].left + fit)
+        let most = std.num.max(widest(s), view_left + fit)
         if most > fit {
-            let room = code_w(s) - gut - 8.0
+            let room = wide - gut - 8.0
             let w = std.f32.max(room * fit.to_f32() / most.to_f32(), 30.0)
-            let x = gut + (room - w) * s.docs[n].left.to_f32() / (most - fit).to_f32()
+            let x = gut + (room - w) * view_left.to_f32() / (most - fit).to_f32()
             round_fill(mut v, x, code_h(s) - 7.0, w, 4.0, 2.0, ink(edge(th)))
         }
     }

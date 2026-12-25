@@ -43,7 +43,8 @@ fn paint_status(mut v: ui.View<Msg>, s: State, width: f32) {
     let sel = if cursors > 0u64 { "     ${cursors + 1u64} cursors" }
         else if picked > 0u64 { "     ${picked} selected" }
         else { copy_str("") }
-    let place = "Ln ${l + 1u64}, Col ${column(s.docs[n].text, s.docs[n].lines[l], caret, s.docs[n].tab) + 1u64}${sel}"
+    let git_tag = if s.branch.len() > 0u64 { "${s.branch}     " } else { "" }
+    let place = "${git_tag}Ln ${l + 1u64}, Col ${column(s.docs[n].text, s.docs[n].lines[l], caret, s.docs[n].tab) + 1u64}${sel}"
     label(mut v, "${place}     ${s.note}", 16.0, 0.0, std.f32.max(width - 260.0, 60.0), STATUS_H, color, sans())
     let ending = if is_crlf(s.docs[n]) { "CRLF" } else { "LF" }
     let steps = if s.docs[n].unit == 0u64 { "Tabs: ${s.docs[n].tab}" } else { "Spaces: ${s.docs[n].unit}" }

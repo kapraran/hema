@@ -13,6 +13,49 @@ pub struct Found {
     pub label: str
 }
 
+/// Options controlling find & replace matching.
+@derive(Copy, Eq) pub struct SearchOpts {
+    pub exact: bool = false
+    pub word: bool = false
+    pub regex: bool = false
+}
+
+fn is_word_boundary(t: str, a: u64, b: u64) -> bool {
+    let n = t.len()
+    let tb: [u8] = t
+    let left_ok = a == 0u64 || !is_word(tb[a - 1u64])
+    let right_ok = b >= n || !is_word(tb[b])
+    left_ok && right_ok
+}
+
+/// Find the first match of `q` in `[from, to)` using `opts`.
+/// Fast path (`!word && !regex`) goes straight to SIMD `scan_from`.
+fn scan_match(t: str, from: u64, to: u64, q: str, opts: SearchOpts, piv: u64) -> Option<Sel> {
+    let qn = q.len()
+    if qn == 0u64 || from >= to { return .None }
+    let exact = opts.exact || exact_case(q)
+    if opts.regex {
+        let i = from
+        while i < to {
+            if regex_find(t, i, to, q, exact) is .Some(m) {
+                if !opts.word || is_word_boundary(t, m.anchor, m.caret) { return .Some(m) }
+                i = if m.caret > i { m.caret } else { next_char(t, i) }
+            } else { return .None }
+        }
+        return .None
+    }
+    let i = from
+    while i < to {
+        let at = scan_from(t, i, to, q, exact, piv)
+        if at >= to { return .None }
+        if !opts.word || is_word_boundary(t, at, at + qn) {
+            return .Some(Sel { anchor: at, caret: at + qn })
+        }
+        i = at + 1u64
+    }
+    .None
+}
+
 fn matches_at(t: str, at: u64, q: str) -> bool {
     if at + q.len() > t.len() { return false }
     let j: u64 = 0
@@ -119,6 +162,126 @@ fn scan_from(t: str, from: u64, to: u64, q: str, exact: bool, k: u64) -> u64 {
         i += 1u64
     }
     n
+}
+
+/// Select the match at or after `from` (before it when `back`), wrapping once, with `opts`.
+fn search_opts(mut d: Doc, q: str, from: u64, back: bool, opts: SearchOpts) -> bool {
+    if !opts.exact && !opts.word && !opts.regex { return search(mut d, q, from, back) }
+    let n = d.text.len()
+    if q.len() == 0u64 { return false }
+    let piv = pivot(q)
+    let start = std.num.min(from, n)
+    if !back {
+        let m = scan_match(d.text, start, n, q, opts, piv)
+        let hit: Option<Sel> = if m is .Some(x) { .Some(x) } else { scan_match(d.text, 0u64, start, q, opts, piv) }
+        if hit is .Some(h) {
+            d.anchor = h.anchor
+            d.caret = h.caret
+            d.extra.clear()
+            return true
+        }
+        return false
+    }
+    // Backward search with options: find last match before `start`, else last match in file.
+    let best: Option<Sel> = .None
+    let i: u64 = 0
+    while i < start {
+        if scan_match(d.text, i, start, q, opts, piv) is .Some(m) {
+            if m.anchor < start { best = .Some(m) }
+            i = if m.caret > i { m.caret } else { next_char(d.text, i) }
+        } else { break }
+    }
+    if best is .None {
+        i = start
+        while i < n {
+            if scan_match(d.text, i, n, q, opts, piv) is .Some(m) {
+                best = .Some(m)
+                i = if m.caret > i { m.caret } else { next_char(d.text, i) }
+            } else { break }
+        }
+    }
+    if best is .Some(h) {
+        d.anchor = h.anchor
+        d.caret = h.caret
+        d.extra.clear()
+        return true
+    }
+    false
+}
+
+fn count_matches_opts(t: str, q: str, at: u64, origin: u64, opts: SearchOpts) -> [u64; 2] {
+    if !opts.exact && !opts.word && !opts.regex { return count_matches_from(t, q, at, origin) }
+    let total: u64 = 0
+    let which: u64 = 0
+    let n = t.len()
+    if q.len() == 0u64 { return [0u64, 0u64] }
+    let piv = pivot(q)
+    let i: u64 = 0
+    while total < COUNT_MAX && i < n {
+        if scan_match(t, i, n, q, opts, piv) is .Some(m) {
+            total += 1u64
+            if m.anchor == at { which = total }
+            i = if m.caret > i { m.caret } else { next_char(t, i) }
+        } else { break }
+    }
+    [total, which]
+}
+
+/// Add the lines of `text` matching `q` under `opts` to `out`.
+fn search_text_opts(path: str, text: str, q: str, opts: SearchOpts, mut out: Vec<Found>) {
+    if !opts.word && !opts.regex && opts.exact { search_text(path, text, q, mut out); return }
+    let n = text.len()
+    if q.len() == 0u64 { return }
+    let piv = pivot(q)
+    let line: u64 = 0
+    let start: u64 = 0
+    let i: u64 = 0
+    while i < n && out.len() < MAX_FOUND {
+        let m = scan_match(text, i, n, q, opts, piv)
+        if m is .None { break }
+        let hit = if m is .Some(x) { x.anchor } else { n }
+        if hit >= n { break }
+        while start < hit {
+            let nl = std.bytes.find_byte(text, start, hit, 10u8)
+            if nl >= hit { break }
+            line += 1u64
+            start = nl + 1u64
+        }
+        let end = std.bytes.find_byte(text, hit, n, 10u8)
+        let a = start
+        while a < end && (text.byte(a) == 9u8 || text.byte(a) == 32u8) { a += 1u64 }
+        let b = std.num.min(end, a + 80u64)
+        while b > a && b < n && is_cont(text.byte(b)) { b -= 1u64 }
+        out.push(Found { path: copy_str(path), line, label: "${path}:${line + 1u64}   ${text[a..b]}" })
+        if end >= n { break }
+        line += 1u64
+        start = end + 1u64
+        i = start
+    }
+}
+
+/// Replace all matches of `q` in `text[lo..hi)` under `opts` with `with`. Returns `(new_text, count)`.
+fn replace_in_range(text: str, lo: u64, hi: u64, q: str, with: str, opts: SearchOpts, mut count: u64) -> str {
+    let n = text.len()
+    let end = std.num.min(hi, n)
+    if q.len() == 0u64 || lo >= end { return copy_str(text) }
+    let piv = pivot(q)
+    let out = std.text.with_capacity(n)
+    out.push(text[0u64..lo])
+    let done = lo
+    let i = lo
+    while i < end {
+        if scan_match(text, i, end, q, opts, piv) is .Some(m) {
+            if m.caret > end { break }
+            out.push(text[done..m.anchor])
+            out.push(with)
+            count += 1u64
+            done = m.caret
+            i = if m.caret > i { m.caret } else { next_char(text, i) }
+        } else { break }
+    }
+    out.push(text[done..n])
+    out
 }
 
 /// Select the match at or after `from` (before it when `back`), wrapping once.

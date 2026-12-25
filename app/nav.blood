@@ -1,0 +1,213 @@
+namespace aima
+
+// Navigation history (Alt+Left / Alt+Right) and zero-LSP Jump to Definition (F12).
+
+const MAX_NAV: u64 = 64
+
+pub struct NavLoc {
+    pub path: str
+    pub line: u64
+    pub col: u64
+}
+
+fn current_loc(s: State) -> NavLoc {
+    let i = s.cur
+    let l = line_of(s.docs[i], s.docs[i].caret)
+    let c = column(s.docs[i].text, s.docs[i].lines[l], s.docs[i].caret, s.docs[i].tab)
+    NavLoc { path: copy_str(s.docs[i].path), line: l, col: c }
+}
+
+/// Record the current cursor position before a jump.
+fn push_nav(mut s: State) {
+    let i = s.cur
+    if s.docs[i].blank { return }
+    let loc = current_loc(s)
+    if s.nav_at < s.nav.len() { s.nav.truncate(s.nav_at) }
+    if !s.nav.is_empty() {
+        let last = s.nav[s.nav.len() - 1u64]
+        let diff = if last.line > loc.line { last.line - loc.line } else { loc.line - last.line }
+        if last.path == loc.path && diff <= 2u64 { return }
+    }
+    if s.nav.len() >= MAX_NAV {
+        let k: u64 = 0
+        while k + 1u64 < s.nav.len() { s.nav.swap(k, k + 1u64); k += 1u64 }
+        s.nav.truncate(k)
+    }
+    s.nav.push(move loc)
+    s.nav_at = s.nav.len()
+}
+
+fn go_nav(mut s: State, idx: u64) {
+    let path = copy_str(s.nav[idx].path)
+    let line = s.nav[idx].line
+    let i = s.cur
+    if path == s.docs[i].path {
+        jump(mut s, line)
+    } else if path.len() > 0u64 {
+        s.open_next = move path
+        s.open_preview = false
+        s.goto_line = line + 1u64
+        s.request = .OpenPick
+    }
+}
+
+/// Alt+Left: step back in navigation history.
+fn nav_back(mut s: State) {
+    if s.nav_at == 0u64 { s.note = copy_str("no earlier location"); return }
+    if s.nav_at == s.nav.len() {
+        let cur = current_loc(s)
+        let prev = s.nav[s.nav_at - 1u64]
+        let diff = if prev.line > cur.line { prev.line - cur.line } else { cur.line - prev.line }
+        if prev.path != cur.path || diff > 2u64 {
+            s.nav.push(move cur)
+        }
+    }
+    s.nav_at -= 1u64
+    let at = s.nav_at
+    go_nav(mut s, at)
+}
+
+/// Alt+Right: step forward in navigation history.
+fn nav_forward(mut s: State) {
+    if s.nav_at + 1u64 >= s.nav.len() { s.note = copy_str("no later location"); return }
+    s.nav_at += 1u64
+    let at = s.nav_at
+    go_nav(mut s, at)
+}
+
+// ---- Jump to Definition (zero-LSP) ------------------------------------------
+
+/// Word identifier under `caret` in `d`.
+fn word_at(d: Doc, caret: u64) -> str {
+    let n = d.text.len()
+    if n == 0u64 { return copy_str("") }
+    let p = std.num.min(caret, n)
+    if p == n && p > 0u64 { p -= 1u64 }
+    if !is_word(d.text.byte(p)) && p > 0u64 && is_word(d.text.byte(p - 1u64)) { p -= 1u64 }
+    if !is_word(d.text.byte(p)) { return copy_str("") }
+    let a = p
+    let b = p
+    while a > 0u64 && is_word(d.text.byte(a - 1u64)) { a -= 1u64 }
+    while b < n && is_word(d.text.byte(b)) { b += 1u64 }
+    copy_str(d.text[a..b])
+}
+
+/// Check if declaration line `line` defines `name` (either exact or `Type.name`).
+fn defines_name(line: str, name: str, is_md: bool) -> bool {
+    let s2 = sym_full_name(line, is_md)
+    if s2 == name { return true }
+    if s2.len() > name.len() + 1u64 && s2.ends_with(name) && s2.byte(s2.len() - name.len() - 1u64) == '.' {
+        return true
+    }
+    false
+}
+
+/// Find declarations of `name` inside `text`, pre-filtered with SIMD `std.bytes.find`.
+fn find_defs_in_text(path: str, text: str, name: str, mut out: Vec<Found>) {
+    let n = text.len()
+    if name.len() == 0u64 || name.len() > n { return }
+    // Fast SIMD reject: if `name` does not occur anywhere in `text`, skip immediately.
+    if std.bytes.find(text, 0u64, n, name) >= n { return }
+    let md = Lang.from_name(path) == .Markdown
+    let tb: [u8] = text
+    let line: u64 = 0
+    let pos: u64 = 0
+    while pos < n && out.len() < 40u64 {
+        let nl = std.bytes.find_byte(text, pos, n, 10u8)
+        let end = if nl > pos && tb[nl - 1u64] == 13u8 { nl - 1u64 } else { nl }
+        let i = pos
+        while i < end && (tb[i] == 32u8 || tb[i] == 9u8) { i += 1u64 }
+        if i < end {
+            let is_decl = if md { i == pos && tb[i] == '#' } else { declares(text, i, end) }
+            if is_decl {
+                let slice = text[i..end]
+                if defines_name(slice, name, md) {
+                    let b = std.num.min(end, i + 80u64)
+                    while b > i && b < end && is_cont(tb[b]) { b -= 1u64 }
+                    out.push(Found { path: copy_str(path), line, label: "${path}:${line + 1u64}   ${text[i..b]}" })
+                }
+            }
+        }
+        if nl >= n { break }
+        pos = nl + 1u64
+        line += 1u64
+    }
+}
+
+/// F12: Jump to definition of the symbol under the cursor (current file, open tabs, then workspace).
+fn goto_definition(mut s: State) needs { std.sys.Fs, std.sys.Clock } {
+    let i = s.cur
+    let name = word_at(s.docs[i], s.docs[i].caret)
+    if name.len() == 0u64 { s.note = copy_str("no symbol under cursor"); return }
+    let cur_path = copy_str(s.docs[i].path)
+    let cur_line = line_of(s.docs[i], s.docs[i].caret)
+    let hits: Vec<Found> = []
+    // 1. Current document first.
+    find_defs_in_text(cur_path, s.docs[i].text, name, mut hits)
+    // 2. Other open tabs.
+    let k: u64 = 0
+    while k < s.docs.len() && hits.len() < 40u64 {
+        if k != i && !s.docs[k].blank {
+            find_defs_in_text(s.docs[k].path, s.docs[k].text, name, mut hits)
+        }
+        k += 1u64
+    }
+    // 3. Indexed workspace files (if not already found in current file, or to catch other defs).
+    if hits.is_empty() {
+        if s.index.is_empty() { index_files(mut s) }
+        let bytes: u64 = 0
+        k = 0u64
+        while k < s.index.len() && hits.len() < 40u64 && bytes < SEARCH_BYTES {
+            let path = copy_str(s.index[k])
+            let already = false
+            for d in s.docs { if d.path == path { already = true; break } }
+            if !already && !is_binary(path) && !is_image(path) {
+                try {
+                    let text = std.sys.Fs.read_text(path)?
+                    bytes += text.len()
+                    find_defs_in_text(path, text, name, mut hits)
+                } catch {
+                    std.sys.IoError { .. } => {}
+                    std.Malformed { .. } => {}
+                }
+            }
+            k += 1u64
+        }
+    }
+    // Filter out the exact line we're already standing on if another definition exists.
+    if hits.len() > 1u64 {
+        let filtered: Vec<Found> = []
+        for h in hits {
+            if !(h.path == cur_path && h.line == cur_line) {
+                filtered.push(Found { path: copy_str(h.path), line: h.line, label: copy_str(h.label) })
+            }
+        }
+        if !filtered.is_empty() { hits = move filtered }
+    }
+    if hits.is_empty() {
+        s.note = "no definition found for ${name}"
+        return
+    }
+    push_nav(mut s)
+    if hits.len() == 1u64 {
+        let target_path = copy_str(hits[0u64].path)
+        let target_line = hits[0u64].line
+        if target_path == cur_path {
+            jump(mut s, target_line)
+        } else {
+            open_path(mut s, target_path)
+            jump(mut s, target_line)
+        }
+        s.note = "definition of ${name}"
+        return
+    }
+    // Multiple definitions: open the search results picker so user can choose.
+    s.found = move hits
+    s.hits.clear()
+    let j: u64 = 0
+    while j < s.found.len() { s.hits.push(j); j += 1u64 }
+    s.hit = 0u64
+    s.mode = .Search
+    s.query = move name
+    s.note = "${s.found.len()} definitions found"
+}

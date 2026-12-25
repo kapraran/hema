@@ -27,11 +27,15 @@ fn gutter(s: State) -> f32 {
 
 fn code_h(s: State) -> f32 { std.f32.max(s.h - TAB_H - STATUS_H, LINE_H) }
 fn code_w(s: State) -> f32 { std.f32.max(s.w - side_w(s) - map_w(s), 160.0) }
+fn pane_w(s: State) -> f32 {
+    let pc = pane_count(s)
+    if pc <= 1u64 { code_w(s) } else { std.f32.max((code_w(s) - (pc - 1u64).to_f32()) / pc.to_f32(), 120.0) }
+}
 fn page(s: State) -> u64 { (code_h(s) / line_h(s)).to_u64() }
 
 /// Columns that fit across the editor. An estimate, so update and paint agree.
 fn text_cols(s: State) -> u64 {
-    let w = std.f32.max(code_w(s) - gutter(s) - 16.0, 80.0)
+    let w = std.f32.max(pane_w(s) - gutter(s) - 16.0, 80.0)
     (w / (s.size * 8.0 / 13.0)).to_u64()
 }
 
@@ -42,7 +46,7 @@ fn lists(m: Mode) -> bool { m == .Goto || m == .Command || m == .Symbol || m == 
 
 /// Rows the open palette lists.
 fn pal_rows(s: State) -> u64 {
-    if !lists(s.mode) && s.mode != .Search { return 0u64 }
+    if !lists(s.mode) && s.mode != .Search && s.mode != .SearchReplaceWith { return 0u64 }
     if s.mode == .Goto && s.query.len() > 0u64 && s.query.byte(0u64) == ':' { return 0u64 }
     std.num.min(s.hits.len(), pal_fit(s))
 }
@@ -99,12 +103,12 @@ fn wrap_end(t: str, a: u64, from: u64, b: u64, cols: u64, tab: u64) -> u64 {
     b
 }
 
-/// Up to `count` rows from line `first` of the current document.
+/// Up to `count` rows from visual row `first` of the current document (skipping folded lines).
 fn visible_rows(s: State, first: u64, count: u64) -> Vec<Row> {
     let n = s.cur
     let cols = text_cols(s)
     let out: Vec<Row> = []
-    let l = first
+    let l = visual_to_doc_line(s.docs[n], first)
     while l < s.docs[n].lines.len() && out.len() < count {
         let a = s.docs[n].lines[l]
         let b = shown_end(s.docs[n], l)
@@ -115,7 +119,7 @@ fn visible_rows(s: State, first: u64, count: u64) -> Vec<Row> {
             if to >= b || out.len() >= count { break }
             from = to
         }
-        l += 1u64
+        l = next_visible_line(s.docs[n], l + 1u64)
     }
     out
 }

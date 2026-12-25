@@ -28,6 +28,14 @@ fn close_tab(mut s: State, i: u64) {
 
 fn drop_tab(mut s: State, i: u64) {
     s.overwrite = 0u64
+    if s.docs[i].path.len() > 0u64 {
+        if s.closed.len() >= 32u64 {
+            let k: u64 = 0
+            while k + 1u64 < s.closed.len() { s.closed.swap(k, k + 1u64); k += 1u64 }
+            s.closed.truncate(k)
+        }
+        s.closed.push(copy_str(s.docs[i].path))
+    }
     let j = i
     while j + 1u64 < s.docs.len() {
         s.docs.swap(j, j + 1u64)
@@ -36,6 +44,18 @@ fn drop_tab(mut s: State, i: u64) {
     s.docs.truncate(j)
     if s.docs.is_empty() { s.docs.push(blank_doc()); fit_indent(mut s.docs[0u64], s.settings) }
     if s.cur > i || s.cur >= s.docs.len() { s.cur = if s.cur == 0u64 { 0u64 } else { s.cur - 1u64 } }
+    panes_after_drop(mut s, i)
+}
+
+/// Ctrl+Shift+T: reopen the most recently closed file.
+fn reopen_closed(mut s: State) {
+    if s.closed.is_empty() { s.note = copy_str("no recently closed tabs"); return }
+    let last = s.closed.len() - 1u64
+    let path = copy_str(s.closed[last])
+    s.closed.truncate(last)
+    s.open_next = move path
+    s.open_preview = false
+    s.request = .OpenPick
 }
 
 /// Close every tab that has nothing to lose, except `keep` (pass the tab count for none).
@@ -64,10 +84,32 @@ fn request_quit(mut s: State) {
 
 /// Show `path`, reusing its tab (or an untouched empty one).
 pub fn show_doc(mut s: State, path: str, move text: str) {
+    show_doc_mode(mut s, path, move text, false)
+}
+
+/// Show `path`, optionally as a preview tab (which reuses any clean preview tab).
+pub fn show_doc_mode(mut s: State, path: str, move text: str, preview: bool) {
     let k: u64 = 0
     while k < s.docs.len() {
-        if s.docs[k].path == path { s.cur = k; return }
+        if s.docs[k].path == path {
+            s.cur = k
+            if !preview { s.docs[k].preview = false }
+            return
+        }
         k += 1u64
+    }
+    if preview {
+        let p: u64 = 0
+        while p < s.docs.len() {
+            if s.docs[p].preview && !s.docs[p].dirty {
+                s.docs[p] = new_doc(path, move text)
+                s.docs[p].preview = true
+                s.cur = p
+                fit_indent(mut s.docs[p], s.settings)
+                return
+            }
+            p += 1u64
+        }
     }
     let i = s.cur
     if s.docs[i].path.len() == 0u64 && !s.docs[i].dirty {
@@ -77,5 +119,6 @@ pub fn show_doc(mut s: State, path: str, move text: str) {
         s.cur = s.docs.len() - 1u64
     }
     let c = s.cur
+    s.docs[c].preview = preview
     fit_indent(mut s.docs[c], s.settings)
 }

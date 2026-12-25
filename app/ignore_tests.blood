@@ -1,0 +1,26 @@
+namespace aima
+
+test "gitignore parses comments, wildcards, dir_only, and negation" {
+    let rules = parse_gitignore("# comment\n*.log\nbuild/\n!important.log\ndocs/*.tmp\n")
+    assert(is_ignored(rules, "debug.log", false))
+    assert(is_ignored(rules, "sub/debug.log", false))
+    assert(!is_ignored(rules, "important.log", false))
+    assert(is_ignored(rules, "build", true))
+    assert(!is_ignored(rules, "build", false))
+    assert(is_ignored(rules, "docs/foo.tmp", false))
+    assert(!is_ignored(rules, "src/foo.tmp", false))
+}
+
+test "fuzzy_score ranks boundary and basename matches higher" {
+    let ql = lower_str("eddoc")
+    let c0 = ql.byte(0u64)
+    let u0 = c0 - 32u8
+    let pc = ql.byte(pivot(ql))
+    let pu = pc - 32u8
+    let lc = ql.byte(ql.len() - 1u64)
+    let lu = lc - 32u8
+    let s1 = fuzzy_score("editor/doc.blood", ql, c0, u0, pc, pu, lc, lu)
+    let s2 = fuzzy_score("extended_module_clock.txt", ql, c0, u0, pc, pu, lc, lu)
+    assert(s1 > s2)
+    assert(fuzzy_score("main.blood", ql, c0, u0, pc, pu, lc, lu) < 0i64)
+}

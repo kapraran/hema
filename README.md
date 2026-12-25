@@ -10,9 +10,13 @@ A stupidly fast, native text editor for Windows, written in [Blood](https://gith
 
 ## Features
 
-- Goto anything, goto symbol and a command palette
-- Multiple cursors, find and replace, find in files
-- Folder tree, tabs and minimap
+- Split panes (up to 3 side-by-side columns)
+- Goto anything (`.gitignore`-aware, ranked fuzzy scoring), goto symbol, jump to definition (`F12`), navigation history (`Alt+Left` / `Alt+Right`), and a command palette
+- Code folding (brace, indent, and Markdown heading spans) with gutter fold toggles
+- Multiple cursors (`Ctrl+D`, `Alt+F3` select all, `Alt+drag` box selection), join lines, and indent guides
+- Find and replace with exact case (`Alt+C`), whole word (`Alt+W`), regex (`Alt+R`), in-selection (`Alt+L`), find in files, and replace in files (`Ctrl+Shift+H`)
+- Git branch in the status bar, live diff gutter markers (added / modified / deleted), and hunk navigation (`Alt+F5`)
+- Folder tree with preview tabs, reopen closed tab (`Ctrl+Shift+T`), tabs and minimap
 - Reads `.editorconfig`, and otherwise keeps to the indentation a file already uses
 - Settings in a JSON file that allows comments
 - Highlighting for JS, Go, Markdown and many more (no LSP)
@@ -83,13 +87,21 @@ cd aima
 | `Ctrl+P` | Goto anything |
 | `Ctrl+R` | Goto symbol |
 | `Ctrl+G` | Goto line |
+| `F12` | Go to definition (zero-LSP) |
+| `Alt+Left` / `Alt+Right` | Navigate back / forward |
 | `Ctrl+Shift+P` | Command palette |
-| `Ctrl+D` | Select word, then add the next occurrence |
-| `Ctrl+click`, `Ctrl+Alt+Up` / `Down` | Add a cursor |
-| `Ctrl+F` / `Ctrl+H` | Find / replace |
+| `Ctrl+\` / `Ctrl+Shift+\` | Split right (up to 3 panes) / close split pane |
+| `Ctrl+1` / `2` / `3` | Focus split pane 1 / 2 / 3 |
+| `Ctrl+Shift+[` / `]` | Fold / unfold block (or click gutter) |
+| `Ctrl+D` / `Alt+F3` | Add next occurrence / select all occurrences |
+| `Ctrl+click`, `Ctrl+Alt+Up` / `Down`, `Alt+drag` | Add cursor / column box selection |
+| `Ctrl+J` | Join lines |
+| `Ctrl+Shift+T` | Reopen closed tab |
+| `Ctrl+F` / `Ctrl+H` | Find / replace (`Alt+C` case, `Alt+W` word, `Alt+R` regex, `Alt+L` in selection) |
 | `F3` / `Shift+F3` | Next / previous match |
 | `Enter` / `Ctrl+Enter` | While replacing: this match / all of them |
-| `Ctrl+Shift+F` | Find in files |
+| `Ctrl+Shift+F` / `Ctrl+Shift+H` | Find in files / replace in files |
+| `Alt+F5` / `Shift+Alt+F5` | Next / previous Git change |
 | `Ctrl+O` / `Ctrl+Shift+O` | Open file / folder |
 | `Ctrl+B` | Toggle the side bar |
 | `Ctrl+/` | Toggle comment |

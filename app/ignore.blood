@@ -1,0 +1,80 @@
+namespace aima
+
+// `.gitignore` parsing and matching for the sidebar, Ctrl+P index, and Find in Files.
+
+pub struct IgnoreRule {
+    pub pattern: str
+    pub negated: bool
+    pub dir_only: bool
+    pub has_slash: bool
+}
+
+const IGNORE_MAX: u64 = 65536
+const IGNORE_FUEL: u64 = 4000
+
+fn parse_gitignore(text: str) -> Vec<IgnoreRule> {
+    let rules: Vec<IgnoreRule> = []
+    let n = text.len()
+    let tb: [u8] = text
+    let i: u64 = 0
+    while i < n {
+        let e = std.bytes.find_byte(text, i, n, 10u8)
+        let end = e
+        if end > i && tb[end - 1u64] == 13u8 { end -= 1u64 }
+        // Trim unescaped trailing spaces.
+        while end > i && tb[end - 1u64] == 32u8 && !(end >= i + 2u64 && tb[end - 2u64] == '\\') {
+            end -= 1u64
+        }
+        let a = i
+        i = if e < n { e + 1u64 } else { n }
+        if a >= end || tb[a] == '#' { continue }
+        let negated = false
+        if tb[a] == '!' { negated = true; a += 1u64 }
+        else if tb[a] == '\\' && a + 1u64 < end && (tb[a + 1u64] == '#' || tb[a + 1u64] == '!') { a += 1u64 }
+        if a >= end { continue }
+        let dir_only = false
+        if tb[end - 1u64] == '/' { dir_only = true; end -= 1u64 }
+        if a >= end { continue }
+        let has_slash = false
+        if tb[a] == '/' { has_slash = true; a += 1u64 }
+        if a >= end { continue }
+        let k = a
+        while k < end {
+            if tb[k] == '/' { has_slash = true; break }
+            k += 1u64
+        }
+        rules.push(IgnoreRule { pattern: copy_str(text[a..end]), negated, dir_only, has_slash })
+    }
+    rules
+}
+
+fn load_gitignore(mut s: State) needs { std.sys.Fs } {
+    s.ignores.clear()
+    try {
+        let st = std.sys.Fs.lstat(".gitignore")?
+        if st.len > IGNORE_MAX { return }
+        let text = std.sys.Fs.read_text(".gitignore")?
+        s.ignores = parse_gitignore(text)
+    } catch {
+        std.sys.IoError { .. } => {}
+        std.Malformed { .. } => {}
+    }
+}
+
+/// Whether `path` (relative to workspace root, forward slashes) is ignored by `rules`.
+fn is_ignored(rules: Vec<IgnoreRule>, path: str, is_dir: bool) -> bool {
+    if rules.is_empty() { return false }
+    let ignored = false
+    let name = base_name(path)
+    for r in rules {
+        if r.dir_only && !is_dir { continue }
+        let fuel = IGNORE_FUEL
+        let hit = if r.has_slash {
+            glob(r.pattern, path, mut fuel)
+        } else {
+            glob(r.pattern, name, mut fuel)
+        }
+        if hit { ignored = !r.negated }
+    }
+    ignored
+}

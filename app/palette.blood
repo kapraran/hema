@@ -24,6 +24,85 @@ fn lower_str(q: str) -> str {
     out
 }
 
+fn is_sep(c: u8) -> bool {
+    c == '/' || c == '\\' || c == '_' || c == '-' || c == '.' || c == 32u8 || c == ':'
+}
+
+/// Single-pass fuzzy scorer against already-lowercased `ql` (non-empty).
+/// Uses SIMD pre-reject on the pivot byte `(pc, pu)` and last byte `(lc, lu)` so ~90-99% of
+/// non-matching paths fail in 1-2 SIMD scans without entering any byte loop.
+fn fuzzy_score(name: str, ql: str, c0: u8, u0: u8, pc: u8, pu: u8, lc: u8, lu: u8) -> i64 {
+    let nn = name.len()
+    let qn = ql.len()
+    if qn > nn { return -1i64 }
+    if pc != c0 && std.bytes.find_byte2(name, 0u64, nn, pc, pu) >= nn { return -1i64 }
+    if lc != c0 && lc != pc && std.bytes.find_byte2(name, 0u64, nn, lc, lu) >= nn { return -1i64 }
+    let first = std.bytes.find_byte2(name, 0u64, nn, c0, u0)
+    if first >= nn { return -1i64 }
+    let nb: [u8] = name
+    let qb: [u8] = ql
+    let score: i64 = 10i64
+    let prev: u64 = first
+    let run: u64 = 1
+    let max_run: u64 = 1
+    if first == 0u64 || is_sep(nb[first - 1u64]) { score += 32i64 }
+    else if nb[first] >= 'A' && nb[first] <= 'Z' && nb[first - 1u64] >= 'a' && nb[first - 1u64] <= 'z' { score += 26i64 }
+    let j: u64 = 1
+    let pos = first + 1u64
+    while pos < nn && j < qn {
+        if lower(nb[pos]) == qb[j] {
+            score += 10i64
+            if pos == prev + 1u64 {
+                score += 28i64
+                run += 1u64
+            } else {
+                let gap = pos - prev - 1u64
+                score -= std.num.min(gap, 8u64).to_i64()
+                run = 1u64
+            }
+            if run > max_run { max_run = run }
+            if is_sep(nb[pos - 1u64]) { score += 32i64 }
+            else if nb[pos] >= 'A' && nb[pos] <= 'Z' && nb[pos - 1u64] >= 'a' && nb[pos - 1u64] <= 'z' { score += 26i64 }
+            prev = pos
+            j += 1u64
+        }
+        pos += 1u64
+    }
+    if j < qn { return -1i64 }
+    if max_run == qn { score += 120i64 }
+    // Basename bonus (only computed for actual matches).
+    let s = nn
+    while s > 0u64 {
+        s -= 1u64
+        if nb[s] == '/' {
+            if first > s { score += 48i64 }
+            else if prev > s { score += 16i64 }
+            break
+        }
+    }
+    let penalty = (nn / 4u64).to_i64()
+    if score > penalty { score - penalty } else { 1i64 }
+}
+
+/// Insert `(id, score)` into parallel top-K vectors sorted descending by score.
+fn push_ranked(mut hits: Vec<u64>, mut scores: Vec<i64>, id: u64, score: i64, cap: u64) {
+    let n = hits.len()
+    if n >= cap && score <= scores[n - 1u64] { return }
+    if n < cap {
+        hits.push(id)
+        scores.push(score)
+    } else {
+        hits[n - 1u64] = id
+        scores[n - 1u64] = score
+    }
+    let k = hits.len() - 1u64
+    while k > 0u64 && scores[k] > scores[k - 1u64] {
+        hits.swap(k, k - 1u64)
+        scores.swap(k, k - 1u64)
+        k -= 1u64
+    }
+}
+
 /// Subsequence match against already-lowercased `ql` (non-empty), with first byte `(c0, u0)`.
 fn fuzzy_lo(name: str, ql: str, c0: u8, u0: u8) -> bool {
     let nn = name.len()
@@ -127,15 +206,18 @@ fn refilter(mut s: State) {
         let ql = lower_str(s.query)
         let c0 = ql.byte(0u64)
         let u0 = if c0 >= 'a' && c0 <= 'z' { c0 - 32u8 } else { c0 }
-        let loose: Vec<u64> = []
+        let pc = ql.byte(pivot(ql))
+        let pu = if pc >= 'a' && pc <= 'z' { pc - 32u8 } else { pc }
+        let lc = ql.byte(ql.len() - 1u64)
+        let lu = if lc >= 'a' && lc <= 'z' { lc - 32u8 } else { lc }
+        let scores: Vec<i64> = []
+        scores.reserve(total)
         let k: u64 = 0
         while k < total {
-            let name = command_name(k)
-            if contains_lo(name, ql, c0, u0) { s.hits.push(k) }
-            else if fuzzy_lo(name, ql, c0, u0) { loose.push(k) }
+            let sc = fuzzy_score(command_name(k), ql, c0, u0, pc, pu, lc, lu)
+            if sc >= 0i64 { push_ranked(mut s.hits, mut scores, k, sc, total) }
             k += 1u64
         }
-        for id in loose { s.hits.push(id) }
         preview(mut s)
         return
     }
@@ -149,16 +231,18 @@ fn refilter(mut s: State) {
         let ql = lower_str(s.query)
         let c0 = ql.byte(0u64)
         let u0 = if c0 >= 'a' && c0 <= 'z' { c0 - 32u8 } else { c0 }
-        let loose: Vec<u64> = []
+        let pc = ql.byte(pivot(ql))
+        let pu = if pc >= 'a' && pc <= 'z' { pc - 32u8 } else { pc }
+        let lc = ql.byte(ql.len() - 1u64)
+        let lu = if lc >= 'a' && lc <= 'z' { lc - 32u8 } else { lc }
+        let scores: Vec<i64> = []
+        scores.reserve(200u64)
         let k: u64 = 0
-        while k < s.symbols.len() && s.hits.len() < 200u64 {
-            let label = s.symbols[k].label
-            if contains_lo(label, ql, c0, u0) { s.hits.push(k) }
-            else if loose.len() < 200u64 && fuzzy_lo(label, ql, c0, u0) { loose.push(k) }
+        while k < s.symbols.len() {
+            let sc = fuzzy_score(s.symbols[k].label, ql, c0, u0, pc, pu, lc, lu)
+            if sc >= 0i64 { push_ranked(mut s.hits, mut scores, k, sc, 200u64) }
             k += 1u64
         }
-        let j: u64 = 0
-        while s.hits.len() < 200u64 && j < loose.len() { s.hits.push(loose[j]); j += 1u64 }
         return
     }
     if empty {
@@ -170,16 +254,26 @@ fn refilter(mut s: State) {
     let ql = lower_str(s.query)
     let c0 = ql.byte(0u64)
     let u0 = if c0 >= 'a' && c0 <= 'z' { c0 - 32u8 } else { c0 }
-    let loose: Vec<u64> = []
+    let pc = ql.byte(pivot(ql))
+    let pu = if pc >= 'a' && pc <= 'z' { pc - 32u8 } else { pc }
+    let lc = ql.byte(ql.len() - 1u64)
+    let lu = if lc >= 'a' && lc <= 'z' { lc - 32u8 } else { lc }
+    let scores: Vec<i64> = []
+    scores.reserve(PAL_MAX)
     let i: u64 = 0
-    while i < s.index.len() && s.hits.len() < PAL_MAX {
-        let path = s.index[i]
-        if contains_lo(path, ql, c0, u0) { s.hits.push(i) }
-        else if loose.len() < PAL_MAX && fuzzy_lo(path, ql, c0, u0) { loose.push(i) }
+    while i < s.index.len() {
+        let sc = fuzzy_score(s.index[i], ql, c0, u0, pc, pu, lc, lu)
+        if sc >= 0i64 { push_ranked(mut s.hits, mut scores, i, sc, PAL_MAX) }
         i += 1u64
     }
-    let j: u64 = 0
-    while s.hits.len() < PAL_MAX && j < loose.len() { s.hits.push(loose[j]); j += 1u64 }
+}
+
+fn is_find_mode(m: Mode) -> bool {
+    m == .Find || m == .Replace || m == .ReplaceWith || m == .Search || m == .SearchReplace || m == .SearchReplaceWith
+}
+
+fn find_opts(s: State) -> SearchOpts {
+    SearchOpts { exact: s.find_case, word: s.find_word, regex: s.find_regex }
 }
 
 fn open_palette(mut s: State, mode: Mode) {
@@ -191,11 +285,14 @@ fn open_palette(mut s: State, mode: Mode) {
     s.hit = 0u64
     let i = s.cur
     s.origin = sel_from(s.docs[i])
+    s.sel_lo = sel_from(s.docs[i])
+    s.sel_hi = sel_to(s.docs[i])
+    s.find_in_sel = mode == .Replace && s.sel_hi > s.sel_lo && s.docs[i].text[s.sel_lo..s.sel_hi].contains("\n")
     s.fresh = false
     s.seeded = false
     s.matches = 0u64
     s.match_at = 0u64
-    if mode == .Find || mode == .Replace || mode == .Search { seed(mut s) }
+    if mode == .Find || mode == .Replace || mode == .Search || mode == .SearchReplace { seed(mut s) }
     if mode == .Symbol {
         s.symbols.clear()
         scan_symbols(s.docs[i], mut s.symbols)
@@ -230,7 +327,7 @@ fn open_save_as(mut s: State) {
 
 // ---- commands ---------------------------------------------------------------
 
-const ACTION_COUNT: u64 = 43
+const ACTION_COUNT: u64 = 58
 
 /// Entry `i` of the command palette: editor actions, then one per color scheme.
 fn command_name(i: u64) -> str {
@@ -278,7 +375,22 @@ fn command_name(i: u64) -> str {
         39u64 => "Find: Next"
         40u64 => "Find: Previous"
         41u64 => "Selection: Add Cursor Above"
-        _ => "Selection: Add Cursor Below"
+        42u64 => "Selection: Add Cursor Below"
+        43u64 => "File: Reopen Closed Tab"
+        44u64 => "Edit: Join Lines"
+        45u64 => "Selection: Select All Occurrences"
+        46u64 => "Find: Replace in Files"
+        47u64 => "View: Fold"
+        48u64 => "View: Unfold"
+        49u64 => "View: Fold All"
+        50u64 => "View: Unfold All"
+        51u64 => "Goto: Definition"
+        52u64 => "Goto: Back"
+        53u64 => "Goto: Forward"
+        54u64 => "Git: Next Change"
+        55u64 => "Git: Previous Change"
+        56u64 => "View: Split Right"
+        _ => "View: Close Split Pane"
     }
     copy_str(n)
 }
@@ -336,7 +448,22 @@ fn run_command(mut s: State, k: u64) {
         39u64 => find_again(mut s, false)
         40u64 => find_again(mut s, true)
         41u64 => add_row(mut s, false)
-        _ => add_row(mut s, true)
+        42u64 => add_row(mut s, true)
+        43u64 => reopen_closed(mut s)
+        44u64 => { join_lines(mut s.docs[i]); reveal(mut s) }
+        45u64 => { select_all_occurrences(mut s.docs[i]); reveal(mut s) }
+        46u64 => open_palette(mut s, .SearchReplace)
+        47u64 => { let cl = line_of(s.docs[i], s.docs[i].caret); let _ = fold_line(mut s.docs[i], cl); reveal(mut s) }
+        48u64 => { let cl = line_of(s.docs[i], s.docs[i].caret); let _ = unfold_line(mut s.docs[i], cl); reveal(mut s) }
+        49u64 => { fold_all(mut s.docs[i]); reveal(mut s) }
+        50u64 => { unfold_all(mut s.docs[i]); reveal(mut s) }
+        51u64 => s.request = .GotoDef
+        52u64 => nav_back(mut s)
+        53u64 => nav_forward(mut s)
+        54u64 => next_git_hunk(mut s, false)
+        55u64 => next_git_hunk(mut s, true)
+        56u64 => split_pane(mut s)
+        _ => close_pane(mut s)
     }
 }
 
@@ -359,7 +486,7 @@ fn submit(mut s: State) {
     if s.mode == .Browse { browse_submit(mut s); return }
     if s.mode == .Symbol {
         s.mode = .Edit
-        if s.hit < s.hits.len() { let k = s.hits[s.hit]; let l = s.symbols[k].line; jump(mut s, l) }
+        if s.hit < s.hits.len() { push_nav(mut s); let k = s.hits[s.hit]; let l = s.symbols[k].line; jump(mut s, l) }
         return
     }
     if s.mode == .Command {
@@ -374,16 +501,32 @@ fn submit(mut s: State) {
         s.seeded = false
         s.mode = .ReplaceWith
         // Show the first one while its replacement is typed.
-        let from = s.origin
-        if search(mut s.docs[i], s.needle, from, false) {
+        let from = if s.find_in_sel { s.sel_lo } else { s.origin }
+        let opts = find_opts(s)
+        if search_opts(mut s.docs[i], s.needle, from, false, opts) {
             reveal(mut s)
             s.note = copy_str("Enter replaces this one, Ctrl+Enter all, F3 skips it")
         } else { s.mode = .Edit; s.note = "no matches for ${short(s.needle)}" }
         return
     }
     if s.mode == .ReplaceWith { replace_one(mut s); return }
+    if s.mode == .SearchReplace {
+        if s.query.len() == 0u64 { return }
+        s.needle = copy_str(s.query)
+        s.sought = copy_str(s.query)
+        s.query = copy_str("")
+        s.seeded = false
+        s.mode = .SearchReplaceWith
+        s.request = .Search
+        return
+    }
+    if s.mode == .SearchReplaceWith {
+        s.request = .ReplaceFiles
+        return
+    }
     if s.mode == .Search {
         if s.hits.is_empty() { s.request = .Search; return }
+        push_nav(mut s)
         let f = s.hits[s.hit]
         s.mode = .Edit
         s.open_next = copy_str(s.found[f].path)
@@ -393,6 +536,7 @@ fn submit(mut s: State) {
     }
     s.mode = .Edit
     if s.query.len() > 0u64 && s.query.byte(0u64) == ':' {
+        push_nav(mut s)
         let want = parse_line(s.query)
         let last = s.docs[i].lines.len() - 1u64
         let l = std.num.min(if want == 0u64 { 0u64 } else { want - 1u64 }, last)
@@ -433,13 +577,14 @@ fn live_find(mut s: State) {
     if s.query.len() > 0u64 { s.sought = copy_str(s.query) }
     s.note = copy_str("")
     let origin = std.num.min(s.origin, s.docs[i].text.len())
+    let opts = find_opts(s)
     if s.query.len() == 0u64 {
         s.docs[i].anchor = origin
         s.docs[i].caret = origin
         s.matches = 0u64
-    } else if search(mut s.docs[i], s.query, origin, false) {
+    } else if search_opts(mut s.docs[i], s.query, origin, false, opts) {
         reveal(mut s)
-        let n = count_matches_from(s.docs[i].text, s.query, sel_from(s.docs[i]), origin)
+        let n = count_matches_opts(s.docs[i].text, s.query, sel_from(s.docs[i]), origin, opts)
         s.matches = n[0u64]
         s.match_at = n[1u64]
     } else {
@@ -452,13 +597,14 @@ fn live_find(mut s: State) {
 fn find_step(mut s: State, back: bool) {
     let i = s.cur
     let from = if back { sel_from(s.docs[i]) } else { sel_to(s.docs[i]) }
+    let opts = find_opts(s)
     s.seeded = false
     if s.fresh && !back { s.fresh = false; return }
     s.fresh = false
-    if search(mut s.docs[i], s.query, from, back) {
+    if search_opts(mut s.docs[i], s.query, from, back, opts) {
         reveal(mut s)
         if !back {
-            let n = count_matches_from(s.docs[i].text, s.query, sel_from(s.docs[i]), from)
+            let n = count_matches_opts(s.docs[i].text, s.query, sel_from(s.docs[i]), from, opts)
             s.matches = n[0u64]
             s.match_at = n[1u64]
         } else {
@@ -477,33 +623,55 @@ fn find_again(mut s: State, back: bool) {
     if s.sought.len() == 0u64 && b - a <= SEED_MAX { s.sought = copy_str(s.docs[i].text[a..b]) }
     if s.sought.len() == 0u64 { open_palette(mut s, .Find); return }
     s.docs[i].run = .Apart
-    if search(mut s.docs[i], s.sought, if back { a } else { b }, back) { reveal(mut s) }
+    let opts = find_opts(s)
+    if search_opts(mut s.docs[i], s.sought, if back { a } else { b }, back, opts) { reveal(mut s) }
     else { s.note = "no matches for ${short(s.sought)}" }
 }
 
 /// Enter in the replacement box: replace the match on screen and go to the next.
 fn replace_one(mut s: State) {
     let i = s.cur
-    if on_match(s.docs[i], s.needle) {
+    let opts = find_opts(s)
+    let a = sel_from(s.docs[i])
+    let b = sel_to(s.docs[i])
+    let matches_sel = if opts.regex || opts.word || opts.exact {
+        a < b && scan_match(s.docs[i].text, a, b, s.needle, opts, pivot(s.needle)) is .Some(m) && m.anchor == a && m.caret == b
+    } else {
+        on_match(s.docs[i], s.needle)
+    }
+    if matches_sel {
         s.docs[i].extra.clear()
-        let a = sel_from(s.docs[i])
-        let b = sel_to(s.docs[i])
         edit(mut s.docs[i], a, b, s.query)
     }
     let from = s.docs[i].caret
-    if search(mut s.docs[i], s.needle, from, false) {
-        let left = count_matches(s.docs[i].text, s.needle, 0u64)[0u64]
+    if search_opts(mut s.docs[i], s.needle, from, false, opts) {
+        let left = count_matches_opts(s.docs[i].text, s.needle, 0u64, 0u64, opts)[0u64]
         let more = if left >= COUNT_MAX { "+" } else { "" }
         s.note = "${left}${more} left. Enter replaces this one, Ctrl+Enter all, F3 skips it"
     } else { s.mode = .Edit; s.note = copy_str("replaced the last one") }
     reveal(mut s)
 }
 
-/// Ctrl+Enter there: replace every match.
+/// Ctrl+Enter there: replace every match (or only inside the captured selection).
 fn replace_rest(mut s: State) {
     let i = s.cur
     s.mode = .Edit
-    let count = replace_all(mut s.docs[i], s.needle, s.query)
+    let opts = find_opts(s)
+    let lo = if s.find_in_sel && s.sel_lo < s.sel_hi { std.num.min(s.sel_lo, s.docs[i].text.len()) } else { 0u64 }
+    let hi = if s.find_in_sel && s.sel_lo < s.sel_hi { std.num.min(s.sel_hi, s.docs[i].text.len()) } else { s.docs[i].text.len() }
+    let count: u64 = 0
+    if !opts.exact && !opts.word && !opts.regex && !s.find_in_sel {
+        count = replace_all(mut s.docs[i], s.needle, s.query)
+    } else {
+        let rebuilt = replace_in_range(s.docs[i].text, lo, hi, s.needle, s.query, opts, mut count)
+        if count > 0u64 {
+            let n = s.docs[i].text.len()
+            s.docs[i].extra.clear()
+            edit(mut s.docs[i], 0u64, n, rebuilt)
+            s.docs[i].caret = std.num.min(lo, s.docs[i].text.len())
+            s.docs[i].anchor = s.docs[i].caret
+        }
+    }
     s.note = "replaced ${count}"
     reveal(mut s)
 }
@@ -511,7 +679,8 @@ fn replace_rest(mut s: State) {
 /// Refresh "3 of 12" in the find box.
 fn count_found(mut s: State) {
     let i = s.cur
-    let n = count_matches(s.docs[i].text, s.query, sel_from(s.docs[i]))
+    let opts = find_opts(s)
+    let n = count_matches_opts(s.docs[i].text, s.query, sel_from(s.docs[i]), 0u64, opts)
     s.matches = n[0u64]
     s.match_at = n[1u64]
 }

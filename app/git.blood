@@ -1,0 +1,243 @@
+namespace aima
+
+// Git integration: branch name from `.git/HEAD`, one-shot `git show HEAD:<path>` on file open,
+// fast pure-Blood line diff for gutter bars, hunk jumping (`Alt+F5`), and hunk revert.
+
+const GIT_CLEAN: u8 = 0
+const GIT_ADDED: u8 = 1
+const GIT_MODIFIED: u8 = 2
+const GIT_DELETED: u8 = 3
+
+/// Max file size for storing HEAD baseline lines (512 KB).
+const GIT_MAX_BYTES: u64 = 524288
+
+/// Read the current git branch name (or short detached SHA) directly from `.git/HEAD`.
+fn read_git_branch() -> str needs { std.sys.Fs } {
+    try {
+        let raw = std.sys.Fs.read_text(".git/HEAD")?
+        let e = raw.len()
+        while e > 0u64 && (raw.byte(e - 1u64) == 10u8 || raw.byte(e - 1u64) == 13u8 || raw.byte(e - 1u64) == 32u8) {
+            e -= 1u64
+        }
+        let s = raw[0u64..e]
+        if s.starts_with("ref: refs/heads/") {
+            return copy_str(s[16u64..s.len()])
+        }
+        if s.starts_with("ref: ") {
+            return copy_str(s[5u64..s.len()])
+        }
+        if s.len() >= 7u64 { return copy_str(s[0u64..7u64]) }
+        copy_str(s)
+    } catch {
+        std.sys.IoError { .. } => copy_str("")
+        std.Malformed { .. } => copy_str("")
+    }
+}
+
+/// 64-bit hash of a single line (32-bit FNV-1a + line length, ignoring trailing `\r`).
+fn hash_line_64(t: str, a: u64, b: u64) -> u64 {
+    let tb: [u8] = t
+    let end = b
+    if end > a && tb[end - 1u64] == 13u8 { end -= 1u64 }
+    let h: u64 = 2166136261u64
+    let i = a
+    while i < end {
+        h = ((h ^ tb[i].to_u64()) * 16777619u64) & 0xFFFFFFFFu64
+        i += 1u64
+    }
+    ((end - a) << 32u64) | h
+}
+
+/// Populate `d.git_head` from a HEAD file's text and compute initial gutter marks.
+fn set_git_head_text(mut d: Doc, head_text: str) {
+    d.git_head.clear()
+    d.git_loaded = true
+    let n = head_text.len()
+    if n == 0u64 || n > GIT_MAX_BYTES {
+        d.git_marks.clear()
+        return
+    }
+    let pos: u64 = 0
+    while pos <= n {
+        let nl = std.bytes.find_byte(head_text, pos, n, 10u8)
+        d.git_head.push(hash_line_64(head_text, pos, nl))
+        if nl >= n { break }
+        pos = nl + 1u64
+    }
+    compute_git_diff(mut d)
+}
+
+/// Load `HEAD:<d.path>` once via `git show` (zero console flash on Windows, 300 ms timeout).
+fn load_git_head(mut d: Doc) needs { std.sys.Process } {
+    d.git_loaded = true
+    if d.blank || d.path.len() == 0u64 || is_absolute(d.path) || d.text.len() > GIT_MAX_BYTES { return }
+    let spec = "HEAD:${d.path}"
+    let cmd = std.sys.command("git")
+    std.sys.arg(mut cmd, "show")
+    std.sys.arg(mut cmd, spec)
+    std.sys.timeout(mut cmd, 300000000u64)
+    let cmds: Vec<std.sys.Command> = []
+    cmds.push(move cmd)
+    try {
+        let outs = std.sys.run_batch(cmds, 1u64)?
+        if !outs.is_empty() && !outs[0u64].timed_out {
+            if outs[0u64].status is std.sys.Exit.Code { code } && code == 0u8 {
+                set_git_head_text(mut d, outs[0u64].stdout)
+            }
+        }
+    } catch {
+        std.sys.IoError { .. } => {}
+    }
+}
+
+/// Fast line-level diff between `d.git_head` and `d.lines` -> `d.git_marks`.
+/// Common prefix and suffix are stripped in O(N), and the middle changed window uses exact LCS
+/// when small (<= 300 lines) or linear fallback when huge.
+fn compute_git_diff(mut d: Doc) {
+    let n_cur = d.lines.len()
+    let n_old = d.git_head.len()
+    d.git_marks.clear()
+    if n_old == 0u64 || n_cur == 0u64 { return }
+    // Hash current lines.
+    let cur_h: Vec<u64> = []
+    cur_h.reserve(n_cur)
+    let l: u64 = 0
+    while l < n_cur {
+        cur_h.push(hash_line_64(d.text, d.lines[l], line_end(d, l)))
+        l += 1u64
+    }
+    // Initialize all marks to CLEAN.
+    d.git_marks.reserve(n_cur)
+    l = 0u64
+    while l < n_cur { d.git_marks.push(GIT_CLEAN); l += 1u64 }
+
+    // Strip common prefix.
+    let pref: u64 = 0
+    while pref < n_cur && pref < n_old && cur_h[pref] == d.git_head[pref] { pref += 1u64 }
+    if pref == n_cur && pref == n_old { return }
+
+    // Strip common suffix.
+    let suf: u64 = 0
+    while pref + suf < n_cur && pref + suf < n_old && cur_h[n_cur - 1u64 - suf] == d.git_head[n_old - 1u64 - suf] {
+        suf += 1u64
+    }
+
+    let c_len = n_cur - pref - suf
+    let o_len = n_old - pref - suf
+
+    if c_len == 0u64 && o_len > 0u64 {
+        // Pure deletion at `pref`.
+        let mark_at = if pref > 0u64 { pref - 1u64 } else { 0u64 }
+        d.git_marks[mark_at] = GIT_DELETED
+        return
+    }
+    if o_len == 0u64 && c_len > 0u64 {
+        // Pure insertion at `[pref, pref + c_len)`.
+        let k = pref
+        while k < pref + c_len { d.git_marks[k] = GIT_ADDED; k += 1u64 }
+        return
+    }
+
+    // Large changed window fallback: O(N) without DP allocation.
+    if c_len > 300u64 || o_len > 300u64 {
+        let overlap = std.num.min(c_len, o_len)
+        let k: u64 = 0
+        while k < overlap { d.git_marks[pref + k] = GIT_MODIFIED; k += 1u64 }
+        while k < c_len { d.git_marks[pref + k] = GIT_ADDED; k += 1u64 }
+        return
+    }
+
+    // Exact LCS DP on the changed window `(c_len + 1) * (o_len + 1)`.
+    let stride = o_len + 1u64
+    let dp: Vec<u32> = []
+    let cells = (c_len + 1u64) * stride
+    dp.reserve(cells)
+    let z: u64 = 0
+    while z < cells { dp.push(0u32); z += 1u64 }
+
+    let i = c_len
+    while i > 0u64 {
+        i -= 1u64
+        let j = o_len
+        while j > 0u64 {
+            j -= 1u64
+            if cur_h[pref + i] == d.git_head[pref + j] {
+                dp[i * stride + j] = dp[(i + 1u64) * stride + (j + 1u64)] + 1u32
+            } else {
+                let a = dp[(i + 1u64) * stride + j]
+                let b = dp[i * stride + (j + 1u64)]
+                dp[i * stride + j] = if a >= b { a } else { b }
+            }
+        }
+    }
+
+    // Walk DP to classify each changed run as ADDED, MODIFIED, or DELETED.
+    let ci: u64 = 0
+    let oi: u64 = 0
+    while ci < c_len || oi < o_len {
+        if ci < c_len && oi < o_len && cur_h[pref + ci] == d.git_head[pref + oi] {
+            ci += 1u64
+            oi += 1u64
+        } else {
+            let run_c0 = ci
+            let run_o0 = oi
+            while (ci < c_len || oi < o_len) && !(ci < c_len && oi < o_len && cur_h[pref + ci] == d.git_head[pref + oi]) {
+                if ci < c_len && (oi >= o_len || dp[(ci + 1u64) * stride + oi] >= dp[ci * stride + (oi + 1u64)]) {
+                    ci += 1u64
+                } else {
+                    oi += 1u64
+                }
+            }
+            let dc = ci - run_c0
+            let do_n = oi - run_o0
+            if dc == 0u64 && do_n > 0u64 {
+                let at = if pref + run_c0 > 0u64 { pref + run_c0 - 1u64 } else { 0u64 }
+                if d.git_marks[at] == GIT_CLEAN { d.git_marks[at] = GIT_DELETED }
+            } else if do_n == 0u64 {
+                let k = run_c0
+                while k < ci { d.git_marks[pref + k] = GIT_ADDED; k += 1u64 }
+            } else {
+                let mod_n = std.num.min(dc, do_n)
+                let k: u64 = 0
+                while k < mod_n { d.git_marks[pref + run_c0 + k] = GIT_MODIFIED; k += 1u64 }
+                while k < dc { d.git_marks[pref + run_c0 + k] = GIT_ADDED; k += 1u64 }
+            }
+        }
+    }
+}
+
+/// Alt+F5 / Shift+Alt+F5: jump to the next (or previous) git hunk in the current document.
+fn next_git_hunk(mut s: State, back: bool) {
+    let i = s.cur
+    let marks = s.docs[i].git_marks
+    let n = marks.len()
+    if n == 0u64 { s.note = copy_str("no git changes"); return }
+    let cur_l = line_of(s.docs[i], s.docs[i].caret)
+    // Collect hunk start lines (transition from CLEAN to non-CLEAN, or line 0 if non-CLEAN).
+    let starts: Vec<u64> = []
+    let l: u64 = 0
+    while l < n {
+        if marks[l] != GIT_CLEAN && (l == 0u64 || marks[l - 1u64] == GIT_CLEAN) {
+            starts.push(l)
+        }
+        l += 1u64
+    }
+    if starts.is_empty() { s.note = copy_str("no git changes"); return }
+    let target = starts[0u64]
+    if !back {
+        let found = false
+        for st in starts {
+            if st > cur_l { target = st; found = true; break }
+        }
+        if !found { target = starts[0u64] }
+    } else {
+        target = starts[starts.len() - 1u64]
+        let k = starts.len()
+        while k > 0u64 {
+            k -= 1u64
+            if starts[k] < cur_l { target = starts[k]; break }
+        }
+    }
+    push_nav(mut s)
+    jump(mut s, target)
+}

@@ -1,0 +1,45 @@
+namespace aima
+
+test "split panes create up to 3 columns, switch focus, and close cleanly" {
+    let s = State { docs: [blank_doc()], query: "", note: "", open_next: "" }
+    show_doc(mut s, "a.blood", copy_str("alpha\n"))
+    show_doc(mut s, "b.blood", copy_str("beta\n"))
+    assert(pane_count(s) == 1u64)
+    split_pane(mut s)
+    assert(pane_count(s) == 2u64)
+    assert(s.pane == 1u64)
+    focus_pane(mut s, 0u64)
+    assert(s.pane == 0u64)
+    split_pane(mut s)
+    assert(pane_count(s) == 3u64)
+    // Capped at 3 panes.
+    split_pane(mut s)
+    assert(pane_count(s) == 3u64)
+    close_pane(mut s)
+    assert(pane_count(s) == 2u64)
+    close_pane(mut s)
+    assert(pane_count(s) == 1u64)
+}
+
+test "reopen closed tab, preview tab reuse, join lines, and select all occurrences" {
+    let s = State { docs: [blank_doc()], query: "", note: "", open_next: "" }
+    show_doc_mode(mut s, "p1.blood", copy_str("one\n  two\nthree\n"), true)
+    assert(s.docs[0u64].preview)
+    // Second preview reuses the clean preview tab.
+    show_doc_mode(mut s, "p2.blood", copy_str("foo bar foo baz foo"), true)
+    assert(s.docs.len() == 1u64 && s.docs[0u64].path == "p2.blood")
+    // Select all occurrences of `foo`.
+    s.docs[0u64].caret = 1u64
+    s.docs[0u64].anchor = 1u64
+    select_all_occurrences(mut s.docs[0u64])
+    assert(s.docs[0u64].extra.len() == 2u64)
+    // Closing pushes to closed stack; reopen_closed requests it back.
+    drop_tab(mut s, 0u64)
+    assert(s.closed.len() == 1u64 && s.closed[0u64] == "p2.blood")
+    reopen_closed(mut s)
+    assert(s.open_next == "p2.blood" && s.request == .OpenPick)
+    // Join lines.
+    let d = new_doc("j.blood", copy_str("hello\n   world\n"))
+    join_lines(mut d)
+    assert(d.text == "hello world\n")
+}

@@ -23,6 +23,16 @@ fn command(mut s: State, key: ui.KeyIn, shift: bool) {
             else if c == 118u32 { s.request = .Paste }
             else if c == 100u32 && shift { duplicate(mut s.docs[i]); reveal(mut s) }
             else if c == 100u32 { add_next(mut s.docs[i]); reveal(mut s) }
+            else if c == 106u32 { join_lines(mut s.docs[i]); reveal(mut s) }
+            else if c == 116u32 && shift { reopen_closed(mut s) }
+            else if (c == 91u32 || c == 123u32) && shift { let cl = line_of(s.docs[i], s.docs[i].caret); let _ = fold_line(mut s.docs[i], cl); reveal(mut s) }
+            else if (c == 93u32 || c == 125u32) && shift { let cl = line_of(s.docs[i], s.docs[i].caret); let _ = unfold_line(mut s.docs[i], cl); reveal(mut s) }
+            else if (c == 92u32 || c == 124u32) && shift { close_pane(mut s) }
+            else if c == 92u32 { split_pane(mut s) }
+            else if c == 49u32 && !shift { focus_pane(mut s, 0u64) }
+            else if c == 50u32 && !shift { focus_pane(mut s, 1u64) }
+            else if c == 51u32 && !shift { focus_pane(mut s, 2u64) }
+            else if c == 104u32 && shift { open_palette(mut s, .SearchReplace) }
             else if c == 104u32 { open_palette(mut s, .Replace) }
             else if c == 114u32 { open_palette(mut s, .Symbol) }
             else if c == 102u32 && shift { open_palette(mut s, .Search) }
@@ -142,11 +152,29 @@ fn add_row(mut s: State, down: bool) {
 
 fn key_press(mut s: State, key: ui.KeyIn, mods: ui.Mods) {
     if s.menu != .Closed && menu_key(mut s, key) { return }
-    if key is .F { n } && n == 3u8 { find_again(mut s, mods.shift); return }
+    if key is .F { n } && n == 3u8 {
+        if mods.opt { select_all_occurrences(mut s.docs[s.cur]); reveal(mut s); return }
+        find_again(mut s, mods.shift)
+        return
+    }
+    if s.mode == .Edit && key is .F { n } && n == 12u8 { s.request = .GotoDef; return }
+    if s.mode == .Edit && mods.opt && !mods.cmd && key is .F { n } && n == 5u8 { next_git_hunk(mut s, mods.shift); return }
+    if s.mode == .Edit && mods.opt && !mods.cmd && !mods.shift && key is .Left { nav_back(mut s); return }
+    if s.mode == .Edit && mods.opt && !mods.cmd && !mods.shift && key is .Right { nav_forward(mut s); return }
     if s.mode == .Find && mods.shift && key is .Enter { find_step(mut s, true); return }
-    if s.mode == .ReplaceWith && mods.cmd && key is .Enter { replace_rest(mut s); return }
-    if s.mode == .Edit && mods.cmd && mods.opt && key is .Up { add_row(mut s, false); return }
-    if s.mode == .Edit && mods.cmd && mods.opt && key is .Down { add_row(mut s, true); return }
+    if (s.mode == .ReplaceWith || s.mode == .SearchReplaceWith) && mods.cmd && key is .Enter {
+        if s.mode == .SearchReplaceWith { s.request = .ReplaceFiles } else { replace_rest(mut s) }
+        return
+    }
+    if mods.opt && !mods.cmd && is_find_mode(s.mode) && key is .Char { ch } {
+        let lc = if ch >= 65u32 && ch <= 90u32 { ch + 32u32 } else { ch }
+        if lc == 99u32 { s.find_case = !s.find_case; if s.mode == .Find { live_find(mut s) }; return }
+        if lc == 119u32 { s.find_word = !s.find_word; if s.mode == .Find { live_find(mut s) }; return }
+        if lc == 114u32 { s.find_regex = !s.find_regex; if s.mode == .Find { live_find(mut s) }; return }
+        if lc == 108u32 && (s.mode == .Replace || s.mode == .ReplaceWith) { s.find_in_sel = !s.find_in_sel; return }
+    }
+    if s.mode == .Edit && mods.opt && (mods.cmd || mods.shift) && key is .Up { add_row(mut s, false); return }
+    if s.mode == .Edit && mods.opt && (mods.cmd || mods.shift) && key is .Down { add_row(mut s, true); return }
     if s.mode != .Edit && mods.cmd && key is .Backspace {
         let e = if s.seeded { 0u64 } else { word_left(s.query, s.query.len()) }
         s.seeded = false

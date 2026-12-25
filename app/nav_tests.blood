@@ -1,0 +1,30 @@
+namespace aima
+
+test "find_defs_in_text locates functions and methods and skips non-matching files" {
+    let text = "fn helper() {}\npub struct Foo {\n    x: u64\n}\nfn Foo.bar() -> u64 { 1 }\n"
+    let out: Vec<Found> = []
+    find_defs_in_text("a.blood", text, "helper", mut out)
+    assert(out.len() == 1u64 && out[0u64].line == 0u64)
+    out.clear()
+    find_defs_in_text("a.blood", text, "Foo", mut out)
+    assert(out.len() == 1u64 && out[0u64].line == 1u64)
+    out.clear()
+    find_defs_in_text("a.blood", text, "bar", mut out)
+    assert(out.len() == 1u64 && out[0u64].line == 4u64)
+    out.clear()
+    find_defs_in_text("a.blood", text, "missing", mut out)
+    assert(out.is_empty())
+}
+
+test "nav_back and nav_forward step through jump history" {
+    let s = State { docs: [blank_doc()], query: "", note: "", open_next: "" }
+    show_doc(mut s, "a.blood", copy_str("line 1\nline 2\nline 3\nline 4\nline 5\nline 6\nline 7\nline 8\n"))
+    jump(mut s, 0u64)
+    push_nav(mut s)
+    jump(mut s, 6u64)
+    assert(line_of(s.docs[0u64], s.docs[0u64].caret) == 6u64)
+    nav_back(mut s)
+    assert(line_of(s.docs[0u64], s.docs[0u64].caret) == 0u64)
+    nav_forward(mut s)
+    assert(line_of(s.docs[0u64], s.docs[0u64].caret) == 6u64)
+}

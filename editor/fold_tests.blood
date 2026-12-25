@@ -1,0 +1,26 @@
+namespace aima
+
+test "code folding collapses brace blocks and maps visual rows accurately" {
+    let text = "fn a() {\n    let x = 1\n    let y = 2\n}\nfn b() {\n    let z = 3\n}\n"
+    let d = new_doc("test.blood", copy_str(text))
+    assert(visible_line_count(d) == 8u64)
+    assert(fold_line(mut d, 0u64))
+    // Lines 1..=3 are hidden (3 lines).
+    assert(visible_line_count(d) == 5u64)
+    assert(visual_to_doc_line(d, 0u64) == 0u64)
+    assert(visual_to_doc_line(d, 1u64) == 4u64)
+    assert(doc_to_visual_line(d, 4u64) == 1u64)
+    assert(next_visible_line(d, 1u64) == 4u64)
+    assert(unfold_line(mut d, 0u64))
+    assert(visible_line_count(d) == 8u64)
+}
+
+test "fold_all folds all symbols and unfold_all clears them" {
+    let text = "# One\nline 1\nline 2\n# Two\nline 3\n"
+    let d = new_doc("doc.md", copy_str(text))
+    fold_all(mut d)
+    assert(d.folds.len() == 2u64)
+    assert(visible_line_count(d) == 3u64)
+    unfold_all(mut d)
+    assert(d.folds.is_empty())
+}

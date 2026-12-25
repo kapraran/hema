@@ -1,0 +1,89 @@
+namespace aima
+
+// Split panes (2-3 side-by-side columns sharing `State.docs`).
+// When `s.panes` is empty, the editor is in single-pane mode using `s.cur` directly.
+
+const MAX_PANES: u64 = 3
+
+@derive(Copy, Eq) pub struct Pane {
+    pub doc: u64 = 0
+    pub top: f32 = 0.0
+    pub left: u64 = 0
+}
+
+fn pane_count(s: State) -> u64 {
+    if s.panes.is_empty() { 1u64 } else { s.panes.len() }
+}
+
+/// Sync the active pane's stored doc & scroll from `s.cur` and `s.docs[s.cur]`.
+fn sync_active_pane(mut s: State) {
+    if s.panes.is_empty() || s.pane >= s.panes.len() { return }
+    let c = s.cur
+    s.panes[s.pane] = Pane { doc: c, top: s.docs[c].top, left: s.docs[c].left }
+}
+
+/// Switch focus to pane `p`, saving the previous pane's scroll and restoring `p`'s scroll.
+fn focus_pane(mut s: State, p: u64) {
+    if s.panes.is_empty() || p >= s.panes.len() || p == s.pane { return }
+    sync_active_pane(mut s)
+    s.pane = p
+    let d = std.num.min(s.panes[p].doc, s.docs.len() - 1u64)
+    s.panes[p].doc = d
+    s.cur = d
+    s.docs[d].top = s.panes[p].top
+    s.docs[d].left = s.panes[p].left
+}
+
+/// Ctrl+\: split the editor into 2 or 3 side-by-side panes.
+fn split_pane(mut s: State) {
+    let c = s.cur
+    if s.panes.is_empty() {
+        s.panes.push(Pane { doc: c, top: s.docs[c].top, left: s.docs[c].left })
+        let other = if s.docs.len() > 1u64 { (c + 1u64) % s.docs.len() } else { c }
+        s.panes.push(Pane { doc: other, top: s.docs[other].top, left: s.docs[other].left })
+        s.pane = 1u64
+        s.cur = other
+        s.docs[other].top = s.panes[1u64].top
+        s.docs[other].left = s.panes[1u64].left
+        return
+    }
+    if s.panes.len() >= MAX_PANES {
+        s.note = copy_str("maximum 3 split panes")
+        return
+    }
+    sync_active_pane(mut s)
+    let next_doc = if s.docs.len() > 1u64 { (c + 1u64) % s.docs.len() } else { c }
+    s.panes.push(Pane { doc: next_doc, top: s.docs[next_doc].top, left: s.docs[next_doc].left })
+    s.pane = s.panes.len() - 1u64
+    s.cur = next_doc
+}
+
+/// Ctrl+Shift+\: close the active split pane.
+fn close_pane(mut s: State) {
+    if s.panes.len() <= 1u64 { s.panes.clear(); s.pane = 0u64; return }
+    let idx = s.pane
+    let j = idx
+    while j + 1u64 < s.panes.len() {
+        s.panes.swap(j, j + 1u64)
+        j += 1u64
+    }
+    s.panes.truncate(j)
+    if s.pane >= s.panes.len() { s.pane = s.panes.len() - 1u64 }
+    let d = std.num.min(s.panes[s.pane].doc, s.docs.len() - 1u64)
+    s.cur = d
+    s.docs[d].top = s.panes[s.pane].top
+    s.docs[d].left = s.panes[s.pane].left
+    if s.panes.len() == 1u64 { s.panes.clear(); s.pane = 0u64 }
+}
+
+/// Adjust pane document indices after tab `removed` is dropped.
+fn panes_after_drop(mut s: State, removed: u64) {
+    if s.panes.is_empty() { return }
+    let max_d = s.docs.len() - 1u64
+    let k: u64 = 0
+    while k < s.panes.len() {
+        if s.panes[k].doc > removed { s.panes[k].doc -= 1u64 }
+        else if s.panes[k].doc > max_d { s.panes[k].doc = max_d }
+        k += 1u64
+    }
+}

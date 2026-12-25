@@ -6,12 +6,20 @@ const MAX_FILE: u64 = 67108864
 const MAX_INDEX: u64 = 4000
 
 fn open_path(mut s: State, named: str) needs { std.sys.Fs, std.sys.Clock } {
+    open_path_mode(mut s, named, false)
+}
+
+fn open_path_mode(mut s: State, named: str, preview: bool) needs { std.sys.Fs, std.sys.Clock } {
     let timer = std.time.Timer.start()
     let path = local_path(s.root, named)
     // Already open: the tab is kept in step with the file, so there is nothing to read.
     let k: u64 = 0
     while k < s.docs.len() {
-        if s.docs[k].path == path { s.cur = k; return }
+        if s.docs[k].path == path {
+            s.cur = k
+            if !preview { s.docs[k].preview = false }
+            return
+        }
         k += 1u64
     }
     try {
@@ -22,7 +30,7 @@ fn open_path(mut s: State, named: str) needs { std.sys.Fs, std.sys.Clock } {
         let text = std.sys.Fs.read_text(path)?
         if text.len() > MAX_FILE { s.note = copy_str("file is over 64 MB") }
         else {
-            show_doc(mut s, path, move text)
+            show_doc_mode(mut s, path, move text, preview)
             let c = s.cur
             s.docs[c].stamp = Stamp { len: st.len, ns: st.modified.ns }
             read_rules(mut s, c)
@@ -42,7 +50,7 @@ fn skipped(name: str) -> bool {
 }
 
 /// The entries of `dir` as sidebar rows: folders first.
-fn list_dir(dir: str, depth: u64, mut out: Vec<Node>) needs { std.sys.Fs } {
+fn list_dir(dir: str, depth: u64, ignores: Vec<IgnoreRule>, mut out: Vec<Node>) needs { std.sys.Fs } {
     try {
         let entries = std.sys.Fs.list(dir)?
         for pass in 0..2u64 {
@@ -50,6 +58,7 @@ fn list_dir(dir: str, depth: u64, mut out: Vec<Node>) needs { std.sys.Fs } {
                 let is_dir = e.kind is std.sys.FileKind.Dir
                 if is_dir != (pass == 0u64) || skipped(e.name) || out.len() >= 500u64 { continue }
                 let path = if dir == "." { copy_str(e.name) } else { "${dir}/${e.name}" }
+                if is_ignored(ignores, path, is_dir) { continue }
                 out.push(Node { path: move path, name: copy_str(e.name), depth, dir: is_dir })
             }
         }
@@ -74,7 +83,7 @@ fn toggle_folder(mut s: State, row: u64) needs { std.sys.Fs } {
         if k == row {
             if opening {
                 let p = copy_str(s.tree[row].path)
-                list_dir(p, depth + 1u64, mut next)
+                list_dir(p, depth + 1u64, s.ignores, mut next)
             } else {
                 while k + 1u64 < s.tree.len() && s.tree[k + 1u64].depth > depth { k += 1u64 }
             }
@@ -92,7 +101,7 @@ fn index_files(mut s: State) needs { std.sys.Fs } {
     while k < dirs.len() && k < 400u64 && s.index.len() < MAX_INDEX {
         let dir = copy_str(dirs[k])
         let found: Vec<Node> = []
-        list_dir(dir, 0u64, mut found)
+        list_dir(dir, 0u64, s.ignores, mut found)
         for n in found {
             if n.dir { dirs.push(copy_str(n.path)) }
             else if s.index.len() < MAX_INDEX { s.index.push(copy_str(n.path)) }
@@ -161,19 +170,23 @@ fn search_files(mut s: State) needs { std.sys.Fs, std.sys.Clock } {
     s.found.clear()
     s.hits.clear()
     s.hit = 0u64
+    let q = copy_str(if s.mode == .SearchReplaceWith { s.needle } else { s.query })
+    let opts = find_opts(s)
+    // Default Find in Files stays exact-case unless the user enabled regex or didn't set exact.
+    if !opts.regex && !opts.word { opts.exact = true }
     let bytes: u64 = 0
     let k: u64 = 0
     while k < s.index.len() && s.found.len() < MAX_FOUND && bytes < SEARCH_BYTES {
         let path = copy_str(s.index[k])
         let open = false
         for d in s.docs {
-            if d.path == path { open = true; search_text(path, d.text, s.query, mut s.found) }
+            if d.path == path { open = true; search_text_opts(path, d.text, q, opts, mut s.found) }
         }
         if !open && !is_binary(path) && !is_image(path) {
             try {
                 let text = std.sys.Fs.read_text(path)?
                 bytes += text.len()
-                search_text(path, text, s.query, mut s.found)
+                search_text_opts(path, text, q, opts, mut s.found)
             } catch {
                 // A file that can't be read or isn't text has no matches to report.
                 std.sys.IoError { .. } => {}
@@ -189,10 +202,66 @@ fn search_files(mut s: State) needs { std.sys.Fs, std.sys.Clock } {
     s.note = "${s.found.len()} matches in ${ms} ms${more}"
 }
 
+/// Replace all matches of `s.needle` with `s.query` across indexed files, obeying `.editorconfig`.
+fn replace_files(mut s: State) needs { std.sys.Fs, std.sys.Clock } {
+    let timer = std.time.Timer.start()
+    if s.index.is_empty() { index_files(mut s) }
+    let q = copy_str(s.needle)
+    let with = copy_str(s.query)
+    let opts = find_opts(s)
+    if !opts.regex && !opts.word { opts.exact = true }
+    s.mode = .Edit
+    if q.len() == 0u64 { return }
+    let total_hits: u64 = 0
+    let total_files: u64 = 0
+    let bytes: u64 = 0
+    let k: u64 = 0
+    while k < s.index.len() && bytes < SEARCH_BYTES {
+        let path = copy_str(s.index[k])
+        let open_idx = s.docs.len()
+        let di: u64 = 0
+        while di < s.docs.len() {
+            if s.docs[di].path == path { open_idx = di; break }
+            di += 1u64
+        }
+        if open_idx < s.docs.len() {
+            let cnt: u64 = 0
+            let rebuilt = replace_in_range(s.docs[open_idx].text, 0u64, s.docs[open_idx].text.len(), q, with, opts, mut cnt)
+            if cnt > 0u64 {
+                let n = s.docs[open_idx].text.len()
+                s.docs[open_idx].extra.clear()
+                edit(mut s.docs[open_idx], 0u64, n, rebuilt)
+                total_hits += cnt
+                total_files += 1u64
+            }
+        } else if !is_binary(path) && !is_image(path) {
+            try {
+                let text = std.sys.Fs.read_text(path)?
+                bytes += text.len()
+                let cnt: u64 = 0
+                let rebuilt = replace_in_range(text, 0u64, text.len(), q, with, opts, mut cnt)
+                if cnt > 0u64 {
+                    let r = rules_for(path)
+                    let final_text = if r.trim || r.last_newline || r.ending != .Keep { tidied(rebuilt, r) } else { move rebuilt }
+                    std.sys.write_text(path, final_text)?
+                    total_hits += cnt
+                    total_files += 1u64
+                }
+            } catch {
+                std.sys.IoError { .. } => {}
+                std.Malformed { .. } => {}
+            }
+        }
+        k += 1u64
+    }
+    let ms = timer.elapsed_ns() / 1000000u64
+    s.note = "replaced ${total_hits} in ${total_files} files (${ms} ms)"
+}
+
 /// Everything the first frame shows: settings, sidebar, last tabs and the file or folder
 /// named on the command line. `main` runs it before the window opens, so no empty editor
 /// flashes up first.
-fn load_start(mut s: State) needs { std.sys.Fs, std.sys.Env, std.sys.Clock, Win32 } {
+fn load_start(mut s: State) needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, Win32 } {
     load_settings(mut s)
     // Restoring the tabs clears the note, and a mistake in the settings has to be seen.
     let wrong = copy_str(s.note)
@@ -205,6 +274,7 @@ fn load_start(mut s: State) needs { std.sys.Fs, std.sys.Env, std.sys.Clock, Win3
     let c = s.cur
     let lh = line_h(s)
     ensure_ckpts(mut s.docs[c], lh)
+    if s.branch.len() > 0u64 && !s.docs[c].blank && !s.docs[c].git_loaded { load_git_head(mut s.docs[c]) }
 }
 
 fn is_folder(path: str) -> bool needs { std.sys.Fs } {
@@ -218,7 +288,7 @@ fn is_folder(path: str) -> bool needs { std.sys.Fs } {
 fn focus_editor(mut cmds: ui.Cmds<Msg>) { cmds.focus(ui.key("frame").child("root").child("body").child("code")) }
 
 /// Carry out whatever `update` asked of the outside world.
-fn perform(mut s: State, mut cmds: ui.Cmds<Msg>, host: u64) needs { std.sys.Fs, std.sys.Env, std.sys.Clock, ui.WindowHost, Dwm, Win32, Shell } {
+fn perform(mut s: State, mut cmds: ui.Cmds<Msg>, host: u64) needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, ui.WindowHost, Dwm, Win32, Shell } {
     let want = s.request
     s.request = .Nothing
     let i = s.cur
@@ -247,8 +317,8 @@ fn perform(mut s: State, mut cmds: ui.Cmds<Msg>, host: u64) needs { std.sys.Fs, 
         .ListDir => { read_entries(mut s); refilter(mut s) }
         .WriteAs => { let path = copy_str(s.open_next); write_as(mut s, path) }
         .SwitchFolder => { let dir = copy_str(s.open_next); switch_folder(mut s, dir) }
-        .Reload => reload(mut s)
-        .Sync => sync_disk(mut s)
+        .Reload => { reload(mut s); s.docs[s.cur].git_loaded = false }
+        .Sync => { sync_disk(mut s); s.branch = read_git_branch() }
         .Reveal => {
             let c = s.cur
             let path = copy_str(if s.target.len() > 0u64 { s.target } else { s.docs[c].path })
@@ -261,12 +331,16 @@ fn perform(mut s: State, mut cmds: ui.Cmds<Msg>, host: u64) needs { std.sys.Fs, 
         }
         .OpenPick => {
             let p = copy_str(s.open_next)
-            open_path(mut s, p)
+            let prev = s.open_preview
+            s.open_preview = false
+            open_path_mode(mut s, p, prev)
             let c = s.cur
             if s.goto_line > 0u64 && s.docs[c].path == s.open_next { let l = s.goto_line - 1u64; jump(mut s, l) }
             s.goto_line = 0u64
         }
         .Search => search_files(mut s)
+        .ReplaceFiles => replace_files(mut s)
+        .GotoDef => goto_definition(mut s)
         .OpenFolder => { let row = s.folder_next; toggle_folder(mut s, row) }
         .Save => {
             save(mut s)
@@ -296,4 +370,5 @@ fn perform(mut s: State, mut cmds: ui.Cmds<Msg>, host: u64) needs { std.sys.Fs, 
     let c = s.cur
     let lh = line_h(s)
     ensure_ckpts(mut s.docs[c], lh)
+    if s.branch.len() > 0u64 && !s.docs[c].blank && !s.docs[c].git_loaded { load_git_head(mut s.docs[c]) }
 }

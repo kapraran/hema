@@ -11,10 +11,10 @@ fn cursor_for(z: Zone) -> ui.PointerCursor {
     }
 }
 
-/// The text offset at a clicked (line slot, column).
+/// The text offset at a clicked (visual line slot, column).
 fn point(s: State, l: u64, col: u64) -> u64 {
     let i = s.cur
-    let at = if s.wrap { unwrap(s, l, col) } else { Sel { anchor: l, caret: col } }
+    let at = if s.wrap { unwrap(s, l, col) } else { Sel { anchor: visual_to_doc_line(s.docs[i], l), caret: col } }
     offset_at(s.docs[i], std.num.min(at.anchor, s.docs[i].lines.len() - 1u64), at.caret)
 }
 
@@ -89,24 +89,82 @@ pub fn update(mut s: State, move msg: Msg) {
             let added = toggle_cursor(mut s.docs[i], p)
             s.dragging = added
         }
-        .Drag(l, col) => {
+        .BoxClick(l, col) => {
+            close_palette(mut s)
+            s.armed = 0u64
+            s.refocus = true
+            s.box_drag = true
+            s.dragging = true
+            s.box_line = visual_to_doc_line(s.docs[i], l)
+            s.box_col = col
             let p = point(s, l, col)
+            s.docs[i].extra.clear()
+            s.docs[i].anchor = p
             s.docs[i].caret = p
+        }
+        .FoldClick(vrow) => {
+            close_palette(mut s)
+            s.refocus = true
+            let dl = visual_to_doc_line(s.docs[i], vrow)
+            let _ = toggle_fold(mut s.docs[i], dl)
+        }
+        .PaneClick(p, l, col, shift, clicks) => {
+            focus_pane(mut s, p)
+            let ci = s.cur
+            close_palette(mut s)
+            s.armed = 0u64
+            s.dragging = true
+            s.refocus = true
+            s.docs[ci].extra.clear()
+            s.docs[ci].run = .Apart
+            let at_p = point(s, l, col)
+            s.docs[ci].caret = at_p
+            if !shift { s.docs[ci].anchor = at_p }
+            if clicks == 2u32 { select_word(mut s.docs[ci]) }
+            if clicks > 2u32 { select_line(mut s.docs[ci]) }
+        }
+        .PaneWheel(p, dy) => {
+            if p == s.pane || s.panes.is_empty() {
+                let y = s.docs[i].top + dy
+                scroll_to(mut s, y)
+            } else if p < s.panes.len() {
+                let d = s.panes[p].doc
+                let max_t = std.f32.max(visible_line_count(s.docs[d]).to_f32() * line_h(s) - line_h(s), 0.0)
+                s.panes[p].top = std.f32.min(std.f32.max(s.panes[p].top + dy, 0.0), max_t)
+            }
+        }
+        .Drag(l, col) => {
+            if s.box_drag {
+                let dl = visual_to_doc_line(s.docs[i], l)
+                box_select(mut s.docs[i], s.box_line, s.box_col, dl, col)
+            } else {
+                let p = point(s, l, col)
+                s.docs[i].caret = p
+            }
             reveal(mut s)
         }
-        .Release => { s.dragging = false; s.map_grab = false; tidy_cursors(mut s.docs[i]) }
+        .Release => { s.dragging = false; s.box_drag = false; s.map_grab = false; tidy_cursors(mut s.docs[i]) }
         .Tab(t) => {
             s.refocus = true
-            if t < s.docs.len() { close_palette(mut s); s.armed = 0u64; s.cur = t }
+            if t < s.docs.len() {
+                close_palette(mut s)
+                s.armed = 0u64
+                if s.cur == t { s.docs[t].preview = false }
+                s.cur = t
+            }
         }
         .CloseTab(t) => { s.refocus = true; close_palette(mut s); close_tab(mut s, t) }
-        .Side(row) => {
+        .Side(row, clicks) => {
             s.refocus = true
             if row < s.tree.len() {
                 close_palette(mut s)
                 s.armed = 0u64
                 if s.tree[row].dir { s.folder_next = row; s.request = .OpenFolder }
-                else { s.open_next = copy_str(s.tree[row].path); s.request = .OpenPick }
+                else {
+                    s.open_next = copy_str(s.tree[row].path)
+                    s.open_preview = clicks < 2u32
+                    s.request = .OpenPick
+                }
             }
         }
         .SideWheel(dy) => {
@@ -152,9 +210,18 @@ pub fn update(mut s: State, move msg: Msg) {
         .RightClick(x, y) => right_click(mut s, x, y)
         .DiskChanged => s.request = .Sync
     }
+    sync_active_pane(mut s)
     let c = s.cur
     let lh = line_h(s)
     let want = page(s) + 2u64
     ensure_ckpts(mut s.docs[c], lh)
     ensure_spans(mut s.docs[c], lh, want)
+    if !s.panes.is_empty() {
+        let pk: u64 = 0
+        while pk < s.panes.len() {
+            let pd = s.panes[pk].doc
+            if pd != c && pd < s.docs.len() { ensure_ckpts(mut s.docs[pd], lh) }
+            pk += 1u64
+        }
+    }
 }

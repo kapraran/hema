@@ -127,6 +127,52 @@ fn select_line(mut d: Doc) {
     d.caret = if l + 1u64 < d.lines.len() { d.lines[l + 1u64] } else { d.text.len() }
 }
 
+/// Alt+F3: select all occurrences of the current selection (or word under caret).
+fn select_all_occurrences(mut d: Doc) {
+    if d.anchor == d.caret { select_word(mut d) }
+    let a = sel_from(d)
+    let b = sel_to(d)
+    if a == b { return }
+    let q = copy_str(d.text[a..b])
+    let qn = q.len()
+    let n = d.text.len()
+    d.extra.clear()
+    d.run = .Apart
+    let pos: u64 = 0
+    while pos + qn <= n && d.extra.len() < MAX_CURSORS {
+        let hit = std.bytes.find(d.text, pos, n, q)
+        if hit >= n { break }
+        if hit != a { d.extra.push(Sel { anchor: hit, caret: hit + qn }) }
+        pos = hit + qn
+    }
+    d.anchor = a
+    d.caret = b
+    tidy_cursors(mut d)
+}
+
+/// Column/box selection across lines `[l0..=l1]` from column `c0` to `c1`.
+fn box_select(mut d: Doc, l0: u64, c0: u64, l1: u64, c1: u64) {
+    let last_doc = d.lines.len() - 1u64
+    let lo = std.num.min(std.num.min(l0, l1), last_doc)
+    let hi = std.num.min(std.num.max(l0, l1), last_doc)
+    if hi - lo > MAX_CURSORS { hi = lo + MAX_CURSORS }
+    d.extra.clear()
+    d.run = .Apart
+    let l = lo
+    while l <= hi {
+        let a = offset_at(d, l, c0)
+        let b = offset_at(d, l, c1)
+        if l == hi {
+            d.anchor = a
+            d.caret = b
+        } else {
+            d.extra.push(Sel { anchor: a, caret: b })
+        }
+        l += 1u64
+    }
+    tidy_cursors(mut d)
+}
+
 /// Every selection as `[from, to)` pairs in text order, overlaps dropped.
 /// `back` widens an empty one: by a character for -1 (Backspace) and 1 (Delete), by a word for
 /// -2 and 2.

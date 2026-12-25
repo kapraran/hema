@@ -90,12 +90,17 @@ fn invitation(m: Mode) -> str {
         .Replace => "Text to replace"
         .ReplaceWith => "Replacement"
         .Search => "Text to find in files"
+        .SearchReplace => "Text to replace in files"
+        .SearchReplaceWith => "Replacement (Enter to apply all)"
         .Browse | .Edit => ""
     }
 }
 
 /// The word on the right of the box.
 fn verdict(s: State) -> str {
+    if s.mode == .SearchReplaceWith {
+        return if s.found.is_empty() { copy_str("No matches") } else { "${s.found.len()} hits · Enter replaces" }
+    }
     if s.query.len() == 0u64 { return copy_str("") }
     if s.mode == .Find {
         if s.matches == 0u64 { copy_str("No matches") }
@@ -107,6 +112,25 @@ fn verdict(s: State) -> str {
     else { copy_str("") }
 }
 
+fn paint_find_flags(mut v: ui.View<Msg>, s: State, right: f32) -> f32 {
+    if !is_find_mode(s.mode) { return right }
+    let th = theme(s.theme)
+    let x = right
+    let show_sel = s.mode == .Replace || s.mode == .ReplaceWith
+    if show_sel {
+        x -= 28.0
+        let col = if s.find_in_sel { th.accent } else { faint(th) }
+        label_mid(mut v, "sel", x, 0.0, 24.0, PAL_HEAD, ink(col), sans())
+    }
+    x -= 24.0
+    label_mid(mut v, ".*", x, 0.0, 20.0, PAL_HEAD, ink(if s.find_regex { th.accent } else { faint(th) }), sans())
+    x -= 24.0
+    label_mid(mut v, "W", x, 0.0, 20.0, PAL_HEAD, ink(if s.find_word { th.accent } else { faint(th) }), sans())
+    x -= 26.0
+    label_mid(mut v, "Aa", x, 0.0, 22.0, PAL_HEAD, ink(if s.find_case { th.accent } else { faint(th) }), sans())
+    x - 6.0
+}
+
 fn paint_prompt(mut v: ui.View<Msg>, s: State) {
     if s.mode == .Edit { return }
     let th = theme(s.theme)
@@ -116,14 +140,17 @@ fn paint_prompt(mut v: ui.View<Msg>, s: State) {
     let big = ui.Font.sized(14.0, ui.FACE_REGULAR)
     let x: f32 = 18.0
     // The folder, or the text being replaced, stays in sight ahead of what is typed.
-    let lead = if s.mode == .Browse { browse_label(s) } else if s.mode == .ReplaceWith { "${short(s.needle)}  →  " } else { copy_str("") }
+    let lead = if s.mode == .Browse { browse_label(s) }
+        else if s.mode == .ReplaceWith || s.mode == .SearchReplaceWith { "${short(s.needle)}  →  " }
+        else { copy_str("") }
     if lead.len() > 0u64 {
         label(mut v, lead, x, 0.0, wide - 36.0, PAL_HEAD, ink(dimmed(th)), big)
         x += v.measure_text(lead, big)
     }
     let word = verdict(s)
     let word_w = v.measure_text(word, sans())
-    let room = std.f32.max(wide - x - word_w - 32.0, 20.0)
+    let right_edge = paint_find_flags(mut v, s, wide - word_w - 18.0)
+    let room = std.f32.max(right_edge - x - 14.0, 20.0)
     label(mut v, word, wide - word_w - 18.0, 0.0, word_w + 8.0, PAL_HEAD, ink(dimmed(th)), sans())
     if s.query.len() == 0u64 { label(mut v, invitation(s.mode), x + 6.0, 0.0, room, PAL_HEAD, ink(faint(th)), big) }
     let typed_w = std.f32.min(v.measure_text(s.query, big), room)
@@ -141,7 +168,7 @@ fn paint_prompt(mut v: ui.View<Msg>, s: State) {
             .Browse => paint_choice(mut v, s, browse_row(s, hit), y, wide - 36.0, 0u64)
             .Command => paint_command(mut v, s, hit, y, wide)
             .Symbol => paint_choice(mut v, s, s.symbols[hit].label, y, wide - 36.0, 0u64)
-            .Search => paint_choice(mut v, s, s.found[hit].label, y, wide - 36.0, s.found[hit].path.len())
+            .Search | .SearchReplaceWith => paint_choice(mut v, s, s.found[hit].label, y, wide - 36.0, s.found[hit].path.len())
             _ => paint_choice(mut v, s, s.index[hit], y, wide - 36.0, dir_len(s.index[hit]))
         }
         k += 1u64

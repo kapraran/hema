@@ -289,3 +289,31 @@ fn move_lines(mut d: Doc, down: bool) {
     d.anchor = std.num.min(anchor, d.text.len())
     d.caret = std.num.min(caret, d.text.len())
 }
+
+/// Ctrl+J: join the selected lines (or the current line with the next one).
+fn join_lines(mut d: Doc) {
+    let blk = block(d)
+    let first = blk.anchor
+    let last = if blk.caret > first { blk.caret } else { std.num.min(first + 1u64, d.lines.len() - 1u64) }
+    if last <= first { return }
+    let a = d.lines[first]
+    let b = line_end(d, last)
+    let out = copy_str(d.text[a..line_end(d, first)])
+    let l = first + 1u64
+    while l <= last {
+        let la = indent_of(d, l)
+        let lb = line_end(d, l)
+        if la < lb {
+            if out.len() > 0u64 && out.byte(out.len() - 1u64) != 32u8 && out.byte(out.len() - 1u64) != 9u8 {
+                out.push(" ")
+            }
+            out.push(d.text[la..lb])
+        }
+        l += 1u64
+    }
+    let at = a + out.len()
+    edit(mut d, a, b, out)
+    d.extra.clear()
+    d.anchor = at
+    d.caret = at
+}

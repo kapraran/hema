@@ -1,0 +1,27 @@
+namespace aima
+
+test "regex matches literals, wildcards, classes, anchors, groups, and alternation" {
+    let t = "fn foo_123(x: u64) = 42\nfn bar(y: i32)"
+    let m1 = regex_find(t, 0u64, t.len(), "foo_[0-9]+", true)
+    assert(m1 is .Some(s) && t[s.anchor..s.caret] == "foo_123")
+    let m2 = regex_find(t, 0u64, t.len(), "fn (bar|baz)", true)
+    assert(m2 is .Some(s) && t[s.anchor..s.caret] == "fn bar")
+    let m3 = regex_find(t, 0u64, t.len(), "\\b\\d+\\b", true)
+    assert(m3 is .Some(s) && t[s.anchor..s.caret] == "42")
+    let m4 = regex_find(t, 0u64, t.len(), "^fn bar", true)
+    assert(m4 is .Some(s) && t[s.anchor..s.caret] == "fn bar")
+    assert(regex_find(t, 0u64, t.len(), "^bar", true) is .None)
+}
+
+test "scan_match supports whole word and replace_in_range" {
+    let t = "cat scatter cat"
+    let opts = SearchOpts { exact: true, word: true, regex: false }
+    let cnt: u64 = 0
+    let out = replace_in_range(t, 0u64, t.len(), "cat", "dog", opts, mut cnt)
+    assert(cnt == 2u64)
+    assert(out == "dog scatter dog")
+    let cnt2: u64 = 0
+    let out2 = replace_in_range(t, 4u64, 15u64, "cat", "dog", opts, mut cnt2)
+    assert(cnt2 == 1u64)
+    assert(out2 == "cat scatter dog")
+}
