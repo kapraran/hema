@@ -21,7 +21,7 @@ namespace hema
     punct: u32
 }
 
-const THEME_COUNT: u64 = 16
+const THEME_COUNT: u64 = 28
 
 fn theme_name(i: u64) -> str {
     match i {
@@ -40,7 +40,19 @@ fn theme_name(i: u64) -> str {
         12u64 => "Solarized Light"
         13u64 => "GitHub Light"
         14u64 => "One Light"
-        _ => "Gruvbox Light"
+        15u64 => "Gruvbox Light"
+        16u64 => "Ayu Dark"
+        17u64 => "Ayu Mirai"
+        18u64 => "Ayu Light"
+        19u64 => "Catppuccin Latte"
+        20u64 => "Tokyo Night Day"
+        21u64 => "Rose Pine"
+        22u64 => "Rose Pine Dawn"
+        23u64 => "Kanagawa"
+        24u64 => "Everforest Dark"
+        25u64 => "Palenight"
+        26u64 => "Synthwave 84"
+        _ => "Zenburn"
     }
 }
 
@@ -61,7 +73,19 @@ fn theme(i: u64) -> Theme {
         12u64 => Theme { bg: 0xfdf6e3, side: 0xeee8d5, line: 0xeee8d5, sel: 0xd9d2c2, fg: 0x586e75, dim: 0x93a1a1, accent: 0x268bd2, keyword: 0x859900, string: 0x2aa198, comment: 0x93a1a1, number: 0xd33682, kind: 0xb58900, func: 0x268bd2, prop: 0x268bd2, op: 0xcb4b16, punct: 0x657b83 }
         13u64 => Theme { bg: 0xffffff, side: 0xf6f8fa, line: 0xf6f8fa, sel: 0xb6d7ff, fg: 0x1f2328, dim: 0x8c959f, accent: 0xcf222e, keyword: 0xcf222e, string: 0x0a3069, comment: 0x6e7781, number: 0x0550ae, kind: 0x953800, func: 0x8250df, prop: 0x0550ae, op: 0xcf222e, punct: 0x24292f }
         14u64 => Theme { bg: 0xfafafa, side: 0xeaeaeb, line: 0xf0f0f1, sel: 0xd4d5d9, fg: 0x383a42, dim: 0x9d9d9f, accent: 0x526fff, keyword: 0xa626a4, string: 0x50a14f, comment: 0xa0a1a7, number: 0x986801, kind: 0xc18401, func: 0x4078f2, prop: 0xe45649, op: 0x0184bc, punct: 0x383a42 }
-        _ => Theme { bg: 0xfbf1c7, side: 0xf2e5bc, line: 0xebdbb2, sel: 0xd5c4a1, fg: 0x3c3836, dim: 0x928374, accent: 0xaf3a03, keyword: 0x9d0006, string: 0x79740e, comment: 0x928374, number: 0x8f3f71, kind: 0xb57614, func: 0x427b58, prop: 0x076678, op: 0xaf3a03, punct: 0x7c6f64 }
+        15u64 => Theme { bg: 0xfbf1c7, side: 0xf2e5bc, line: 0xebdbb2, sel: 0xd5c4a1, fg: 0x3c3836, dim: 0x928374, accent: 0xaf3a03, keyword: 0x9d0006, string: 0x79740e, comment: 0x928374, number: 0x8f3f71, kind: 0xb57614, func: 0x427b58, prop: 0x076678, op: 0xaf3a03, punct: 0x7c6f64 }
+        16u64 => Theme { bg: 0x0a0e14, side: 0x0d1017, line: 0x1f2430, sel: 0x253340, fg: 0xb3b1ad, dim: 0x565b66, accent: 0xff8f40, keyword: 0xff8f40, string: 0xc2d94c, comment: 0x626a73, number: 0xffee99, kind: 0x39bae6, func: 0xffb454, prop: 0x39bae6, op: 0xf29668, punct: 0xb3b1ad }
+        17u64 => Theme { bg: 0x1f2430, side: 0x1a1f29, line: 0x2a3140, sel: 0x33415e, fg: 0xcccac2, dim: 0x707a8c, accent: 0xffcc66, keyword: 0xffa759, string: 0xd5ff80, comment: 0x5c6773, number: 0xdfbfff, kind: 0x73d0ff, func: 0xffd580, prop: 0x73d0ff, op: 0xf29e74, punct: 0xcccac2 }
+        18u64 => Theme { bg: 0xfafafa, side: 0xf0f0f0, line: 0xe7e8e9, sel: 0xd2d4d8, fg: 0x5c6166, dim: 0x8a8f94, accent: 0xfa8d3e, keyword: 0xfa8d3e, string: 0x86b300, comment: 0x787b80, number: 0xa37acc, kind: 0x55b4d4, func: 0xf2ae49, prop: 0x55b4d4, op: 0xed9366, punct: 0x5c6166 }
+        19u64 => Theme { bg: 0xeff1f5, side: 0xe6e9ef, line: 0xdce0e8, sel: 0xccd0da, fg: 0x4c4f69, dim: 0x9ca0b0, accent: 0x8839ef, keyword: 0x8839ef, string: 0x40a02b, comment: 0x9ca0b0, number: 0xfe640b, kind: 0xdf8e1d, func: 0x1e66f5, prop: 0x179299, op: 0x04a5e5, punct: 0x6c6f85 }
+        20u64 => Theme { bg: 0xe1e2e7, side: 0xd0d1d8, line: 0xc4c8da, sel: 0xb7c1e3, fg: 0x3760bf, dim: 0x848cb5, accent: 0x2e7de9, keyword: 0x9854f1, string: 0x587539, comment: 0x848cb5, number: 0xb15c00, kind: 0x007197, func: 0x2e7de9, prop: 0x007197, op: 0x007197, punct: 0x6172b0 }
+        21u64 => Theme { bg: 0x191724, side: 0x1f1d2e, line: 0x26233a, sel: 0x403d52, fg: 0xe0def4, dim: 0x6e6a86, accent: 0xebbcba, keyword: 0x31748f, string: 0xf6c177, comment: 0x6e6a86, number: 0xebbcba, kind: 0x9ccfd8, func: 0xebbcba, prop: 0x9ccfd8, op: 0xc4a7e7, punct: 0x908caa }
+        22u64 => Theme { bg: 0xfaf4ed, side: 0xfffaf3, line: 0xf2e9e1, sel: 0xdfdad9, fg: 0x575279, dim: 0x9893a5, accent: 0xd7827e, keyword: 0x286983, string: 0xea9d34, comment: 0x9893a5, number: 0xd7827e, kind: 0x907aa9, func: 0x56949f, prop: 0x907aa9, op: 0xd7827e, punct: 0x575279 }
+        23u64 => Theme { bg: 0x1f1f28, side: 0x16161d, line: 0x2a2a37, sel: 0x2d4f67, fg: 0xdcd7ba, dim: 0x727169, accent: 0x7e9cd8, keyword: 0x957fb8, string: 0x98bb6c, comment: 0x727169, number: 0xd27e99, kind: 0x7fb4ca, func: 0x7e9cd8, prop: 0x7fb4ca, op: 0xc0a36e, punct: 0xc8c093 }
+        24u64 => Theme { bg: 0x2d353b, side: 0x232a2e, line: 0x343f44, sel: 0x3d484d, fg: 0xd3c6aa, dim: 0x7a8478, accent: 0xa7c080, keyword: 0xe67e80, string: 0xa7c080, comment: 0x7a8478, number: 0xd699b6, kind: 0xdbbc7f, func: 0xa7c080, prop: 0x83c092, op: 0xe69875, punct: 0x859289 }
+        25u64 => Theme { bg: 0x292d3e, side: 0x232635, line: 0x32364a, sel: 0x3c435e, fg: 0xa6accd, dim: 0x676e95, accent: 0xc792ea, keyword: 0xc792ea, string: 0xc3e88d, comment: 0x676e95, number: 0xf78c6c, kind: 0xffcb6b, func: 0x82aaff, prop: 0xf07178, op: 0x89ddff, punct: 0xa6accd }
+        26u64 => Theme { bg: 0x262335, side: 0x1e1a2c, line: 0x34294f, sel: 0x463465, fg: 0xe0dcff, dim: 0x7f6b98, accent: 0xff7edb, keyword: 0xff7edb, string: 0xffd319, comment: 0x848bbd, number: 0xf97e72, kind: 0xfede5d, func: 0x36f9f6, prop: 0xff8b39, op: 0x36f9f6, punct: 0xb6b1de }
+        _ => Theme { bg: 0x3f3f3f, side: 0x363636, line: 0x4a4a4a, sel: 0x555555, fg: 0xdcdccc, dim: 0x7f9f7f, accent: 0xf0dfaf, keyword: 0xf0dfaf, string: 0xcc9393, comment: 0x7f9f7f, number: 0xdca3a3, kind: 0xdfdfbf, func: 0xefef8f, prop: 0xdcdccc, op: 0xf0efd0, punct: 0xdcdccc }
     }
 }
 

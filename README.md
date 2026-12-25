@@ -26,7 +26,7 @@ Zero Electron, zero LSPs, ~54 MB RAM. Named after Greek *αίμα* (*aíma*, blo
 - **Terminal**: `` Ctrl+` `` opens your shell in the open folder as a tab, on its own thread. `terminal.shell` picks pwsh, Windows PowerShell, cmd or a command line.
 - **Viewers**: Markdown preview with images from the project (no web fetch, width via `ui.markdownWidth`), CSV/TSV table, images with zoom and optional upscale, hex view.
 - **Files**: atomic saves, crash recovery, live reload on disk changes, placeholders for binary or oversized files (`files.maxSizeMb`).
-- **Config**: 16 colour schemes, minimap, `.editorconfig`, JSONC settings in `%USERPROFILE%\.hema.json`.
+- **Config**: 28 colour schemes, minimap, `.editorconfig`, JSONC settings in `%USERPROFILE%\.hema.json`.
 
 ## Agent CLI (`hema`)
 
