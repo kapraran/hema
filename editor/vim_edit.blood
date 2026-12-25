@@ -1,0 +1,676 @@
+namespace hema
+
+// Vim editing operations: range conversion, registers, operators, paste,
+// single-key edits, and Insert-session undo folding / dot repeat.
+
+fn doc_vid(mut d: Doc, mut v: Vim) -> u64 {
+    if d.vid == 0u64 {
+        v.ids += 1u64
+        d.vid = v.ids
+    }
+    d.vid
+}
+
+/// Convert `\r\n` to `\n` so registers always store LF.
+fn normalize_lf(s: str) -> str {
+    let n = s.len()
+    if std.bytes.find_byte(s, 0u64, n, 13u8) >= n { return copy_str(s) }
+    let out = std.text.with_capacity(n)
+    let i: u64 = 0
+    let done: u64 = 0
+    while i < n {
+        if s.byte(i) == 13u8 && i + 1u64 < n && s.byte(i + 1u64) == 10u8 {
+            out.push(s[done..i])
+            i += 1u64
+            done = i
+        }
+        i += 1u64
+    }
+    out.push(s[done..n])
+    out
+}
+
+/// Convert `\n` to the document's line ending (`\r\n` or `\n`).
+fn denormalize_eol(d: Doc, s: str) -> str {
+    if !is_crlf(d) { return copy_str(s) }
+    let n = s.len()
+    if std.bytes.find_byte(s, 0u64, n, 10u8) >= n { return copy_str(s) }
+    let out = std.text.with_capacity(n + 16u64)
+    let i: u64 = 0
+    let done: u64 = 0
+    while i < n {
+        if s.byte(i) == 10u8 && (i == 0u64 || s.byte(i - 1u64) != 13u8) {
+            out.push(s[done..i])
+            out.push("\r\n")
+            done = i + 1u64
+        }
+        i += 1u64
+    }
+    out.push(s[done..n])
+    out
+}
+
+/// Convert a line range `[l0, l1]` (inclusive) into a half-open byte range `[a, b)`
+/// including the trailing newline of `l1` when present.
+fn lines_span(d: Doc, l0: u64, l1: u64) -> [u64; 2] {
+    let last = d.lines.len() - 1u64
+    let lo = std.num.min(l0, last)
+    let hi = std.num.min(l1, last)
+    let a = d.lines[lo]
+    let b = if hi < last { d.lines[hi + 1u64] } else { d.text.len() }
+    [a, b]
+}
+
+/// Convert inclusive Visual endpoints to a half-open byte range `[a, b)`.
+/// Paint and operators both use this single function.
+fn visual_range(d: Doc, mode: VimMode, anchor: u64, caret: u64) -> [u64; 2] {
+    let n = d.text.len()
+    if mode == .Rows {
+        let la = line_of(d, std.num.min(anchor, n))
+        let lc = line_of(d, std.num.min(caret, n))
+        return lines_span(d, std.num.min(la, lc), std.num.max(la, lc))
+    }
+    let lo = std.num.min(std.num.min(anchor, caret), n)
+    let hi = std.num.min(std.num.max(anchor, caret), n)
+    let end = if hi < n { next_char(d.text, hi) } else { n }
+    // Don't consume `\n` if Visual rests on an empty line ending unless at EOF.
+    [lo, std.num.min(end, n)]
+}
+
+/// Convert a `Move` into a half-open byte range `[a, b)` for an operator.
+fn move_range(d: Doc, m: Move) -> [u64; 2] {
+    let n = d.text.len()
+    if m.how == .Rows {
+        let la = line_of(d, std.num.min(m.from, n))
+        let lc = line_of(d, std.num.min(m.to, n))
+        return lines_span(d, std.num.min(la, lc), std.num.max(la, lc))
+    }
+    let lo = std.num.min(std.num.min(m.from, m.to), n)
+    let hi = std.num.min(std.num.max(m.from, m.to), n)
+    if m.how == .Through {
+        let end = if hi < n { next_char(d.text, hi) } else { n }
+        return [lo, std.num.min(end, n)]
+    }
+    // Exclusive motion ending at column 0 of a later line becomes linewise if starting at bol,
+    // otherwise stops before the preceding newline.
+    let la = line_of(d, lo)
+    let lb = line_of(d, hi)
+    if lb > la && at_bol(d.text, hi) {
+        if at_bol(d.text, lo) { return lines_span(d, la, lb - 1u64) }
+        return [lo, line_end(d, lb - 1u64)]
+    }
+    [lo, hi]
+}
+
+fn move_is_rows(d: Doc, m: Move) -> bool {
+    if m.how == .Rows { return true }
+    if m.how == .Before {
+        let n = d.text.len()
+        let lo = std.num.min(std.num.min(m.from, m.to), n)
+        let hi = std.num.max(std.num.min(m.from, m.to), n)
+        return line_of(d, hi) > line_of(d, lo) && at_bol(d.text, hi) && at_bol(d.text, lo)
+    }
+    false
+}
+
+/// Store text into a Vim register. Returns true when `v.clip` needs `.ClipWrite`.
+fn store_reg(mut v: Vim, reg: u8, text: str, rows: bool, is_yank: bool) -> bool {
+    if reg == '_' { return false }
+    let norm = normalize_lf(text)
+    if rows && (norm.len() == 0u64 || norm.byte(norm.len() - 1u64) != 10u8) {
+        norm.push("\n")
+    }
+    if reg == '+' || reg == '*' {
+        v.clip = copy_str(norm)
+        v.unnamed = VimReg { text: move norm, rows }
+        return true
+    }
+    if reg == '0' {
+        v.yanked = VimReg { text: copy_str(norm), rows }
+        v.unnamed = VimReg { text: move norm, rows }
+        return false
+    }
+    v.unnamed = VimReg { text: copy_str(norm), rows }
+    if is_yank {
+        v.yanked = VimReg { text: move norm, rows }
+    }
+    false
+}
+
+fn load_reg(v: Vim, reg: u8) -> VimReg {
+    if reg == '_' { return VimReg {} }
+    if reg == '0' { return VimReg { text: copy_str(v.yanked.text), rows: v.yanked.rows } }
+    VimReg { text: copy_str(v.unnamed.text), rows: v.unnamed.rows }
+}
+
+/// Toggle line comments across lines `[l0, l1]` in a single splice.
+fn vim_comment_lines(mut d: Doc, l0: u64, l1: u64) -> bool {
+    let prefix = comment_prefix(d.lang)
+    if prefix.len() == 0u64 { return false }
+    let last = d.lines.len() - 1u64
+    let lo = std.num.min(l0, last)
+    let hi = std.num.min(l1, last)
+    let all_commented = true
+    let has_text = false
+    let l = lo
+    while l <= hi {
+        let ind = indent_of(d, l)
+        let e = line_end(d, l)
+        if ind < e {
+            has_text = true
+            if !matches_at(d.text, ind, prefix) { all_commented = false; break }
+        }
+        l += 1u64
+    }
+    if !has_text { return false }
+    let range = lines_span(d, lo, hi)
+    let a = range[0u64]
+    let b = range[1u64]
+    let out = std.text.with_capacity(b - a + (hi - lo + 1u64) * (prefix.len() + 1u64))
+    let ending = eol(d)
+    let plen = prefix.len()
+    l = lo
+    while l <= hi {
+        let bol = d.lines[l]
+        let e = line_end(d, l)
+        let ind = indent_of(d, l)
+        if ind < e {
+            if all_commented {
+                out.push(d.text[bol..ind])
+                let after = ind + plen
+                if after < e && d.text.byte(after) == 32u8 { after += 1u64 }
+                out.push(d.text[after..e])
+            } else {
+                out.push(d.text[bol..ind])
+                out.push(prefix)
+                out.push(" ")
+                out.push(d.text[ind..e])
+            }
+        } else {
+            out.push(d.text[bol..e])
+        }
+        if l < last || b == d.text.len() && d.text.len() > e {
+            if l < hi { out.push(ending) }
+            else if b > e { out.push(d.text[e..b]) }
+        }
+        l += 1u64
+    }
+    edit(mut d, a, b, out)
+    let caret = first_text(d, lo)
+    d.caret = caret
+    d.anchor = caret
+    true
+}
+
+/// Indent or outdent lines `[l0, l1]` in a single splice.
+fn vim_shift_lines(mut d: Doc, l0: u64, l1: u64, out_dent: bool, count: u64) {
+    let last = d.lines.len() - 1u64
+    let lo = std.num.min(l0, last)
+    let hi = std.num.min(l1, last)
+    let step = step_text(d)
+    let one = ""
+    for _ in 0..count { one.push(step) }
+    let width = if d.unit == 0u64 { d.tab * count } else { d.unit * count }
+    let range = lines_span(d, lo, hi)
+    let a = range[0u64]
+    let b = range[1u64]
+    let out = std.text.with_capacity(b - a + (hi - lo + 1u64) * one.len())
+    let l = lo
+    while l <= hi {
+        let bol = d.lines[l]
+        let e = line_end(d, l)
+        let next = if l < hi { d.lines[l + 1u64] } else { b }
+        if e == bol {
+            out.push(d.text[bol..next])
+        } else if out_dent {
+            let p = bol
+            let removed: u64 = 0
+            while p < e && removed < width {
+                let c = d.text.byte(p)
+                if c == 32u8 { p += 1u64; removed += 1u64 }
+                else if c == 9u8 { p += 1u64; removed = (removed / d.tab + 1u64) * d.tab }
+                else { break }
+            }
+            out.push(d.text[p..next])
+        } else {
+            out.push(one)
+            out.push(d.text[bol..next])
+        }
+        l += 1u64
+    }
+    edit(mut d, a, b, out)
+    let caret = first_text(d, lo)
+    d.caret = caret
+    d.anchor = caret
+}
+
+fn transform_case(s: str, op: VimOp) -> str {
+    let out = std.text.with_capacity(s.len())
+    let i: u64 = 0
+    while i < s.len() {
+        let c = s.byte(i)
+        let n = c
+        if c >= 'a' && c <= 'z' && (op == .Upper || op == .Swap) { n = c - 32u8 }
+        else if c >= 'A' && c <= 'Z' && (op == .Lower || op == .Swap) { n = c + 32u8 }
+        if n != c {
+            out.push(std.text.from_scalar(n.to_u32()))
+        } else {
+            out.push(s[i..i + 1u64])
+        }
+        i += 1u64
+    }
+    out
+}
+
+/// Apply an operator over `[a, b)` (half-open). Returns true if `.ClipWrite` is needed.
+/// For `.Change`, caller enters Insert session right before or after as appropriate.
+fn vim_apply_op(mut d: Doc, mut v: Vim, op: VimOp, a: u64, b: u64, rows: bool, reg: u8) -> bool {
+    let n = d.text.len()
+    let lo = std.num.min(a, n)
+    let hi = std.num.min(b, n)
+    if lo > hi { let tmp = lo; lo = hi; hi = tmp }
+    match op {
+        .Nothing => false
+        .Yank => {
+            if lo == hi { return false }
+            let clip = store_reg(mut v, reg, d.text[lo..hi], rows, true)
+            let at = on_char(d.text, lo)
+            d.caret = at
+            d.anchor = at
+            clip
+        }
+        .Delete => {
+            if lo == hi { return false }
+            let clip = store_reg(mut v, reg, d.text[lo..hi], rows, false)
+            let del_a = lo
+            let del_b = hi
+            if rows && del_b == n && del_a > 0u64 && d.text.byte(del_a - 1u64) == 10u8 {
+                del_a -= 1u64
+                if del_a > 0u64 && d.text.byte(del_a - 1u64) == 13u8 { del_a -= 1u64 }
+            }
+            edit(mut d, del_a, del_b, "")
+            let at = if rows { first_text(d, line_of(d, std.num.min(del_a, d.text.len()))) } else { on_char(d.text, del_a) }
+            d.caret = at
+            d.anchor = at
+            clip
+        }
+        .Change => {
+            let clip = if lo < hi { store_reg(mut v, reg, d.text[lo..hi], rows, false) } else { false }
+            if rows {
+                let l0 = line_of(d, lo)
+                let ind = indent_of(d, l0)
+                let indent_txt = copy_str(d.text[d.lines[l0]..ind])
+                let keep_nl = hi < n || (hi > lo && d.text.byte(hi - 1u64) == 10u8)
+                let ins = copy_str(indent_txt)
+                if keep_nl { ins.push(eol(d)) }
+                edit(mut d, lo, hi, ins)
+                let at = lo + indent_txt.len()
+                d.caret = at
+                d.anchor = at
+                v.indented = indent_txt.len() > 0u64
+            } else {
+                if lo < hi { edit(mut d, lo, hi, "") }
+                d.caret = lo
+                d.anchor = lo
+            }
+            clip
+        }
+        .Right => {
+            let l0 = line_of(d, lo)
+            let l1 = if hi > lo && at_bol(d.text, hi) { line_of(d, hi - 1u64) } else { line_of(d, hi) }
+            vim_shift_lines(mut d, l0, l1, false, 1u64)
+            false
+        }
+        .Left => {
+            let l0 = line_of(d, lo)
+            let l1 = if hi > lo && at_bol(d.text, hi) { line_of(d, hi - 1u64) } else { line_of(d, hi) }
+            vim_shift_lines(mut d, l0, l1, true, 1u64)
+            false
+        }
+        .Lower | .Upper | .Swap => {
+            if lo == hi { return false }
+            let changed = transform_case(d.text[lo..hi], op)
+            edit(mut d, lo, hi, changed)
+            let at = on_char(d.text, lo)
+            d.caret = at
+            d.anchor = at
+            false
+        }
+        .Comment => {
+            let l0 = line_of(d, lo)
+            let l1 = if hi > lo && at_bol(d.text, hi) { line_of(d, hi - 1u64) } else { line_of(d, hi) }
+            let _ = vim_comment_lines(mut d, l0, l1)
+            false
+        }
+    }
+}
+
+/// `r{ch}`: replace `count` characters on the current line.
+fn vim_replace_char(mut d: Doc, ch: u32, count: u64) {
+    let l = line_of(d, d.caret)
+    let e = line_end(d, l)
+    let at = d.caret
+    let end = at
+    let left = count
+    while left > 0u64 && end < e {
+        end = next_char(d.text, end)
+        left -= 1u64
+    }
+    if left > 0u64 { return }
+    let rep = if ch == VK_ENTER.to_u32() { eol(d) } else { std.text.from_scalar(ch) }
+    let ins = std.text.with_capacity(rep.len() * count)
+    for _ in 0..count { ins.push(rep) }
+    edit(mut d, at, end, ins)
+    let pos = if ch == VK_ENTER.to_u32() { first_text(d, line_of(d, at + ins.len())) } else { on_char(d.text, prev_char(d.text, at + ins.len())) }
+    d.caret = pos
+    d.anchor = pos
+}
+
+/// `~`: toggle case of `count` characters on the current line.
+fn vim_toggle_case(mut d: Doc, count: u64) {
+    let l = line_of(d, d.caret)
+    let e = line_end(d, l)
+    let at = d.caret
+    if at >= e { return }
+    let end = at
+    let left = count
+    while left > 0u64 && end < e {
+        end = next_char(d.text, end)
+        left -= 1u64
+    }
+    let changed = transform_case(d.text[at..end], .Swap)
+    edit(mut d, at, end, changed)
+    let pos = on_char(d.text, at + changed.len())
+    d.caret = pos
+    d.anchor = pos
+}
+
+/// `J` / `gJ`: join `count` line pairs in one splice.
+fn vim_join_lines(mut d: Doc, count: u64, with_space: bool) {
+    let last = d.lines.len() - 1u64
+    let l0 = line_of(d, d.caret)
+    if l0 >= last { return }
+    let joins = if count <= 1u64 { 1u64 } else { count - 1u64 }
+    let l1 = std.num.min(l0 + joins, last)
+    let a = d.lines[l0]
+    let b = line_end(d, l1)
+    let out = std.text.with_capacity(b - a)
+    let caret_off: u64 = 0
+    let l = l0
+    while l <= l1 {
+        let bol = d.lines[l]
+        let e = line_end(d, l)
+        if l == l0 {
+            out.push(d.text[bol..e])
+        } else {
+            let start = if with_space { indent_of(d, l) } else { bol }
+            if with_space && start < e {
+                if out.len() > 0u64 && out.byte(out.len() - 1u64) != 32u8 && out.byte(out.len() - 1u64) != 9u8 {
+                    if l == l1 { caret_off = out.len() }
+                    out.push(" ")
+                } else if l == l1 {
+                    caret_off = if out.len() > 0u64 { out.len() - 1u64 } else { 0u64 }
+                }
+            } else if l == l1 {
+                caret_off = out.len()
+            }
+            out.push(d.text[start..e])
+        }
+        l += 1u64
+    }
+    edit(mut d, a, b, out)
+    let pos = on_char(d.text, a + caret_off)
+    d.caret = pos
+    d.anchor = pos
+}
+
+/// `p` / `P`: paste register `reg` `count` times, optionally replacing a Visual selection.
+fn vim_paste(mut d: Doc, reg: VimReg, after: bool, count: u64, replacing: bool, rep_a: u64, rep_b: u64, rep_rows: bool) {
+    if reg.text.len() == 0u64 { return }
+    let n = d.text.len()
+    let unit = denormalize_eol(d, reg.text)
+    let ending = eol(d)
+    if reg.rows {
+        let ins = std.text.with_capacity(unit.len() * count + ending.len())
+        for _ in 0..count { ins.push(unit) }
+        if replacing {
+            let lo = std.num.min(rep_a, n)
+            let hi = std.num.min(rep_b, n)
+            if !rep_rows {
+                let l0 = line_of(d, lo)
+                let add_pre = !at_bol(d.text, lo)
+                let full = if add_pre { "${ending}${ins}" } else { move ins }
+                edit(mut d, lo, hi, full)
+                let pos = first_text(d, if add_pre { l0 + 1u64 } else { l0 })
+                d.caret = pos
+                d.anchor = pos
+            } else {
+                edit(mut d, lo, hi, ins)
+                let pos = first_text(d, line_of(d, std.num.min(lo, d.text.len())))
+                d.caret = pos
+                d.anchor = pos
+            }
+            return
+        }
+        let l = line_of(d, d.caret)
+        let last = d.lines.len() - 1u64
+        if after {
+            if l < last {
+                let at = d.lines[l + 1u64]
+                edit(mut d, at, at, ins)
+                let pos = first_text(d, l + 1u64)
+                d.caret = pos
+                d.anchor = pos
+            } else {
+                let e = line_end(d, l)
+                let full = "${ending}${ins}"
+                // Drop trailing newline when document had none at EOF.
+                if full.len() > ending.len() && full.ends_with(ending) {
+                    full = copy_str(full[0u64..full.len() - ending.len()])
+                }
+                edit(mut d, e, e, full)
+                let pos = first_text(d, l + 1u64)
+                d.caret = pos
+                d.anchor = pos
+            }
+        } else {
+            let at = d.lines[l]
+            edit(mut d, at, at, ins)
+            let pos = first_text(d, l)
+            d.caret = pos
+            d.anchor = pos
+        }
+        return
+    }
+    // Characterwise paste.
+    let ins = std.text.with_capacity(unit.len() * count)
+    for _ in 0..count { ins.push(unit) }
+    if replacing {
+        let lo = std.num.min(rep_a, n)
+        let hi = std.num.min(rep_b, n)
+        edit(mut d, lo, hi, ins)
+        let pos = on_char(d.text, prev_char(d.text, lo + ins.len()))
+        d.caret = pos
+        d.anchor = pos
+        return
+    }
+    let at = if after && !at_eol(d.text, d.caret) { next_char(d.text, d.caret) } else { d.caret }
+    edit(mut d, at, at, ins)
+    let pos = on_char(d.text, prev_char(d.text, at + ins.len()))
+    d.caret = pos
+    d.anchor = pos
+}
+
+// ---- Insert session ---------------------------------------------------------
+
+fn vim_insert_begin(mut d: Doc, mut v: Vim, opened: bool, indented: bool, times: u64) {
+    v.vid = doc_vid(mut d, mut v)
+    v.base = text_id(d)
+    v.undo_from = d.undo.len()
+    v.ins_at = d.caret
+    v.opened = opened
+    v.indented = indented
+    v.times = std.num.max(times, 1u64)
+    v.many = !d.extra.is_empty()
+    d.run = .Apart
+    d.was = .Apart
+    v.mode = .Insert
+    v.want_at = NO_GOAL
+    vim_reset(mut v)
+}
+
+/// Fold `d.undo[undo_from..]` backwards into a single `Change` when safe.
+/// Computes the final `new` slice from `d.text` once at the end (O(N), not O(N^2)).
+fn vim_fold_undo(mut d: Doc, undo_from: u64, base: u64) {
+    let n = d.undo.len()
+    if n <= undo_from + 1u64 || undo_from > n { return }
+    let pre_id = if undo_from == 0u64 { d.base } else { d.undo[undo_from - 1u64].id }
+    if pre_id != base { return }
+    // Never fold past a saved snapshot (or it could falsely mark clean after undo).
+    let k = undo_from
+    while k < n - 1u64 {
+        if d.undo[k].id == d.saved { return }
+        k += 1u64
+    }
+    let idx = n - 1u64
+    let final_id = d.undo[idx].id
+    // Fast path: check if every step is a pure forward insert (0 deleted bytes, contiguous).
+    let pure_insert = d.undo[idx].old.len() == 0u64
+    let u0 = d.undo[idx].at
+    let u1_new = d.undo[idx].at + d.undo[idx].new.len()
+    if pure_insert {
+        let j = idx
+        while j > undo_from {
+            j -= 1u64
+            let p_at = d.undo[j].at
+            let p_end = p_at + d.undo[j].new.len()
+            if d.undo[j].old.len() != 0u64 || p_end != u0 || u1_new - p_at > JOIN_MAX {
+                pure_insert = false
+                break
+            }
+            u0 = p_at
+        }
+        if pure_insert && u0 <= d.text.len() && u1_new <= d.text.len() {
+            let new_txt = copy_str(d.text[u0..u1_new])
+            d.undo.truncate(undo_from)
+            d.undo.push(Change { at: u0, old: copy_str(""), new: move new_txt, id: final_id })
+            return
+        }
+    }
+    // General path: track `[acc_at, acc_new_end)` without slicing `d.text` until the end.
+    let acc_at = d.undo[idx].at
+    let acc_new_end = acc_at + d.undo[idx].new.len()
+    let acc_old = copy_str(d.undo[idx].old)
+    while idx > undo_from {
+        idx -= 1u64
+        let p_at = d.undo[idx].at
+        let p_end = p_at + d.undo[idx].new.len()
+        let c_old_end = acc_at + acc_old.len()
+        let lo = std.num.min(p_at, acc_at)
+        let hi = std.num.max(p_end, c_old_end)
+        if acc_at > p_end || c_old_end < p_at || hi - lo > JOIN_MAX { return }
+        let merged_old = std.text.with_capacity(hi - lo)
+        if acc_at < p_at { merged_old.push(acc_old[0u64..p_at - acc_at]) }
+        merged_old.push(d.undo[idx].old)
+        if c_old_end > p_end { merged_old.push(acc_old[p_end - acc_at..c_old_end - acc_at]) }
+        let delta = acc_new_end - c_old_end
+        acc_at = lo
+        acc_new_end = hi + delta
+        acc_old = move merged_old
+    }
+    if acc_at > d.text.len() || acc_new_end > d.text.len() { return }
+    let new_txt = copy_str(d.text[acc_at..acc_new_end])
+    d.undo.truncate(undo_from)
+    d.undo.push(Change { at: acc_at, old: move acc_old, new: move new_txt, id: final_id })
+}
+
+/// Leave Insert mode: strip unused auto-indent, fold undo, record dot, clamp caret left.
+fn vim_insert_end(mut d: Doc, mut v: Vim) {
+    let valid = v.vid != 0u64 && d.vid == v.vid && !v.many && v.undo_from <= d.undo.len()
+    if valid {
+        let pre_id = if v.undo_from == 0u64 { d.base } else { d.undo[v.undo_from - 1u64].id }
+        if pre_id != v.base { valid = false }
+    }
+    // 1. Strip auto-indent if the line is still whitespace-only and untouched.
+    if v.indented {
+        let l = line_of(d, d.caret)
+        let bol = d.lines[l]
+        let e = line_end(d, l)
+        if e > bol && indent_of(d, l) == e {
+            edit(mut d, bol, e, "")
+        }
+    }
+    // 2. Capture typed text before folding (or from the single step created).
+    if valid && d.undo.len() > v.undo_from && !v.repeating {
+        vim_fold_undo(mut d, v.undo_from, v.base)
+        if d.undo.len() == v.undo_from + 1u64 {
+            let last = d.undo[v.undo_from]
+            v.dot_text = copy_str(last.new)
+        }
+    }
+    // 3. Insert counts (`3ifoo<Esc>`): repeat the typed text `times - 1` more times.
+    if valid && v.times > 1u64 && v.dot_text.len() > 0u64 {
+        let more = std.text.with_capacity(v.dot_text.len() * (v.times - 1u64) + v.times)
+        let ending = eol(d)
+        for _ in 0..(v.times - 1u64) {
+            if v.opened { more.push(ending) }
+            more.push(v.dot_text)
+        }
+        let at = d.caret
+        edit(mut d, at, at, more)
+        vim_fold_undo(mut d, v.undo_from, v.base)
+    }
+    // 4. Move caret left one char if not at line start.
+    d.extra.clear()
+    let left_pos = d.caret
+    if !at_bol(d.text, left_pos) {
+        left_pos = prev_char(d.text, left_pos)
+    }
+    v.left_at = d.caret
+    let clamped = on_char(d.text, left_pos)
+    d.caret = clamped
+    d.anchor = clamped
+    d.run = .Apart
+    d.was = .Apart
+    v.mode = .Normal
+    v.vid = 0u64
+    v.base = 0u64
+    v.undo_from = 0u64
+    v.indented = false
+    v.opened = false
+    v.many = false
+    v.times = 1u64
+    v.want_at = NO_GOAL
+    vim_reset(mut v)
+}
+
+/// Record the size of a visual selection for dot repeat.
+fn vim_record_span(d: Doc, mode: VimMode, anchor: u64, caret: u64) -> VimSpan {
+    let n = d.text.len()
+    let lo = std.num.min(std.num.min(anchor, caret), n)
+    let hi = std.num.min(std.num.max(anchor, caret), n)
+    let l0 = line_of(d, lo)
+    let l1 = line_of(d, hi)
+    let rows = mode == .Rows
+    let down = l1 - l0
+    let chars: u64 = 0
+    if !rows {
+        let i = if down == 0u64 { lo } else { d.lines[l1] }
+        while i < hi { chars += 1u64; i = next_char(d.text, i) }
+    }
+    VimSpan { on: true, rows, down, chars, to_end: false }
+}
+
+/// Reconstruct the byte range `[a, b)` for repeating a visual span from `at`.
+fn vim_span_range(d: Doc, span: VimSpan, at: u64) -> [u64; 2] {
+    let last = d.lines.len() - 1u64
+    let l0 = line_of(d, at)
+    let l1 = std.num.min(l0 + span.down, last)
+    if span.rows { return lines_span(d, l0, l1) }
+    let p = if span.down == 0u64 { at } else { d.lines[l1] }
+    let e = line_end(d, l1)
+    let left = span.chars
+    while left > 0u64 && p < e { p = next_char(d.text, p); left -= 1u64 }
+    let end = if p < e { next_char(d.text, p) } else { p }
+    [at, std.num.min(end, d.text.len())]
+}

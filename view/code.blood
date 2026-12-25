@@ -80,9 +80,11 @@ fn paint_mark(mut v: ui.View<Msg>, s: State, gut: f32, cw: f32, left: u64, c0: u
     let _ = v.paint_rect(ui.PaintRect { at, fill: ink(color), radius: 3.0, border_w, border_color: ink(theme(s.theme).accent) })
 }
 
-/// What the open find or replace box is looking for, or nothing.
+/// What the open find or replace box (or Vim search) is looking for, or nothing.
 fn sought_now(s: State) -> str {
-    copy_str(if s.mode == .Find { s.query } else if s.mode == .ReplaceWith { s.needle } else { "" })
+    if s.mode == .Find { return copy_str(s.query) }
+    if s.mode == .ReplaceWith { return copy_str(s.needle) }
+    vim_sought_now(s)
 }
 
 /// Subtle 1 px vertical indent guides for leading whitespace on a visible row.
@@ -109,7 +111,7 @@ fn paint_indent_guides(mut v: ui.View<Msg>, d: Doc, cw: f32, gut: f32, lh: f32, 
     }
 }
 
-fn paint_caret(mut v: ui.View<Msg>, s: State, n: u64, gut: f32, cw: f32, a: u64, row: Row, left: u64, y: f32, at: u64) {
+fn paint_caret(mut v: ui.View<Msg>, s: State, n: u64, gut: f32, cw: f32, a: u64, row: Row, left: u64, y: f32, at: u64, mono_font: ui.Font) {
     if at < row.start || at > row.end { return }
     // The end of a wrapped row is the start of the next one.
     if at == row.end && row.end != shown_end(s.docs[n], row.line) { return }
@@ -117,7 +119,22 @@ fn paint_caret(mut v: ui.View<Msg>, s: State, n: u64, gut: f32, cw: f32, a: u64,
     if col < left { return }
     let th = theme(s.theme)
     let x = gut + (col - left).to_f32() * cw
-    fill(mut v, x, y + 1.0, 2.0, line_h(s) - 2.0, ink(th.accent))
+    let lh = line_h(s)
+    if s.settings.vim && s.vim.mode != .Insert && s.docs[n].extra.is_empty() {
+        let waiting = s.vim.wait != .Command
+        let cell_h = if waiting { std.f32.round(lh * 0.5) } else { lh - 2.0 }
+        let cell_y = if waiting { y + lh - cell_h - 1.0 } else { y + 1.0 }
+        fill(mut v, x, cell_y, cw, cell_h, ink(th.accent))
+        if !waiting && at < row.end {
+            let b = s.docs[n].text.byte(at)
+            if b != 9u8 && b != 10u8 && b != 13u8 {
+                let end = next_char(s.docs[n].text, at)
+                let _ = v.paint_text(s.docs[n].text[at..end], ui.PaintText { at: ui.Rect.new(x, y + 1.0, cw + 8.0, lh), color: ink(th.bg), font: mono_font })
+            }
+        }
+        return
+    }
+    fill(mut v, x, y + 1.0, 2.0, lh - 2.0, ink(th.accent))
 }
 
 fn gutter_for(s: State, n: u64) -> f32 {
@@ -234,8 +251,19 @@ fn paint_code_pane(mut v: ui.View<Msg>, s: State, n: u64, top: f32, view_left: u
             fill(mut v, 0.0, y, wide, lh, ink(th.line))
         }
         if active {
-            paint_selection(mut v, s, n, gut, cw, a, row, left, y, s.docs[n].anchor, caret)
-            for e in s.docs[n].extra { paint_selection(mut v, s, n, gut, cw, a, row, left, y, e.anchor, e.caret) }
+            if s.settings.vim && is_visual(s.vim) {
+                let vr = visual_range(s.docs[n], s.vim.mode, s.docs[n].anchor, caret)
+                if s.vim.mode == .Rows {
+                    let la = line_of(s.docs[n], std.num.min(s.docs[n].anchor, caret))
+                    let lc = line_of(s.docs[n], std.num.max(s.docs[n].anchor, caret))
+                    if row.line >= la && row.line <= lc { fill(mut v, gut, y, std.f32.max(wide - gut, 0.0), lh, ink(th.sel)) }
+                } else {
+                    paint_selection(mut v, s, n, gut, cw, a, row, left, y, vr[0u64], vr[1u64])
+                }
+            } else {
+                paint_selection(mut v, s, n, gut, cw, a, row, left, y, s.docs[n].anchor, caret)
+                for e in s.docs[n].extra { paint_selection(mut v, s, n, gut, cw, a, row, left, y, e.anchor, e.caret) }
+            }
         }
         if row.start == a {
             if has_git && row.line < s.docs[n].git_marks.len() {
@@ -260,7 +288,7 @@ fn paint_code_pane(mut v: ui.View<Msg>, s: State, n: u64, top: f32, view_left: u
         if finding {
             let j = row.start
             let at_col = start_col
-            let opts = find_opts(s)
+            let opts = if s.mode == .Find || s.mode == .ReplaceWith { find_opts(s) } else { vim_search_opts(s) }
             while j < row.end && at_col < limit {
                 let hit_a = row.end
                 let hit_b = row.end
@@ -331,8 +359,8 @@ fn paint_code_pane(mut v: ui.View<Msg>, s: State, n: u64, top: f32, view_left: u
             }
         }
         if active {
-            paint_caret(mut v, s, n, gut, cw, a, row, left, y, caret)
-            for e in s.docs[n].extra { paint_caret(mut v, s, n, gut, cw, a, row, left, y, e.caret) }
+            paint_caret(mut v, s, n, gut, cw, a, row, left, y, caret, mono_font)
+            for e in s.docs[n].extra { paint_caret(mut v, s, n, gut, cw, a, row, left, y, e.caret, mono_font) }
         }
         y += lh
     }

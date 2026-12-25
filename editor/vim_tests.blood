@@ -1,0 +1,132 @@
+namespace hema
+
+test "vim latin_key maps Greek layout letters" {
+    assert(latin_key(0x3BEu32) == 106u32)
+    assert(latin_key(0x3B1u32) == 97u32)
+    assert(latin_key(0x3C2u32) == 119u32)
+    assert(latin_key(65u32) == 65u32)
+}
+
+test "vim word motions w b e ge" {
+    let d = new_doc("t.txt", "  foo, bar baz\nsecond line")
+    let v = Vim {}
+    let c_w = VimCmd { key: 'w', n: 1u64 }
+    let m1 = vim_motion(d, v, c_w, 0u64)
+    assert(m1 is .Some(m) && m.to == 2u64)
+    let m2 = vim_motion(d, v, c_w, 2u64)
+    assert(m2 is .Some(m) && m.to == 5u64)
+    let m3 = vim_motion(d, v, VimCmd { key: 'W', n: 1u64 }, 2u64)
+    assert(m3 is .Some(m) && m.to == 7u64)
+    let m4 = vim_motion(d, v, VimCmd { key: 'e', n: 1u64 }, 2u64)
+    assert(m4 is .Some(m) && m.to == 4u64)
+    let m5 = vim_motion(d, v, VimCmd { key: 'b', n: 1u64 }, 7u64)
+    assert(m5 is .Some(m) && m.to == 5u64)
+    let m6 = vim_motion(d, v, VimCmd { pre: 'g', key: 'e', n: 1u64 }, 7u64)
+    assert(m6 is .Some(m) && m.to == 5u64)
+}
+
+test "vim j k preserves WANT_END after dollar" {
+    let d = new_doc("t.txt", "long first line\nhi\nanother long line")
+    let v = Vim {}
+    let m_end = vim_motion(d, v, VimCmd { key: '$', n: 1u64 }, 0u64)
+    assert(m_end is .Some(m) && m.to == 14u64 && m.want == WANT_END)
+    v.want = WANT_END
+    v.want_at = 14u64
+    let m_j1 = vim_motion(d, v, VimCmd { key: 'j', n: 1u64 }, 14u64)
+    assert(m_j1 is .Some(m) && m.to == 17u64 && m.want == WANT_END)
+    v.want_at = 17u64
+    let m_j2 = vim_motion(d, v, VimCmd { key: 'j', n: 1u64 }, 17u64)
+    assert(m_j2 is .Some(m) && m.to == 35u64)
+}
+
+test "vim f F t T and repeat ; ," {
+    let d = new_doc("t.txt", "a.b.c.d")
+    let v = Vim {}
+    let mf = vim_motion(d, v, VimCmd { key: 'f', arg: 46u32, n: 1u64 }, 0u64)
+    assert(mf is .Some(m) && m.to == 1u64)
+    v.find = 'f'
+    v.find_ch = 46u32
+    let ms = vim_motion(d, v, VimCmd { key: ';', n: 1u64 }, 1u64)
+    assert(ms is .Some(m) && m.to == 3u64)
+    let mc = vim_motion(d, v, VimCmd { key: ',', n: 1u64 }, 3u64)
+    assert(mc is .Some(m) && m.to == 1u64)
+    let mt = vim_motion(d, v, VimCmd { key: 't', arg: 46u32, n: 1u64 }, 0u64)
+    assert(mt is .Some(m) && m.to == 0u64)
+}
+
+test "vim text objects iw aw quotes blocks ip" {
+    let d = new_doc("t.txt", "say \"hello world\" (one two)\n\nsecond para\nline two")
+    let iw = vim_object(d, VimCmd { pre: 'i', key: 'w', n: 1u64 }, 1u64, 1u64, false)
+    assert(iw is .Some(m) && m.from == 0u64 && m.to == 2u64)
+    let iq = vim_object(d, VimCmd { pre: 'i', key: '"', n: 1u64 }, 7u64, 7u64, false)
+    assert(iq is .Some(m) && m.from == 5u64 && m.to == 16u64)
+    let aq = vim_object(d, VimCmd { pre: 'a', key: '"', n: 1u64 }, 7u64, 7u64, false)
+    assert(aq is .Some(m) && m.from == 4u64 && m.to == 17u64)
+    let ib = vim_object(d, VimCmd { pre: 'i', key: '(', n: 1u64 }, 21u64, 21u64, false)
+    assert(ib is .Some(m) && m.from == 19u64 && m.to == 26u64)
+    let ip = vim_object(d, VimCmd { pre: 'i', key: 'p', n: 1u64 }, 30u64, 30u64, false)
+    assert(ip is .Some(m) && m.how == .Rows && line_of(d, m.from) == 2u64 && line_of(d, m.to) == 3u64)
+}
+
+test "vim operators delete yank change paste registers" {
+    let d = new_doc("t.txt", "alpha\nbeta\ngamma")
+    let v = Vim {}
+    let r = lines_span(d, 1u64, 1u64)
+    let _ = vim_apply_op(mut d, mut v, .Delete, r[0u64], r[1u64], true, '"')
+    assert(d.text == "alpha\ngamma")
+    assert(v.unnamed.rows && v.unnamed.text == "beta\n")
+    d.caret = 6u64
+    vim_paste(mut d, load_reg(v, '"'), true, 1u64, false, 0u64, 0u64, false)
+    assert(d.text == "alpha\ngamma\nbeta")
+    let r2 = lines_span(d, 2u64, 2u64)
+    let _ = vim_apply_op(mut d, mut v, .Delete, r2[0u64], r2[1u64], true, '_')
+    assert(d.text == "alpha\ngamma")
+    assert(v.unnamed.text == "beta\n")
+}
+
+test "vim insert session folds multiple edits into one undo step" {
+    let d = new_doc("t.txt", "hello world")
+    let v = Vim {}
+    d.caret = 5u64
+    d.anchor = 5u64
+    vim_insert_begin(mut d, mut v, false, false, 1u64)
+    type_text_paired(mut d, ",", false)
+    d.run = .Apart
+    type_text_paired(mut d, " dear", false)
+    vim_insert_end(mut d, mut v)
+    assert(d.text == "hello, dear world")
+    assert(v.dot_text == ", dear")
+    assert(d.undo.len() == 1u64)
+    undo(mut d)
+    assert(d.text == "hello world")
+}
+
+test "vim visual_range inclusive conversion" {
+    let d = new_doc("t.txt", "abcdef\nghijkl")
+    let rc = visual_range(d, .Chars, 1u64, 3u64)
+    assert(rc[0u64] == 1u64 && rc[1u64] == 4u64)
+    let rr = visual_range(d, .Rows, 1u64, 2u64)
+    assert(rr[0u64] == 0u64 && rr[1u64] == 7u64)
+}
+
+test "vim replace char toggle case and join lines" {
+    let d = new_doc("t.txt", "abc\n   def\nghi")
+    d.caret = 1u64
+    vim_replace_char(mut d, 88u32, 1u64)
+    assert(d.text == "aXc\n   def\nghi")
+    vim_toggle_case(mut d, 1u64)
+    assert(d.text == "axc\n   def\nghi")
+    vim_join_lines(mut d, 1u64, true)
+    assert(d.text == "axc def\nghi")
+}
+
+test "vim bracket percent matches beyond 20KB" {
+    let text = "{"
+    for _ in 0..25000 { text.push("a") }
+    text.push("}")
+    let want = text.len() - 1u64
+    let d = new_doc("t.txt", text)
+    let v = Vim {}
+    let m = vim_motion(d, v, VimCmd { key: '%', n: 1u64 }, 0u64)
+    assert(m is .Some(mv) && mv.to == want)
+}

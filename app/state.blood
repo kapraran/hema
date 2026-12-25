@@ -81,6 +81,8 @@ const ARMED_QUIT: u64 = 18446744073709551615
     OpenExternal, OpenWith
     /// Open the settings file.
     Settings
+    /// Vim clipboard registers (`+`, `*`).
+    ClipWrite, ClipRead
 }
 
 /// What the pointer is over: drives hover highlights and the cursor shape.
@@ -397,6 +399,8 @@ pub struct State {
     start_open: Vec<OpenTarget> = []
     /// Handle of the single-instance mutex, held for the life of the window.
     instance_lock: u64 = 0u64
+    /// Opt-in Vim modal editing state (`editor.vim`).
+    vim: Vim = Vim {}
 }
 
 pub fn new_state() -> State {

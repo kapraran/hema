@@ -95,6 +95,7 @@ pub fn update(mut s: State, move msg: Msg) {
             close_menu(mut s)
             if s.mode != .Edit { type_query(mut s, t) }
             else if s.docs[i].term != 0u64 { let k = term_at(s, i); if k != NONE { term_text(mut s, k, t) } }
+            else if vim_typed(mut s, t) {}
             else if can_edit(s.docs[i]) { s.armed = 0u64; type_text_paired(mut s.docs[i], t, s.settings.auto_pairs); reveal(mut s) }
         }
         .Key(k, m) => {
@@ -361,6 +362,7 @@ pub fn update(mut s: State, move msg: Msg) {
         .Nudge => let_go(mut s)
     }
     sync_active_pane(mut s)
+    vim_settle(mut s)
     settle_tabs(mut s)
     fit_terms(mut s)
     spread_edited(mut s)

@@ -246,6 +246,7 @@ fn key_press(mut s: State, key: ui.KeyIn, mods: ui.Mods) {
         return
     }
     if s.mode != .Edit && !mods.cmd { prompt_key(mut s, key); return }
+    if s.mode == .Edit && vim_key(mut s, key, mods) { return }
     if s.docs[s.cur].view_mode != .Source && viewer_key(mut s, key) { return }
     if mods.cmd { command(mut s, key, mods.shift); return }
     // Carrying on with the text withdraws a pending "discard?".

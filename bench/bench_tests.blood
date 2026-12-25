@@ -482,3 +482,87 @@ pub fn bench_terminal_slice(mut b: std.perf.Bencher) -> u64 {
     while b.step() { c.feed_str(text); acc += 1u64 }
     acc
 }
+
+/// 1,000 Vim motions (`w`, `j`, `k`, `b`, `e`) on a 5 MB file.
+pub fn bench_vim_motion_burst(mut b: std.perf.Bencher) -> u64 {
+    let d = new_doc("big.js", big_js(60000u64))
+    let v = Vim {}
+    let at = d.lines[30000u64]
+    let acc: u64 = 0
+    while b.step() {
+        for _ in 0..200u64 {
+            if vim_motion(d, v, VimCmd { key: 'w', n: 1u64 }, at) is .Some(m) { at = m.to }
+            if vim_motion(d, v, VimCmd { key: 'j', n: 1u64 }, at) is .Some(m) { at = m.to }
+            if vim_motion(d, v, VimCmd { key: 'e', n: 1u64 }, at) is .Some(m) { at = m.to }
+            if vim_motion(d, v, VimCmd { key: 'b', n: 1u64 }, at) is .Some(m) { at = m.to }
+            if vim_motion(d, v, VimCmd { key: 'k', n: 1u64 }, at) is .Some(m) { at = m.to }
+        }
+        acc += at
+    }
+    acc
+}
+
+/// `dw` and `.` in the middle of a 5 MB file.
+pub fn bench_vim_dw_dot_5mb(mut b: std.perf.Bencher) -> u64 {
+    let s = loaded("big.js", big_js(60000u64))
+    s.settings.vim = true
+    let mid = s.docs[0u64].lines[30000u64]
+    s.docs[0u64].caret = mid
+    s.docs[0u64].anchor = mid
+    let acc: u64 = 0
+    while b.step() {
+        update(mut s, .Typed("dw"))
+        update(mut s, .Typed("."))
+        update(mut s, .Typed("uu"))
+        acc += s.docs[0u64].caret
+    }
+    acc
+}
+
+/// A 2,000-character Insert session with 2,000 separate undo steps folded on Escape.
+pub fn bench_vim_insert_fold_2000(mut b: std.perf.Bencher) -> u64 {
+    let acc: u64 = 0
+    while b.step() {
+        let d = new_doc("t.txt", "start end")
+        let v = Vim {}
+        d.caret = 6u64
+        d.anchor = 6u64
+        vim_insert_begin(mut d, mut v, false, false, 1u64)
+        for _ in 0..2000u64 {
+            type_text_paired(mut d, "a", false)
+            d.run = .Apart
+        }
+        vim_insert_end(mut d, mut v)
+        acc += d.undo.len()
+    }
+    acc
+}
+
+/// `>` (indent) over 50,000 lines in a single splice.
+pub fn bench_vim_shift_50k(mut b: std.perf.Bencher) -> u64 {
+    let base = big_js(50000u64)
+    let acc: u64 = 0
+    while b.step() {
+        let d = new_doc("big.js", copy_str(base))
+        vim_shift_lines(mut d, 0u64, 49999u64, false, 1u64)
+        acc += d.text.len()
+    }
+    acc
+}
+
+/// Editor frame with Vim Normal block caret.
+pub fn bench_vim_frame_block_caret(mut b: std.perf.Bencher) -> u64 {
+    let s = loaded("big.js", big_js(60000u64))
+    s.settings.vim = true
+    s.vim.mode = .Normal
+    let w = ui.Scene.open<Msg>(8192, 1200.0, 760.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let acc: u64 = 0
+    while b.step() {
+        w.invalidate()
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+        acc += 1u64
+    }
+    acc
+}

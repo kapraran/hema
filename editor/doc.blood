@@ -93,6 +93,8 @@ pub struct Doc {
     spans: Vec<TokSpan> = []
     /// Active code folds (sorted, non-overlapping).
     folds: Vec<Fold> = []
+    /// Stable id for Vim Insert sessions (tab indices move when tabs are reordered or closed).
+    vid: u64 = 0
     /// Which terminal this tab shows (`app/term`), 0 for a file. It has no text, only a title.
     term: u64 = 0
     title: str = ""

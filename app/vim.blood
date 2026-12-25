@@ -1,0 +1,1338 @@
+namespace hema
+
+// App-level Vim mode: input routing, Ctrl chords, viewers, command line,
+// search, Ex commands, clipboard resume, and `vim_settle`.
+
+/// What Vim is searching for when highlighting matches in `view/code`.
+fn vim_sought_now(s: State) -> str {
+    if !s.settings.vim { return copy_str("") }
+    if s.vim.line_on && (s.vim.line_kind == '/' || s.vim.line_kind == '?') {
+        return copy_str(s.vim.line)
+    }
+    if s.vim.lit { return copy_str(s.vim.pat) }
+    copy_str("")
+}
+
+fn vim_search_opts(s: State) -> SearchOpts {
+    if s.vim.line_on && (s.vim.line_kind == '/' || s.vim.line_kind == '?') {
+        return SearchOpts { exact: exact_case(s.vim.line), word: false, regex: has_regex_meta(s.vim.line) }
+    }
+    s.vim.pat_opts
+}
+
+fn has_regex_meta(p: str) -> bool {
+    let i: u64 = 0
+    while i < p.len() {
+        let c = p.byte(i)
+        if c == '\\' || c == '.' || c == '*' || c == '+' || c == '?' || c == '[' || c == ']' || c == '(' || c == ')' || c == '|' || c == '^' || c == '$' {
+            return true
+        }
+        i += 1u64
+    }
+    false
+}
+
+/// Convert Visual inclusive endpoints to a half-open Hema selection and exit Visual to Normal.
+fn vim_handover(mut s: State) {
+    if !is_visual(s.vim) { return }
+    let i = s.cur
+    let r = visual_range(s.docs[i], s.vim.mode, s.docs[i].anchor, s.docs[i].caret)
+    s.vim.last_mode = s.vim.mode
+    s.vim.last_anchor = s.docs[i].anchor
+    s.vim.last_caret = s.docs[i].caret
+    s.docs[i].anchor = r[0u64]
+    s.docs[i].caret = r[1u64]
+    s.vim.mode = .Normal
+    vim_reset(mut s.vim)
+    s.vim.seen_anchor = s.docs[i].anchor
+    s.vim.seen_caret = s.docs[i].caret
+    s.vim.seen_id = text_id(s.docs[i])
+}
+
+/// Toggle Vim mode from the command palette or settings.
+fn toggle_vim(mut s: State) {
+    s.settings.vim = !s.settings.vim
+    s.dirty_settings = s.dirty_settings | DIRTY_VIM
+    if s.settings.vim {
+        s.vim.mode = .Normal
+        vim_reset(mut s.vim)
+        let i = s.cur
+        if can_edit(s.docs[i]) {
+            s.docs[i].extra.clear()
+            let p = on_char(s.docs[i].text, s.docs[i].caret)
+            s.docs[i].caret = p
+            s.docs[i].anchor = p
+        }
+        s.vim.seen_anchor = s.docs[i].anchor
+        s.vim.seen_caret = s.docs[i].caret
+        s.vim.seen_id = text_id(s.docs[i])
+        s.note = copy_str("vim mode on")
+    } else {
+        if is_visual(s.vim) { vim_handover(mut s) }
+        s.vim.mode = .Normal
+        s.vim.line_on = false
+        s.vim.lit = false
+        s.vim.vid = 0u64
+        s.vim.base = 0u64
+        s.vim.closing = 0u64
+        vim_reset(mut s.vim)
+        s.note = copy_str("vim mode off")
+    }
+}
+
+/// Keep Vim state consistent at the end of every `update`. Cheap when Vim is off.
+fn vim_settle(mut s: State) {
+    if !s.settings.vim {
+        if s.vim.mode != .Normal { s.vim.mode = .Normal }
+        return
+    }
+    let i = s.cur
+    if i >= s.docs.len() { return }
+    // If an Insert session's document changed or vanished, end it without folding across docs.
+    if s.vim.mode == .Insert && s.vim.vid != 0u64 {
+        if s.docs[i].vid != s.vim.vid {
+            s.vim.mode = .Normal
+            s.vim.vid = 0u64
+            s.vim.base = 0u64
+            s.vim.undo_from = 0u64
+            s.vim.indented = false
+            s.vim.opened = false
+            s.vim.many = false
+            vim_reset(mut s.vim)
+        } else if text_id(s.docs[i]) != s.vim.seen_id && s.docs[i].undo.len() < s.vim.undo_from {
+            s.vim.undo_from = s.docs[i].undo.len()
+            s.vim.base = text_id(s.docs[i])
+        }
+    }
+    // Non-source views always stay in Normal (no caret to clamp).
+    if s.docs[i].view_mode != .Source || !can_edit(s.docs[i]) {
+        s.vim.seen_anchor = s.docs[i].anchor
+        s.vim.seen_caret = s.docs[i].caret
+        s.vim.seen_id = text_id(s.docs[i])
+        return
+    }
+    let tid = text_id(s.docs[i])
+    let anc = s.docs[i].anchor
+    let car = s.docs[i].caret
+    let moved = anc != s.vim.seen_anchor || car != s.vim.seen_caret
+    if s.vim.mode == .Normal && moved {
+        if s.vim.found {
+            // Find/F3 left a match selected: park caret at its start in Normal.
+            s.vim.found = false
+            let p = on_char(s.docs[i].text, std.num.min(anc, car))
+            s.docs[i].caret = p
+            s.docs[i].anchor = p
+        } else if anc != car {
+            // Mouse drag, double click, Ctrl+L: adopt as Visual.
+            let lo = std.num.min(anc, car)
+            let hi = std.num.max(anc, car)
+            let end = if hi > lo { on_char(s.docs[i].text, prev_char(s.docs[i].text, hi)) } else { lo }
+            s.docs[i].anchor = if car >= anc { lo } else { end }
+            s.docs[i].caret = if car >= anc { end } else { lo }
+            s.vim.mode = .Chars
+        } else if !s.docs[i].extra.is_empty() {
+            // Adding a cursor enters Insert.
+            vim_insert_begin(mut s.docs[i], mut s.vim, false, false, 1u64)
+        } else {
+            let p = on_char(s.docs[i].text, car)
+            s.docs[i].caret = p
+            s.docs[i].anchor = p
+        }
+    } else if s.vim.mode == .Normal && anc != car {
+        let p = on_char(s.docs[i].text, car)
+        s.docs[i].caret = p
+        s.docs[i].anchor = p
+    }
+    s.vim.seen_anchor = s.docs[i].anchor
+    s.vim.seen_caret = s.docs[i].caret
+    s.vim.seen_id = tid
+}
+
+// ---- input routing ----------------------------------------------------------
+
+/// Route `Msg.Typed`. Returns true if Vim consumed it.
+fn vim_typed(mut s: State, t: str) -> bool {
+    if !s.settings.vim { return false }
+    if s.mode != .Edit { return false }
+    let i = s.cur
+    if s.docs[i].term != 0u64 { return false }
+    if s.vim.line_on {
+        vim_line_type(mut s, t)
+        return true
+    }
+    if s.vim.mode == .Insert && s.vim.wait == .InsertRegister {
+        if t.len() > 0u64 {
+            let ch = std.text.scalar_at(t, 0u64)
+            let rest_at = next_char(t, 0u64)
+            s.vim.wait = .Command
+            vim_insert_reg(mut s, ch.to_u8())
+            if rest_at < t.len() { type_text_paired(mut s.docs[i], t[rest_at..t.len()], s.settings.auto_pairs); reveal(mut s) }
+        }
+        return true
+    }
+    if s.vim.mode == .Insert { return false }
+    let pos: u64 = 0
+    while pos < t.len() {
+        let ch = std.text.scalar_at(t, pos)
+        let next = next_char(t, pos)
+        if s.docs[i].view_mode != .Source || !can_edit(s.docs[i]) {
+            vim_viewer_scalar(mut s, ch)
+        } else {
+            vim_feed_code(mut s, ch)
+        }
+        if s.vim.mode == .Insert && next < t.len() {
+            type_text_paired(mut s.docs[i], t[next..t.len()], s.settings.auto_pairs)
+            reveal(mut s)
+            return true
+        }
+        if s.vim.line_on && next < t.len() {
+            vim_line_type(mut s, t[next..t.len()])
+            return true
+        }
+        pos = next
+    }
+    true
+}
+
+/// Route `Msg.Key`. Returns true if Vim consumed it.
+fn vim_key(mut s: State, key: ui.KeyIn, mods: ui.Mods) -> bool {
+    if !s.settings.vim { return false }
+    if s.mode != .Edit { return false }
+    let i = s.cur
+    if s.docs[i].term != 0u64 { return false }
+    if s.vim.line_on {
+        vim_line_key(mut s, key, mods)
+        return true
+    }
+    // Alt/Ctrl+Shift chords stay global.
+    if mods.opt { return false }
+    if mods.cmd && mods.shift { return false }
+
+    if s.vim.mode == .Insert {
+        return vim_insert_key(mut s, key, mods)
+    }
+
+    // Viewers keep a focused subset (scroll, gt/gT, Ctrl+W, :).
+    if s.docs[i].view_mode != .Source || !can_edit(s.docs[i]) {
+        return vim_viewer_key(mut s, key, mods)
+    }
+
+    if mods.cmd {
+        return vim_ctrl_key(mut s, key)
+    }
+
+    match key {
+        .Escape => {
+            if is_visual(s.vim) {
+                s.vim.last_mode = s.vim.mode
+                s.vim.last_anchor = s.docs[i].anchor
+                s.vim.last_caret = s.docs[i].caret
+                s.vim.mode = .Normal
+                let p = on_char(s.docs[i].text, s.docs[i].caret)
+                s.docs[i].anchor = p
+                s.docs[i].caret = p
+            }
+            vim_reset(mut s.vim)
+            true
+        }
+        .Left => { vim_feed_code(mut s, VK_LEFT.to_u32()); true }
+        .Right => { vim_feed_code(mut s, VK_RIGHT.to_u32()); true }
+        .Up => { vim_feed_code(mut s, VK_UP.to_u32()); true }
+        .Down => { vim_feed_code(mut s, VK_DOWN.to_u32()); true }
+        .Home => { vim_feed_code(mut s, VK_HOME.to_u32()); true }
+        .End => { vim_feed_code(mut s, VK_END.to_u32()); true }
+        .PageUp => { vim_scroll_screen(mut s, false, true); true }
+        .PageDown => { vim_scroll_screen(mut s, true, true); true }
+        .Space => { vim_feed_code(mut s, VK_SPACE.to_u32()); true }
+        .Enter => { vim_feed_code(mut s, VK_ENTER.to_u32()); true }
+        .Backspace => { vim_feed_code(mut s, VK_BACK.to_u32()); true }
+        .Delete => { vim_feed_code(mut s, 120u32); true }
+        _ => false
+    }
+}
+
+fn vim_insert_key(mut s: State, key: ui.KeyIn, mods: ui.Mods) -> bool {
+    let i = s.cur
+    if s.vim.wait == .InsertRegister {
+        s.vim.wait = .Command
+        if key is .Char { ch } {
+            vim_insert_reg(mut s, ch.to_u8())
+            return true
+        }
+        return true
+    }
+    if mods.cmd {
+        if key is .Char { ch } {
+            let c = if ch >= 65u32 && ch <= 90u32 { ch + 32u32 } else { ch }
+            // Ctrl+[ or Ctrl+C leaves Insert.
+            if c == 91u32 || c == 99u32 {
+                vim_insert_end(mut s.docs[i], mut s.vim)
+                reveal(mut s)
+                return true
+            }
+            // Ctrl+W deletes a word back.
+            if c == 119u32 {
+                delete_word(mut s.docs[i], true)
+                reveal(mut s)
+                return true
+            }
+            // Ctrl+U deletes back to line start.
+            if c == 117u32 {
+                let l = line_of(s.docs[i], s.docs[i].caret)
+                let bol = s.docs[i].lines[l]
+                let at = s.docs[i].caret
+                if at > bol { edit(mut s.docs[i], bol, at, "") }
+                reveal(mut s)
+                return true
+            }
+            // Ctrl+R awaits a register.
+            if c == 114u32 {
+                s.vim.wait = .InsertRegister
+                return true
+            }
+        }
+        return false
+    }
+    match key {
+        .Escape => {
+            vim_insert_end(mut s.docs[i], mut s.vim)
+            reveal(mut s)
+            true
+        }
+        .Left | .Right | .Up | .Down | .Home | .End | .PageUp | .PageDown => {
+            // Arrow/navigation breaks dot/undo session fold boundary cleanly.
+            s.vim.undo_from = s.docs[i].undo.len()
+            s.vim.base = text_id(s.docs[i])
+            s.vim.indented = false
+            false
+        }
+        _ => false
+    }
+}
+
+fn vim_insert_reg(mut s: State, reg: u8) {
+    let i = s.cur
+    if reg == '+' || reg == '*' {
+        s.vim.clip_cmd = VimCmd { pre: 'i', key: reg }
+        s.request = .ClipRead
+        return
+    }
+    let r = load_reg(s.vim, reg)
+    if r.text.len() > 0u64 {
+        let text = denormalize_eol(s.docs[i], r.text)
+        type_text_paired(mut s.docs[i], text, false)
+        reveal(mut s)
+    }
+}
+
+fn vim_ctrl_key(mut s: State, key: ui.KeyIn) -> bool {
+    let i = s.cur
+    match key {
+        .Char { ch } => {
+            let c = if ch >= 65u32 && ch <= 90u32 { ch + 32u32 } else { ch }
+            // Ctrl+D / Ctrl+U: half-page scroll.
+            if c == 100u32 { vim_scroll_screen(mut s, true, false); return true }
+            if c == 117u32 { vim_scroll_screen(mut s, false, false); return true }
+            // Ctrl+F / Ctrl+B: full-page scroll.
+            if c == 102u32 { vim_scroll_screen(mut s, true, true); return true }
+            if c == 98u32 { vim_scroll_screen(mut s, false, true); return true }
+            // Ctrl+E / Ctrl+Y: scroll view by one line.
+            if c == 101u32 { let y = s.docs[i].top + line_h(s); scroll_to(mut s, y); return true }
+            if c == 121u32 { let y = s.docs[i].top - line_h(s); scroll_to(mut s, y); return true }
+            // Ctrl+R: redo.
+            if c == 114u32 {
+                let n = std.num.max(s.vim.count, 1u64)
+                vim_reset(mut s.vim)
+                for _ in 0..n { redo(mut s.docs[i]) }
+                let p = on_char(s.docs[i].text, s.docs[i].caret)
+                s.docs[i].caret = p
+                s.docs[i].anchor = p
+                reveal(mut s)
+                return true
+            }
+            // Ctrl+O / Ctrl+I: jump list.
+            if c == 111u32 { vim_reset(mut s.vim); nav_back(mut s); return true }
+            if c == 105u32 { vim_reset(mut s.vim); nav_forward(mut s); return true }
+            // Ctrl+W: window prefix.
+            if c == 119u32 {
+                if s.vim.wait == .Second('w') {
+                    vim_reset(mut s.vim)
+                    vim_window_cmd(mut s, 'w')
+                } else {
+                    s.vim.wait = .Second('w')
+                }
+                return true
+            }
+            // Ctrl+C: copy in Visual, else cancel pending.
+            if c == 99u32 {
+                if is_visual(s.vim) {
+                    vim_handover(mut s)
+                    s.request = .Copy
+                } else {
+                    vim_reset(mut s.vim)
+                }
+                return true
+            }
+            // Handover Visual before Ctrl+X/S/P/F etc.
+            if is_visual(s.vim) && (c == 120u32 || c == 47u32 || c == 104u32) {
+                vim_handover(mut s)
+            }
+            false
+        }
+        _ => false
+    }
+}
+
+// ---- viewers (no caret) -----------------------------------------------------
+
+fn vim_viewer_scalar(mut s: State, raw: u32) {
+    let ch = latin_key(raw)
+    if ch == ':' { vim_line_open(mut s, ':'); return }
+    if s.vim.wait == .Second('g') {
+        vim_reset(mut s.vim)
+        if ch == 'g' { scroll_to(mut s, 0.0) }
+        else if ch == 't' { vim_tab_step(mut s, true) }
+        else if ch == 'T' { vim_tab_step(mut s, false) }
+        return
+    }
+    if s.vim.wait == .Second('w') {
+        vim_reset(mut s.vim)
+        vim_window_cmd(mut s, ch.to_u8())
+        return
+    }
+    let lh = line_h(s)
+    match ch {
+        'j' => scroll_by(mut s, lh)
+        'k' => scroll_by(mut s, 0.0 - lh)
+        'G' => scroll_to(mut s, 1000000000.0)
+        'g' => s.vim.wait = .Second('g')
+        _ => {}
+    }
+}
+
+fn vim_viewer_key(mut s: State, key: ui.KeyIn, mods: ui.Mods) -> bool {
+    if mods.cmd {
+        if key is .Char { ch } {
+            let c = if ch >= 65u32 && ch <= 90u32 { ch + 32u32 } else { ch }
+            if c == 100u32 { vim_scroll_screen(mut s, true, false); return true }
+            if c == 117u32 { vim_scroll_screen(mut s, false, false); return true }
+            if c == 102u32 { vim_scroll_screen(mut s, true, true); return true }
+            if c == 98u32 { vim_scroll_screen(mut s, false, true); return true }
+            if c == 119u32 { s.vim.wait = .Second('w'); return true }
+        }
+        return false
+    }
+    if key is .Escape { vim_reset(mut s.vim); return true }
+    false
+}
+
+// ---- grammar dispatch -------------------------------------------------------
+
+fn vim_feed_code(mut s: State, raw: u32) {
+    let was_wait = s.vim.wait
+    let res = vim_feed(mut s.vim, raw)
+    match res {
+        .More => {}
+        .Wrong => {
+            if was_wait == .Command && (raw == ':' || raw == '/' || raw == '?') {
+                vim_line_open(mut s, raw.to_u8())
+            } else {
+                vim_reset(mut s.vim)
+            }
+        }
+        .Ready => {
+            let cmd = s.vim.cmd
+            vim_reset(mut s.vim)
+            vim_run_cmd(mut s, cmd)
+        }
+    }
+}
+
+fn vim_run_cmd(mut s: State, cmd: VimCmd) {
+    let i = s.cur
+    // Command line triggers.
+    if cmd.op == .Nothing && cmd.pre == 0u8 && (cmd.key == ':' || cmd.key == '/' || cmd.key == '?') {
+        vim_line_open(mut s, cmd.key)
+        return
+    }
+    // Window prefix (`Ctrl+W`).
+    if cmd.pre == PRE_WINDOW {
+        vim_window_cmd(mut s, cmd.key)
+        return
+    }
+    // Remember last `f F t T` for `; ,`.
+    if cmd.pre == 0u8 && (cmd.key == 'f' || cmd.key == 'F' || cmd.key == 't' || cmd.key == 'T') {
+        s.vim.find = cmd.key
+        s.vim.find_ch = cmd.arg
+    }
+    // `Z` prefix (`ZZ`, `ZQ`).
+    if cmd.pre == 'Z' {
+        if cmd.key == 'Z' { vim_save_and_close(mut s) }
+        else if cmd.key == 'Q' { vim_close_discard(mut s) }
+        return
+    }
+    // `z` prefix (`zz`, `zt`, `zb`, `za`, `zo`, `zc`, `zR`, `zM`).
+    if cmd.pre == 'z' {
+        vim_z_cmd(mut s, cmd.key)
+        return
+    }
+    // `g` commands that aren't motions/operators.
+    if cmd.pre == 'g' && cmd.op == .Nothing {
+        if cmd.key == 't' { vim_tab_step(mut s, true); return }
+        if cmd.key == 'T' { vim_tab_step(mut s, false); return }
+        if cmd.key == 'd' { push_nav(mut s); s.request = .GotoDef; return }
+        if cmd.key == 'i' {
+            let p = std.num.min(s.vim.left_at, s.docs[i].text.len())
+            s.docs[i].caret = p
+            s.docs[i].anchor = p
+            vim_insert_begin(mut s.docs[i], mut s.vim, false, false, cmd.n)
+            reveal(mut s)
+            return
+        }
+        if cmd.key == 'v' {
+            let n = s.docs[i].text.len()
+            s.vim.mode = if s.vim.last_mode == .Rows { .Rows } else { .Chars }
+            s.docs[i].anchor = std.num.min(s.vim.last_anchor, n)
+            s.docs[i].caret = std.num.min(s.vim.last_caret, n)
+            reveal(mut s)
+            return
+        }
+        if cmd.key == 'J' {
+            if !s.vim.repeating { s.vim.dot = cmd; s.vim.dot_span = VimSpan {} }
+            vim_join_lines(mut s.docs[i], cmd.n, false)
+            reveal(mut s)
+            return
+        }
+        if cmd.key == 'j' || cmd.key == 'k' {
+            vim_screen_line_move(mut s, cmd.key == 'j', cmd.n)
+            return
+        }
+    }
+    // Visual mode toggle (`v`, `V`, `o`).
+    if cmd.op == .Nothing && cmd.pre == 0u8 {
+        if cmd.key == 'v' {
+            if s.vim.mode == .Chars {
+                s.vim.last_mode = .Chars
+                s.vim.last_anchor = s.docs[i].anchor
+                s.vim.last_caret = s.docs[i].caret
+                s.vim.mode = .Normal
+                let p = on_char(s.docs[i].text, s.docs[i].caret)
+                s.docs[i].anchor = p
+                s.docs[i].caret = p
+            } else {
+                s.vim.mode = .Chars
+                if s.docs[i].anchor == s.docs[i].caret { s.docs[i].anchor = s.docs[i].caret }
+            }
+            return
+        }
+        if cmd.key == 'V' {
+            if s.vim.mode == .Rows {
+                s.vim.last_mode = .Rows
+                s.vim.last_anchor = s.docs[i].anchor
+                s.vim.last_caret = s.docs[i].caret
+                s.vim.mode = .Normal
+                let p = on_char(s.docs[i].text, s.docs[i].caret)
+                s.docs[i].anchor = p
+                s.docs[i].caret = p
+            } else {
+                s.vim.mode = .Rows
+            }
+            return
+        }
+        if cmd.key == 'o' && is_visual(s.vim) {
+            let tmp = s.docs[i].anchor
+            s.docs[i].anchor = s.docs[i].caret
+            s.docs[i].caret = tmp
+            reveal(mut s)
+            return
+        }
+        // `H`, `M`, `L`.
+        if cmd.key == 'H' || cmd.key == 'M' || cmd.key == 'L' {
+            vim_hml(mut s, cmd.key, cmd.n)
+            return
+        }
+        // Search commands (`n`, `N`, `*`, `#`).
+        if cmd.key == 'n' || cmd.key == 'N' {
+            vim_search_repeat(mut s, cmd.key == 'N', cmd.n)
+            return
+        }
+        if cmd.key == '*' || cmd.key == '#' {
+            vim_search_word(mut s, cmd.key == '#')
+            return
+        }
+        // Insert entries (`i`, `I`, `a`, `A`, `o`, `O`).
+        if cmd.key == 'i' {
+            if !s.vim.repeating { s.vim.dot = cmd; s.vim.dot_text = copy_str(""); s.vim.dot_span = VimSpan {} }
+            vim_insert_begin(mut s.docs[i], mut s.vim, false, false, cmd.n)
+            return
+        }
+        if cmd.key == 'I' {
+            if !s.vim.repeating { s.vim.dot = cmd; s.vim.dot_text = copy_str(""); s.vim.dot_span = VimSpan {} }
+            let l = line_of(s.docs[i], s.docs[i].caret)
+            let p = indent_of(s.docs[i], l)
+            s.docs[i].caret = p
+            s.docs[i].anchor = p
+            vim_insert_begin(mut s.docs[i], mut s.vim, false, false, cmd.n)
+            reveal(mut s)
+            return
+        }
+        if cmd.key == 'a' {
+            if !s.vim.repeating { s.vim.dot = cmd; s.vim.dot_text = copy_str(""); s.vim.dot_span = VimSpan {} }
+            if !at_eol(s.docs[i].text, s.docs[i].caret) {
+                let p = next_char(s.docs[i].text, s.docs[i].caret)
+                s.docs[i].caret = p
+                s.docs[i].anchor = p
+            }
+            vim_insert_begin(mut s.docs[i], mut s.vim, false, false, cmd.n)
+            reveal(mut s)
+            return
+        }
+        if cmd.key == 'A' {
+            if !s.vim.repeating { s.vim.dot = cmd; s.vim.dot_text = copy_str(""); s.vim.dot_span = VimSpan {} }
+            let l = line_of(s.docs[i], s.docs[i].caret)
+            let p = line_end(s.docs[i], l)
+            s.docs[i].caret = p
+            s.docs[i].anchor = p
+            vim_insert_begin(mut s.docs[i], mut s.vim, false, false, cmd.n)
+            reveal(mut s)
+            return
+        }
+        if cmd.key == 'o' || cmd.key == 'O' {
+            let below = cmd.key == 'o'
+            if !s.vim.repeating { s.vim.dot = cmd; s.vim.dot_text = copy_str(""); s.vim.dot_span = VimSpan {} }
+            let l = line_of(s.docs[i], s.docs[i].caret)
+            let ind_end = indent_of(s.docs[i], l)
+            let indent_txt = copy_str(s.docs[i].text[s.docs[i].lines[l]..ind_end])
+            vim_insert_begin(mut s.docs[i], mut s.vim, true, indent_txt.len() > 0u64, cmd.n)
+            let ending = eol(s.docs[i])
+            if below {
+                let e = line_end(s.docs[i], l)
+                let ins = "${ending}${indent_txt}"
+                edit(mut s.docs[i], e, e, ins)
+                let p = e + ins.len()
+                s.docs[i].caret = p
+                s.docs[i].anchor = p
+            } else {
+                let bol = s.docs[i].lines[l]
+                let ins = "${indent_txt}${ending}"
+                edit(mut s.docs[i], bol, bol, ins)
+                let p = bol + indent_txt.len()
+                s.docs[i].caret = p
+                s.docs[i].anchor = p
+            }
+            reveal(mut s)
+            return
+        }
+        // Single-key edits.
+        if cmd.key == 'x' || cmd.key == 'X' {
+            let back = cmd.key == 'X'
+            if is_visual(s.vim) {
+                let c = VimCmd { op: .Delete, n: cmd.n, reg: cmd.reg }
+                vim_run_op_visual(mut s, c)
+                return
+            }
+            if !s.vim.repeating { s.vim.dot = cmd; s.vim.dot_span = VimSpan {} }
+            let at = s.docs[i].caret
+            let l = line_of(s.docs[i], at)
+            let a = at
+            let b = at
+            if back {
+                let bol = s.docs[i].lines[l]
+                for _ in 0..cmd.n { if a > bol { a = prev_char(s.docs[i].text, a) } }
+            } else {
+                let e = line_end(s.docs[i], l)
+                for _ in 0..cmd.n { if b < e { b = next_char(s.docs[i].text, b) } }
+            }
+            if a < b {
+                if vim_apply_op(mut s.docs[i], mut s.vim, .Delete, a, b, false, cmd.reg) { s.request = .ClipWrite }
+            }
+            reveal(mut s)
+            return
+        }
+        if cmd.key == 's' || cmd.key == 'S' {
+            let rows = cmd.key == 'S'
+            if is_visual(s.vim) {
+                let c = VimCmd { op: .Change, n: cmd.n, reg: cmd.reg }
+                vim_run_op_visual(mut s, c)
+                return
+            }
+            if !s.vim.repeating { s.vim.dot = cmd; s.vim.dot_text = copy_str(""); s.vim.dot_span = VimSpan {} }
+            let l = line_of(s.docs[i], s.docs[i].caret)
+            let a = if rows { s.docs[i].lines[l] } else { s.docs[i].caret }
+            let b = if rows {
+                let last = s.docs[i].lines.len() - 1u64
+                let l1 = std.num.min(l + cmd.n - 1u64, last)
+                lines_span(s.docs[i], l, l1)[1u64]
+            } else {
+                let e = line_end(s.docs[i], l)
+                let p = a
+                for _ in 0..cmd.n { if p < e { p = next_char(s.docs[i].text, p) } }
+                p
+            }
+            vim_insert_begin(mut s.docs[i], mut s.vim, false, false, 1u64)
+            if vim_apply_op(mut s.docs[i], mut s.vim, .Change, a, b, rows, cmd.reg) { s.request = .ClipWrite }
+            reveal(mut s)
+            return
+        }
+        if cmd.key == 'D' || cmd.key == 'C' || cmd.key == 'Y' {
+            let op: VimOp = if cmd.key == 'D' { .Delete } else if cmd.key == 'C' { .Change } else { .Yank }
+            if !s.vim.repeating && op != .Yank { s.vim.dot = cmd; s.vim.dot_text = copy_str(""); s.vim.dot_span = VimSpan {} }
+            let l = line_of(s.docs[i], s.docs[i].caret)
+            let last = s.docs[i].lines.len() - 1u64
+            let l1 = std.num.min(l + cmd.n - 1u64, last)
+            let a = if cmd.key == 'Y' { s.docs[i].lines[l] } else { s.docs[i].caret }
+            let b = if cmd.key == 'Y' { lines_span(s.docs[i], l, l1)[1u64] } else { line_end(s.docs[i], l1) }
+            if op == .Change { vim_insert_begin(mut s.docs[i], mut s.vim, false, false, 1u64) }
+            if vim_apply_op(mut s.docs[i], mut s.vim, op, a, b, cmd.key == 'Y', cmd.reg) { s.request = .ClipWrite }
+            reveal(mut s)
+            return
+        }
+        if cmd.key == 'r' {
+            if !s.vim.repeating { s.vim.dot = cmd; s.vim.dot_span = VimSpan {} }
+            if is_visual(s.vim) {
+                let r = visual_range(s.docs[i], s.vim.mode, s.docs[i].anchor, s.docs[i].caret)
+                let rep = std.text.from_scalar(cmd.arg)
+                let out = std.text.with_capacity(r[1u64] - r[0u64])
+                let p = r[0u64]
+                while p < r[1u64] {
+                    if s.docs[i].text.byte(p) == 10u8 { out.push("\n") }
+                    else if s.docs[i].text.byte(p) == 13u8 { out.push("\r") }
+                    else { out.push(rep) }
+                    p = next_char(s.docs[i].text, p)
+                }
+                edit(mut s.docs[i], r[0u64], r[1u64], out)
+                let pos = on_char(s.docs[i].text, r[0u64])
+                s.docs[i].caret = pos
+                s.docs[i].anchor = pos
+                s.vim.mode = .Normal
+            } else {
+                vim_replace_char(mut s.docs[i], cmd.arg, cmd.n)
+            }
+            reveal(mut s)
+            return
+        }
+        if cmd.key == '~' {
+            if is_visual(s.vim) {
+                let c = VimCmd { op: .Swap, n: cmd.n, reg: cmd.reg }
+                vim_run_op_visual(mut s, c)
+                return
+            }
+            if !s.vim.repeating { s.vim.dot = cmd; s.vim.dot_span = VimSpan {} }
+            vim_toggle_case(mut s.docs[i], cmd.n)
+            reveal(mut s)
+            return
+        }
+        if cmd.key == 'J' {
+            if !s.vim.repeating { s.vim.dot = cmd; s.vim.dot_span = VimSpan {} }
+            vim_join_lines(mut s.docs[i], cmd.n, true)
+            reveal(mut s)
+            return
+        }
+        if cmd.key == 'p' || cmd.key == 'P' {
+            if !s.vim.repeating { s.vim.dot = cmd; s.vim.dot_span = VimSpan {} }
+            if cmd.reg == '+' || cmd.reg == '*' {
+                s.vim.clip_cmd = cmd
+                s.request = .ClipRead
+                return
+            }
+            let r = load_reg(s.vim, cmd.reg)
+            if is_visual(s.vim) {
+                let vr = visual_range(s.docs[i], s.vim.mode, s.docs[i].anchor, s.docs[i].caret)
+                let rows = s.vim.mode == .Rows
+                let _ = store_reg(mut s.vim, '"', s.docs[i].text[vr[0u64]..vr[1u64]], rows, false)
+                vim_paste(mut s.docs[i], r, cmd.key == 'p', cmd.n, true, vr[0u64], vr[1u64], rows)
+                s.vim.mode = .Normal
+            } else {
+                vim_paste(mut s.docs[i], r, cmd.key == 'p', cmd.n, false, 0u64, 0u64, false)
+            }
+            reveal(mut s)
+            return
+        }
+        if cmd.key == 'u' {
+            if is_visual(s.vim) {
+                let c = VimCmd { op: .Lower, n: cmd.n, reg: cmd.reg }
+                vim_run_op_visual(mut s, c)
+                return
+            }
+            for _ in 0..cmd.n {
+                if !s.docs[i].undo.is_empty() {
+                    let target = s.docs[i].undo[s.docs[i].undo.len() - 1u64].at
+                    undo(mut s.docs[i])
+                    let p = on_char(s.docs[i].text, target)
+                    s.docs[i].caret = p
+                    s.docs[i].anchor = p
+                }
+            }
+            reveal(mut s)
+            return
+        }
+        if cmd.key == 'U' && is_visual(s.vim) {
+            let c = VimCmd { op: .Upper, n: cmd.n, reg: cmd.reg }
+            vim_run_op_visual(mut s, c)
+            return
+        }
+        if cmd.key == '.' {
+            vim_repeat_dot(mut s, cmd)
+            return
+        }
+    }
+
+    // Operator in Visual mode.
+    if cmd.op != .Nothing && is_visual(s.vim) {
+        vim_run_op_visual(mut s, cmd)
+        return
+    }
+
+    // Text object (`i`/`a` + key).
+    let is_obj = cmd.pre == 'i' || cmd.pre == 'a'
+    if is_obj {
+        if vim_object(s.docs[i], cmd, s.docs[i].caret, s.docs[i].anchor, s.vim.mode == .Rows) is .Some(m) {
+            if cmd.op != .Nothing {
+                vim_run_op_move(mut s, cmd, m)
+            } else if is_visual(s.vim) {
+                let r = move_range(s.docs[i], m)
+                s.docs[i].anchor = r[0u64]
+                s.docs[i].caret = if r[1u64] > r[0u64] { on_char(s.docs[i].text, prev_char(s.docs[i].text, r[1u64])) } else { r[0u64] }
+                reveal(mut s)
+            }
+        }
+        return
+    }
+
+    // Motion (with or without operator).
+    if vim_motion(s.docs[i], s.vim, cmd, s.docs[i].caret) is .Some(m) {
+        if cmd.op != .Nothing {
+            vim_run_op_move(mut s, cmd, m)
+        } else {
+            let jump_cmd = (cmd.pre == 'g' && cmd.key == 'g') || cmd.key == 'G' || cmd.key == '{' || cmd.key == '}' || cmd.key == '%'
+            if jump_cmd { push_nav(mut s) }
+            s.docs[i].caret = m.to
+            if !is_visual(s.vim) { s.docs[i].anchor = m.to }
+            if m.want != NO_GOAL { s.vim.want = m.want; s.vim.want_at = m.to }
+            else { s.vim.want_at = NO_GOAL }
+            reveal(mut s)
+        }
+    }
+}
+
+fn vim_run_op_visual(mut s: State, cmd: VimCmd) {
+    let i = s.cur
+    let r = visual_range(s.docs[i], s.vim.mode, s.docs[i].anchor, s.docs[i].caret)
+    let rows = s.vim.mode == .Rows
+    s.vim.last_mode = s.vim.mode
+    s.vim.last_anchor = s.docs[i].anchor
+    s.vim.last_caret = s.docs[i].caret
+    if !s.vim.repeating && cmd.op != .Yank {
+        s.vim.dot = cmd
+        s.vim.dot_text = copy_str("")
+        s.vim.dot_span = vim_record_span(s.docs[i], s.vim.mode, s.docs[i].anchor, s.docs[i].caret)
+    }
+    s.vim.mode = .Normal
+    if cmd.op == .Change { vim_insert_begin(mut s.docs[i], mut s.vim, false, false, 1u64) }
+    if vim_apply_op(mut s.docs[i], mut s.vim, cmd.op, r[0u64], r[1u64], rows, cmd.reg) { s.request = .ClipWrite }
+    reveal(mut s)
+}
+
+fn vim_run_op_move(mut s: State, cmd: VimCmd, m: Move) {
+    let i = s.cur
+    let r = move_range(s.docs[i], m)
+    let rows = move_is_rows(s.docs[i], m)
+    if !s.vim.repeating && cmd.op != .Yank {
+        s.vim.dot = cmd
+        s.vim.dot_text = copy_str("")
+        s.vim.dot_span = VimSpan {}
+    }
+    if cmd.op == .Change { vim_insert_begin(mut s.docs[i], mut s.vim, false, false, 1u64) }
+    if vim_apply_op(mut s.docs[i], mut s.vim, cmd.op, r[0u64], r[1u64], rows, cmd.reg) { s.request = .ClipWrite }
+    reveal(mut s)
+}
+
+fn vim_repeat_dot(mut s: State, dot_cmd: VimCmd) {
+    let d = s.vim.dot
+    if d.key == 0u8 && d.op == .Nothing && !s.vim.dot_span.on { return }
+    let i = s.cur
+    let cmd = d
+    if dot_cmd.counted { cmd.n = dot_cmd.n; cmd.counted = true }
+    s.vim.repeating = true
+    if s.vim.dot_span.on {
+        let r = vim_span_range(s.docs[i], s.vim.dot_span, s.docs[i].caret)
+        let rows = s.vim.dot_span.rows
+        if cmd.op == .Change {
+            vim_insert_begin(mut s.docs[i], mut s.vim, false, false, 1u64)
+            let _ = vim_apply_op(mut s.docs[i], mut s.vim, .Change, r[0u64], r[1u64], rows, cmd.reg)
+            if s.vim.dot_text.len() > 0u64 {
+                let ins = denormalize_eol(s.docs[i], s.vim.dot_text)
+                type_text_paired(mut s.docs[i], ins, false)
+            }
+            vim_insert_end(mut s.docs[i], mut s.vim)
+        } else {
+            if vim_apply_op(mut s.docs[i], mut s.vim, cmd.op, r[0u64], r[1u64], rows, cmd.reg) { s.request = .ClipWrite }
+        }
+        s.vim.repeating = false
+        reveal(mut s)
+        return
+    }
+    let text = copy_str(s.vim.dot_text)
+    vim_run_cmd(mut s, cmd)
+    if s.vim.mode == .Insert {
+        if text.len() > 0u64 {
+            let ins = denormalize_eol(s.docs[i], text)
+            type_text_paired(mut s.docs[i], ins, false)
+        }
+        vim_insert_end(mut s.docs[i], mut s.vim)
+    }
+    s.vim.repeating = false
+    reveal(mut s)
+}
+
+/// Resume a clipboard paste after `perform` finishes `.ClipRead`.
+fn vim_clip_done(mut s: State, text: str) {
+    let cmd = s.vim.clip_cmd
+    s.vim.clip_cmd = VimCmd {}
+    let i = s.cur
+    if cmd.pre == 'i' {
+        type_text_paired(mut s.docs[i], text, false)
+        reveal(mut s)
+        return
+    }
+    let norm = normalize_lf(text)
+    let rows = norm.len() > 0u64 && norm.byte(norm.len() - 1u64) == 10u8
+    let r = VimReg { text: move norm, rows }
+    if is_visual(s.vim) {
+        let vr = visual_range(s.docs[i], s.vim.mode, s.docs[i].anchor, s.docs[i].caret)
+        let vrows = s.vim.mode == .Rows
+        let _ = store_reg(mut s.vim, '"', s.docs[i].text[vr[0u64]..vr[1u64]], vrows, false)
+        vim_paste(mut s.docs[i], r, cmd.key == 'p', cmd.n, true, vr[0u64], vr[1u64], vrows)
+        s.vim.mode = .Normal
+    } else {
+        vim_paste(mut s.docs[i], r, cmd.key == 'p', cmd.n, false, 0u64, 0u64, false)
+    }
+    reveal(mut s)
+}
+
+// ---- window / screen / fold helpers -----------------------------------------
+
+fn vim_scroll_screen(mut s: State, down: bool, full: bool) {
+    let i = s.cur
+    let lh = line_h(s)
+    let pg = page(s)
+    let rows = if full { std.num.max(pg, 1u64) } else { std.num.max(pg / 2u64, 1u64) }
+    let dy = rows.to_f32() * lh
+    scroll_by(mut s, if down { dy } else { 0.0 - dy })
+    if s.docs[i].view_mode == .Source && can_edit(s.docs[i]) {
+        let l = line_of(s.docs[i], s.docs[i].caret)
+        let to = row_from(s.docs[i], l, rows, down)
+        let p = first_text(s.docs[i], to)
+        s.docs[i].caret = p
+        if !is_visual(s.vim) { s.docs[i].anchor = p }
+    }
+}
+
+fn vim_z_cmd(mut s: State, key: u8) {
+    let i = s.cur
+    let lh = line_h(s)
+    let l = line_of(s.docs[i], s.docs[i].caret)
+    match key {
+        'z' => {
+            let vrow = doc_to_visual_line(s.docs[i], l)
+            let target = std.f32.max(vrow.to_f32() * lh - code_h(s) / 2.0, 0.0)
+            s.docs[i].top = std.f32.min(target, max_top(s))
+        }
+        't' => {
+            let vrow = doc_to_visual_line(s.docs[i], l)
+            s.docs[i].top = std.f32.min(vrow.to_f32() * lh, max_top(s))
+        }
+        'b' => {
+            let vrow = doc_to_visual_line(s.docs[i], l)
+            let target = std.f32.max((vrow + 1u64).to_f32() * lh - code_h(s), 0.0)
+            s.docs[i].top = std.f32.min(target, max_top(s))
+        }
+        'a' => { let _ = toggle_fold(mut s.docs[i], l) }
+        'o' => { let _ = unfold_line(mut s.docs[i], l) }
+        'c' => { let _ = fold_line(mut s.docs[i], l) }
+        'R' => unfold_all(mut s.docs[i])
+        'M' => fold_all(mut s.docs[i])
+        _ => {}
+    }
+}
+
+fn vim_hml(mut s: State, key: u8, count: u64) {
+    let i = s.cur
+    let first = (s.docs[i].top / line_h(s)).to_u64()
+    let pg = std.num.max(page(s), 1u64)
+    let offset = if count > 0u64 { count - 1u64 } else { 0u64 }
+    let vrow = if key == 'H' { first + std.num.min(offset, pg - 1u64) }
+        else if key == 'M' { first + pg / 2u64 }
+        else { first + pg - 1u64 - std.num.min(offset, pg - 1u64) }
+    let dl = visual_to_doc_line(s.docs[i], vrow)
+    let p = first_text(s.docs[i], dl)
+    s.docs[i].caret = p
+    if !is_visual(s.vim) { s.docs[i].anchor = p }
+}
+
+fn vim_screen_line_move(mut s: State, down: bool, count: u64) {
+    let i = s.cur
+    if !s.wrap {
+        let c = VimCmd { key: if down { 'j' } else { 'k' }, n: count }
+        if vim_motion(s.docs[i], s.vim, c, s.docs[i].caret) is .Some(m) {
+            s.docs[i].caret = m.to
+            if !is_visual(s.vim) { s.docs[i].anchor = m.to }
+            if m.want != NO_GOAL { s.vim.want = m.want; s.vim.want_at = m.to }
+            reveal(mut s)
+        }
+        return
+    }
+    let cols = std.num.max(text_cols(s), 1u64)
+    let cur = s.docs[i].caret
+    let l = line_of(s.docs[i], cur)
+    let a = s.docs[i].lines[l]
+    let col = column(s.docs[i].text, a, cur, s.docs[i].tab)
+    let sub_col = col % cols
+    let target_col = if down { col + cols * count } else if col >= cols * count { col - cols * count } else { 0u64 }
+    let e = line_end(s.docs[i], l)
+    let line_cols = column(s.docs[i].text, a, e, s.docs[i].tab)
+    if down && target_col < line_cols {
+        let p = offset_at(s.docs[i], l, target_col)
+        s.docs[i].caret = p
+        if !is_visual(s.vim) { s.docs[i].anchor = p }
+        reveal(mut s)
+        return
+    }
+    if !down && col >= cols * count {
+        let p = offset_at(s.docs[i], l, target_col)
+        s.docs[i].caret = p
+        if !is_visual(s.vim) { s.docs[i].anchor = p }
+        reveal(mut s)
+        return
+    }
+    let next_l = row_from(s.docs[i], l, 1u64, down)
+    let p = cell_at(s.docs[i], next_l, sub_col, is_visual(s.vim))
+    s.docs[i].caret = p
+    if !is_visual(s.vim) { s.docs[i].anchor = p }
+    reveal(mut s)
+}
+
+fn vim_tab_step(mut s: State, forward: bool) {
+    if !s.panes.is_empty() {
+        let p = s.pane
+        let tn = s.panes[p].tabs.len()
+        if tn > 1u64 {
+            let act = s.panes[p].active
+            let next = if forward { (act + 1u64) % tn } else { (act + tn - 1u64) % tn }
+            select_pane_tab(mut s, p, next)
+        }
+    } else {
+        let n = s.docs.len()
+        if n > 1u64 { s.cur = if forward { (s.cur + 1u64) % n } else { (s.cur + n - 1u64) % n } }
+    }
+}
+
+fn vim_window_cmd(mut s: State, key: u8) {
+    match key {
+        'h' => { if s.panes.len() > 1u64 && s.pane > 0u64 { focus_pane(mut s, s.pane - 1u64) } }
+        'l' => { if s.panes.len() > 1u64 && s.pane + 1u64 < s.panes.len() { focus_pane(mut s, s.pane + 1u64) } }
+        'w' => { if s.panes.len() > 1u64 { focus_pane(mut s, (s.pane + 1u64) % s.panes.len()) } }
+        'v' => split_pane(mut s)
+        'c' => { if s.panes.len() > 1u64 { close_pane(mut s) } else { vim_close_checked(mut s) } }
+        _ => {}
+    }
+}
+
+// ---- command line, search, and Ex -------------------------------------------
+
+fn vim_line_open(mut s: State, kind: u8) {
+    let i = s.cur
+    s.vim.line_on = true
+    s.vim.line_kind = kind
+    s.vim.line = copy_str("")
+    s.vim.line_at = 0u64
+    s.vim.hist = if kind == ':' { s.vim.said.len() } else { s.vim.asked.len() }
+    s.vim.from = s.docs[i].caret
+    s.vim.from_top = s.docs[i].top
+    s.vim.from_left = s.docs[i].left
+}
+
+fn vim_line_close(mut s: State) {
+    s.vim.line_on = false
+    s.vim.line = copy_str("")
+    s.vim.line_at = 0u64
+}
+
+fn vim_line_type(mut s: State, t: str) {
+    let at = s.vim.line_at
+    let next = "${s.vim.line[0u64..at]}${t}${s.vim.line[at..s.vim.line.len()]}"
+    s.vim.line = move next
+    s.vim.line_at = at + t.len()
+    if s.vim.line_kind == '/' || s.vim.line_kind == '?' {
+        vim_live_search(mut s)
+    }
+}
+
+fn vim_line_key(mut s: State, key: ui.KeyIn, mods: ui.Mods) {
+    match key {
+        .Escape => {
+            if s.vim.line_kind == '/' || s.vim.line_kind == '?' {
+                let i = s.cur
+                s.docs[i].caret = s.vim.from
+                s.docs[i].anchor = s.vim.from
+                s.docs[i].top = s.vim.from_top
+                s.docs[i].left = s.vim.from_left
+            }
+            vim_line_close(mut s)
+        }
+        .Enter => {
+            let kind = s.vim.line_kind
+            let text = copy_str(s.vim.line)
+            vim_line_close(mut s)
+            if kind == ':' { vim_exec_ex(mut s, text) }
+            else { vim_submit_search(mut s, text, kind == '?') }
+        }
+        .Space => vim_line_type(mut s, " ")
+        .Backspace => {
+            let at = s.vim.line_at
+            if at == 0u64 {
+                if s.vim.line.len() == 0u64 { vim_line_close(mut s) }
+                return
+            }
+            let prev = prev_char(s.vim.line, at)
+            let next = "${s.vim.line[0u64..prev]}${s.vim.line[at..s.vim.line.len()]}"
+            s.vim.line = move next
+            s.vim.line_at = prev
+            if s.vim.line_kind == '/' || s.vim.line_kind == '?' { vim_live_search(mut s) }
+        }
+        .Left => {
+            if s.vim.line_at > 0u64 { s.vim.line_at = prev_char(s.vim.line, s.vim.line_at) }
+        }
+        .Right => {
+            if s.vim.line_at < s.vim.line.len() { s.vim.line_at = next_char(s.vim.line, s.vim.line_at) }
+        }
+        .Home => s.vim.line_at = 0u64
+        .End => s.vim.line_at = s.vim.line.len()
+        .Up | .Down => {
+            let up = key is .Up
+            let is_ex = s.vim.line_kind == ':'
+            let n = if is_ex { s.vim.said.len() } else { s.vim.asked.len() }
+            if n == 0u64 { return }
+            let h = s.vim.hist
+            if up { if h > 0u64 { h -= 1u64 } }
+            else { if h < n { h += 1u64 } }
+            s.vim.hist = h
+            if h >= n { s.vim.line = copy_str("") }
+            else { s.vim.line = copy_str(if is_ex { s.vim.said[h] } else { s.vim.asked[h] }) }
+            s.vim.line_at = s.vim.line.len()
+        }
+        .Char { ch } => {
+            if mods.cmd && (ch == 99u32 || ch == 91u32) {
+                if s.vim.line_kind == '/' || s.vim.line_kind == '?' {
+                    let i = s.cur
+                    s.docs[i].caret = s.vim.from
+                    s.docs[i].anchor = s.vim.from
+                    s.docs[i].top = s.vim.from_top
+                    s.docs[i].left = s.vim.from_left
+                }
+                vim_line_close(mut s)
+            }
+        }
+        _ => {}
+    }
+}
+
+fn vim_push_hist(mut list: Vec<str>, text: str) {
+    if text.len() == 0u64 { return }
+    if !list.is_empty() && list[list.len() - 1u64] == text { return }
+    list.push(copy_str(text))
+    if list.len() > 100u64 {
+        let k: u64 = 1
+        while k < list.len() { list[k - 1u64] = copy_str(list[k]); k += 1u64 }
+        list.truncate(list.len() - 1u64)
+    }
+}
+
+fn vim_live_search(mut s: State) {
+    let i = s.cur
+    let q = s.vim.line
+    if q.len() == 0u64 {
+        s.docs[i].caret = s.vim.from
+        s.docs[i].anchor = s.vim.from
+        s.docs[i].top = s.vim.from_top
+        s.docs[i].left = s.vim.from_left
+        return
+    }
+    let back = s.vim.line_kind == '?'
+    let regex = has_regex_meta(q)
+    let opts = SearchOpts { exact: exact_case(q), word: false, regex }
+    let t = s.docs[i].text
+    let n = t.len()
+    let piv = pivot(q)
+    // Regex looks ahead at most 1 MB while typing; literal scans the whole file.
+    let hit: Option<Sel> = if back {
+        let lo = if regex && s.vim.from > 1048576u64 { s.vim.from - 1048576u64 } else { 0u64 }
+        scan_back(t, lo, s.vim.from, q, opts, piv)
+    } else {
+        let hi = if regex { std.num.min(s.vim.from + 1048576u64, n) } else { n }
+        scan_match(t, s.vim.from, hi, q, opts, piv)
+    }
+    if hit is .Some(m) {
+        let p = on_char(t, m.anchor)
+        s.docs[i].caret = p
+        s.docs[i].anchor = p
+        s.vim.found = true
+        reveal(mut s)
+    }
+}
+
+fn vim_submit_search(mut s: State, q: str, back: bool) {
+    if q.len() > 0u64 {
+        vim_push_hist(mut s.vim.asked, q)
+        s.vim.pat = copy_str(q)
+        s.vim.pat_back = back
+        s.vim.pat_opts = SearchOpts { exact: exact_case(q), word: false, regex: has_regex_meta(q) }
+    }
+    if s.vim.pat.len() == 0u64 { return }
+    s.vim.lit = true
+    push_nav(mut s)
+    let i = s.cur
+    let from = if back { s.vim.from } else { next_char(s.docs[i].text, s.vim.from) }
+    if search_opts(mut s.docs[i], s.vim.pat, from, back, s.vim.pat_opts) {
+        let p = on_char(s.docs[i].text, sel_from(s.docs[i]))
+        s.docs[i].caret = p
+        s.docs[i].anchor = p
+        s.vim.found = true
+        reveal(mut s)
+    } else {
+        s.note = "pattern not found: ${s.vim.pat}"
+    }
+}
+
+fn vim_search_repeat(mut s: State, opposite: bool, count: u64) {
+    if s.vim.pat.len() == 0u64 { return }
+    s.vim.lit = true
+    let back = if opposite { !s.vim.pat_back } else { s.vim.pat_back }
+    let i = s.cur
+    let found = false
+    for _ in 0..count {
+        let from = if back { s.docs[i].caret } else { next_char(s.docs[i].text, s.docs[i].caret) }
+        if search_opts(mut s.docs[i], s.vim.pat, from, back, s.vim.pat_opts) {
+            let p = on_char(s.docs[i].text, sel_from(s.docs[i]))
+            s.docs[i].caret = p
+            s.docs[i].anchor = p
+            found = true
+        } else {
+            break
+        }
+    }
+    if found { s.vim.found = true; reveal(mut s) }
+    else { s.note = "pattern not found: ${s.vim.pat}" }
+}
+
+fn vim_search_word(mut s: State, back: bool) {
+    let i = s.cur
+    let w = word_at(s.docs[i], s.docs[i].caret)
+    if w.len() == 0u64 { return }
+    s.vim.pat = copy_str(w)
+    s.vim.pat_back = back
+    s.vim.pat_opts = SearchOpts { exact: true, word: true, regex: false }
+    s.vim.lit = true
+    push_nav(mut s)
+    let from = if back { s.docs[i].caret } else { next_char(s.docs[i].text, s.docs[i].caret) }
+    if search_opts(mut s.docs[i], s.vim.pat, from, back, s.vim.pat_opts) {
+        let p = on_char(s.docs[i].text, sel_from(s.docs[i]))
+        s.docs[i].caret = p
+        s.docs[i].anchor = p
+        s.vim.found = true
+        reveal(mut s)
+    }
+}
+
+fn vim_close_checked(mut s: State) {
+    let i = s.cur
+    if s.docs[i].dirty && s.docs[i].term == 0u64 {
+        s.note = copy_str("E37: not saved (add ! to discard)")
+        return
+    }
+    vim_close_discard(mut s)
+}
+
+fn vim_close_discard(mut s: State) {
+    let i = s.cur
+    if !s.panes.is_empty() {
+        let p = s.pane
+        let act = s.panes[p].active
+        // Bypass Hema's armed confirmation because `:q!` / `ZQ` is the explicit discard.
+        s.armed = i + 1u64
+        close_pane_tab(mut s, p, act)
+    } else {
+        s.armed = i + 1u64
+        close_tab(mut s, i)
+    }
+}
+
+fn vim_save_and_close(mut s: State) {
+    let i = s.cur
+    s.vim.closing = doc_vid(mut s.docs[i], mut s.vim)
+    s.request = .Save
+}
+
+/// Called from `perform` after `.Save` to finish `:wq` / `:x` / `ZZ` only if the tab is clean.
+fn vim_after_save(mut s: State) {
+    if s.vim.closing == 0u64 { return }
+    let target = s.vim.closing
+    s.vim.closing = 0u64
+    let i = s.cur
+    if s.docs[i].vid == target && !s.docs[i].dirty && s.docs[i].path.len() > 0u64 {
+        vim_close_checked(mut s)
+    }
+}
+
+fn parse_u64_strict(t: str) -> Option<u64> {
+    if t.len() == 0u64 { return .None }
+    let n: u64 = 0
+    let i: u64 = 0
+    while i < t.len() {
+        let c = t.byte(i)
+        if c < '0' || c > '9' { return .None }
+        n = n * 10u64 + (c - 48u8).to_u64()
+        i += 1u64
+    }
+    .Some(n)
+}
+
+fn vim_exec_ex(mut s: State, raw: str) {
+    let text = raw.trim()
+    if text.len() == 0u64 { return }
+    vim_push_hist(mut s.vim.said, text)
+    if parse_u64_strict(text) is .Some(num) {
+        let i = s.cur
+        let l = std.num.min(if num > 0u64 { num - 1u64 } else { 0u64 }, s.docs[i].lines.len() - 1u64)
+        push_nav(mut s)
+        let p = first_text(s.docs[i], l)
+        s.docs[i].caret = p
+        s.docs[i].anchor = p
+        reveal(mut s)
+        return
+    }
+    let sp = std.bytes.find_byte(text, 0u64, text.len(), 32u8)
+    let cmd = copy_str(text[0u64..sp])
+    let arg = copy_str(if sp < text.len() { text[sp + 1u64..text.len()].trim() } else { "" })
+    match cmd {
+        "w" | "write" => s.request = .Save
+        "wa" => s.request = .Save
+        "q" | "quit" => vim_close_checked(mut s)
+        "q!" | "quit!" => vim_close_discard(mut s)
+        "wq" | "x" => vim_save_and_close(mut s)
+        "qa" => request_quit(mut s)
+        "noh" | "nohlsearch" => s.vim.lit = false
+        "vsp" | "vsplit" => split_pane(mut s)
+        "sp" | "split" => s.note = copy_str("horizontal splits are not supported (use :vsp)")
+        "e" | "edit" => {
+            if arg.len() > 0u64 {
+                s.open_next = arg
+                s.open_preview = false
+                s.request = .OpenPick
+            } else {
+                s.request = .Reload
+            }
+        }
+        _ => s.note = "not an editor command: ${cmd}"
+    }
+}

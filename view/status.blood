@@ -28,7 +28,7 @@ fn status_path(root: str, path: str) -> str {
 /// `width` when the bar shows something else.
 fn status_marks(mut v: ui.View<Msg>, s: State, width: f32) -> [f32; 4] {
     let d = s.docs[s.cur]
-    if s.armed != 0u64 || d.conflict || d.gone || d.blank || !can_edit(d) { return [width, width, width, width] }
+    if s.armed != 0u64 || d.conflict || d.gone || d.blank || !can_edit(d) || (s.settings.vim && s.vim.line_on) { return [width, width, width, width] }
     let end = width - 6.0
     let lang = end - v.measure_text(d.lang.label(), sans()) - 20.0
     let ending = lang - v.measure_text(ending_name(d), sans()) - 20.0
@@ -63,6 +63,11 @@ fn paint_status(mut v: ui.View<Msg>, s: State, width: f32, marks: [f32; 4]) {
     }
     fill(mut v, 0.0, 0.0, width, 1.0, ink(seam(th)))
     let color = ink(dimmed(th))
+    if s.settings.vim && s.vim.line_on {
+        let prefix = std.text.from_scalar(s.vim.line_kind.to_u32())
+        label(mut v, "${prefix}${s.vim.line}", 16.0, 0.0, width - 32.0, STATUS_H, ink(th.fg), ui.Font.sized(12.0, ui.FACE_MONO))
+        return
+    }
     if s.docs[n].blank {
         label(mut v, s.note, 16.0, 0.0, width - 32.0, STATUS_H, color, sans())
         return
@@ -123,7 +128,11 @@ fn paint_status(mut v: ui.View<Msg>, s: State, width: f32, marks: [f32; 4]) {
     let place = "${sel}Ln ${l + 1u64}, Col ${column(s.docs[n].text, s.docs[n].lines[l], caret, s.docs[n].tab) + 1u64}"
     let wide = v.measure_text(place, sans()) + 2.0
     let at = marks[0u64] - 10.0 - wide
-    label(mut v, "${git_tag}${crumb}${s.note}", 16.0, 0.0, std.f32.max(at - 32.0, 60.0), STATUS_H, color, sans())
+    let vim_tag = if s.settings.vim {
+        let pk = pending_keys(s.vim)
+        if pk.len() > 0u64 { "${mode_label(s.vim.mode)}  ${pk}     " } else { "${mode_label(s.vim.mode)}     " }
+    } else { copy_str("") }
+    label(mut v, "${vim_tag}${git_tag}${crumb}${s.note}", 16.0, 0.0, std.f32.max(at - 32.0, 60.0), STATUS_H, color, sans())
     label(mut v, place, at, 0.0, wide, STATUS_H, color, sans())
     let names = [indent_name(s.docs[n]), ending_name(s.docs[n]), copy_str(s.docs[n].lang.label())]
     for k in 0..3u64 {

@@ -1,0 +1,303 @@
+namespace hema
+
+// Vim mode: its state, and the grammar that turns keys into commands. No window, disk or
+// clipboard here: `app/vim` runs the commands, with `vim_motion` and `vim_edit`.
+
+/// `Chars` and `Rows` are Visual mode by character and by line.
+@derive(Copy, Eq) pub enum VimMode { Normal, Insert, Chars, Rows }
+
+/// What the next key means.
+@derive(Copy, Eq) pub enum Await {
+    Command
+    /// The second key of a command that starts with `g`, `z`, `Z` or `Ctrl+W`.
+    Second(u8)
+    /// The character `f F t T` or `r` works with, in any script.
+    Letter
+    /// The object after `i` or `a`.
+    Object(u8)
+    Register
+    /// The register to insert, after `Ctrl+R` in Insert.
+    InsertRegister
+}
+
+@derive(Copy, Eq) pub enum VimOp { Nothing, Delete, Change, Yank, Right, Left, Lower, Upper, Swap, Comment }
+
+/// Keys that are not characters. Prefixes take the place of `VimCmd.pre`.
+const VK_HOME: u8 = 1
+const VK_LEFT: u8 = 2
+const VK_RIGHT: u8 = 3
+const VK_UP: u8 = 4
+const VK_DOWN: u8 = 5
+const VK_END: u8 = 6
+const VK_BACK: u8 = 8
+const VK_ENTER: u8 = 13
+const VK_PGUP: u8 = 14
+const VK_PGDN: u8 = 15
+const VK_SPACE: u8 = 32
+const VK_DEL: u8 = 127
+/// A Ctrl chord, and an operator typed twice.
+const PRE_CTRL: u8 = 1
+const PRE_TWICE: u8 = 2
+/// `pre` of a `Ctrl+W` window command.
+const PRE_WINDOW: u8 = 23
+
+/// One complete command.
+@derive(Copy) pub struct VimCmd {
+    op: VimOp = .Nothing
+    /// The first of two keys (`g`, `z`, `i`, …), 0 for a single one.
+    pre: u8 = 0
+    key: u8 = 0
+    /// The character after `f`, `t`, `r` and the like.
+    arg: u32 = 0
+    n: u64 = 1
+    counted: bool = false
+    reg: u8 = 34
+}
+
+pub struct VimReg {
+    /// Lines end in `\n`, whatever the document uses.
+    text: str = ""
+    rows: bool = false
+}
+
+/// The size of a visual selection, so `.` can take as much again.
+@derive(Copy) pub struct VimSpan {
+    on: bool = false
+    rows: bool = false
+    /// Lines below the first, and characters on the last one.
+    down: u64 = 0
+    chars: u64 = 0
+    /// It went to the end of the line.
+    to_end: bool = false
+}
+
+pub struct Vim {
+    mode: VimMode = .Normal
+    wait: Await = .Command
+    /// The command being typed: the counts before and after its operator are multiplied.
+    cmd: VimCmd = VimCmd {}
+    before: u64 = 0
+    count: u64 = 0
+
+    /// Column `j` and `k` aim for, valid while the caret is still at `want_at`.
+    want: u64 = 0
+    want_at: u64 = 18446744073709551615
+    /// The last `f F t T` and its character.
+    find: u8 = 0
+    find_ch: u32 = 0
+
+    unnamed: VimReg = VimReg {}
+    yanked: VimReg = VimReg {}
+    /// Text for the system clipboard, which only `perform` can reach, and the paste that waits for it.
+    clip: str = ""
+    clip_cmd: VimCmd = VimCmd {}
+
+    /// The last change, what was typed for it and how much was selected.
+    dot: VimCmd = VimCmd {}
+    dot_text: str = ""
+    dot_span: VimSpan = VimSpan {}
+    repeating: bool = false
+
+    // ---- the Insert session ----
+    /// The document typed in, and the name its text had before the command.
+    vid: u64 = 0
+    base: u64 = 0
+    /// Number of undo entries when the Insert session began, for folding on Escape.
+    undo_from: u64 = 0
+    ins_at: u64 = 0
+    times: u64 = 1
+    /// `o` and `O`: every repeat gets a line of its own.
+    opened: bool = false
+    /// The caret stands after indentation nobody typed: it goes again if nothing follows.
+    indented: bool = false
+    /// Several cursors typed, so there is no one text to repeat.
+    many: bool = false
+    /// Where Insert was last left, for `gi`.
+    left_at: u64 = 0
+
+    /// What the last selection was, for `gv`.
+    last_mode: VimMode = .Chars
+    last_anchor: u64 = 0
+    last_caret: u64 = 0
+
+    /// The selection and text as this mode last left them, to notice what others changed.
+    seen_anchor: u64 = 0
+    seen_caret: u64 = 0
+    seen_id: u64 = 0
+    /// The selection on screen is a match, not something the user picked.
+    found: bool = false
+
+    // ---- search and the command line ----
+    pat: str = ""
+    pat_opts: SearchOpts = SearchOpts {}
+    pat_back: bool = false
+    /// Matches stay lit until `:noh`.
+    lit: bool = false
+    /// Where the caret and the view were when `/` was opened.
+    from: u64 = 0
+    from_top: f32 = 0.0
+    from_left: u64 = 0
+    said: Vec<str> = []
+    asked: Vec<str> = []
+    /// Which line of the history is shown; its length for a new one.
+    hist: u64 = 0
+    /// `:wq`: the document to close once it is saved.
+    closing: u64 = 0
+    /// The last id given to a document.
+    ids: u64 = 0
+
+    // ---- status-bar command line (`:`, `/`, `?`) ----
+    line_on: bool = false
+    /// `':'`, `'/'`, or `'?'`.
+    line_kind: u8 = 0
+    line: str = ""
+    line_at: u64 = 0
+}
+
+@derive(Copy, Eq) pub enum Fed { More, Ready, Wrong }
+
+fn is_visual(v: Vim) -> bool { v.mode == .Chars || v.mode == .Rows }
+
+/// Forget the command being typed.
+fn vim_reset(mut v: Vim) {
+    v.wait = .Command
+    v.cmd = VimCmd {}
+    v.before = 0u64
+    v.count = 0u64
+}
+
+fn vim_pending(v: Vim) -> bool { v.wait != .Command || v.cmd.op != .Nothing || v.count > 0u64 || v.cmd.reg != 34u8 }
+
+/// The Latin letter on the key that types this Greek one, so commands work in either layout.
+fn latin_key(c: u32) -> u32 {
+    if c < 128u32 { return c }
+    if c == 0x3C2u32 { return 119u32 }
+    // Σ is on both S and W.
+    let capital = c >= 0x391u32 && c <= 0x3A9u32
+    if !capital && !(c >= 0x3B1u32 && c <= 0x3C9u32) { return c }
+    let from = "abgdezhuiklmnjoprwstyfxcv"
+    let at = (c - (if capital { 0x391u32 } else { 0x3B1u32 })).to_u64()
+    let l = from.byte(at).to_u32()
+    if capital { l - 32u32 } else { l }
+}
+
+fn ready(mut v: Vim, pre: u8, key: u8, arg: u32) -> Fed {
+    v.wait = .Command
+    v.cmd.pre = pre
+    v.cmd.key = key
+    v.cmd.arg = arg
+    v.cmd.counted = v.before > 0u64 || v.count > 0u64
+    v.cmd.n = std.num.min(std.num.max(v.before, 1u64) * std.num.max(v.count, 1u64), COUNT_CAP)
+    .Ready
+}
+
+const COUNT_CAP: u64 = 99999999
+
+/// An operator key: it waits for a motion, or takes whole lines when typed twice. A selection
+/// needs neither.
+fn take_op(mut v: Vim, op: VimOp) -> Fed {
+    if is_visual(v) { v.cmd.op = op; return ready(mut v, 0u8, 0u8, 0u32) }
+    if v.cmd.op == op { return ready(mut v, PRE_TWICE, 0u8, 0u32) }
+    if v.cmd.op != .Nothing { return .Wrong }
+    v.cmd.op = op
+    v.before = v.count
+    v.count = 0u64
+    v.wait = .Command
+    .More
+}
+
+/// The next key of a command: a character, or one of the `VK_` keys.
+fn vim_feed(mut v: Vim, raw: u32) -> Fed {
+    let key = if v.wait == .Letter { raw } else { latin_key(raw) }
+    match v.wait {
+        .Letter => { let c = v.cmd.key; return ready(mut v, 0u8, c, key) }
+        .Register => {
+            if key == 34u32 || key == 48u32 || key == 95u32 || key == 43u32 || key == 42u32 {
+                v.cmd.reg = key.to_u8()
+                v.wait = .Command
+                return .More
+            }
+            return .Wrong
+        }
+        _ => {}
+    }
+    if key >= 128u32 { return .Wrong }
+    let k = key.to_u8()
+    match v.wait {
+        .Object(which) => return ready(mut v, which, k, 0u32)
+        .Second(first) => {
+            if first == 'g' {
+                if k == 'u' { return take_op(mut v, .Lower) }
+                if k == 'U' { return take_op(mut v, .Upper) }
+                if k == '~' { return take_op(mut v, .Swap) }
+                if k == 'c' { return take_op(mut v, .Comment) }
+            }
+            if first == 'w' {
+                return ready(mut v, PRE_WINDOW, k, 0u32)
+            }
+            return ready(mut v, first, k, 0u32)
+        }
+        _ => {}
+    }
+    if (k >= '1' && k <= '9') || (k == '0' && v.count > 0u64) {
+        v.count = std.num.min(v.count * 10u64 + (k - 48u8).to_u64(), COUNT_CAP)
+        return .More
+    }
+    let op = v.cmd.op
+    // `guu`, `gUU`, `g~~` and `gcc` double with the last key alone.
+    if (op == .Lower && k == 'u') || (op == .Upper && k == 'U') || (op == .Swap && k == '~') || (op == .Comment && k == 'c') { return ready(mut v, PRE_TWICE, 0u8, 0u32) }
+    match k {
+        '"' => { v.wait = .Register; return .More }
+        'g' => { v.wait = .Second(k); return .More }
+        'z' | 'Z' => { if op != .Nothing { return .Wrong }; v.wait = .Second(k); return .More }
+        'f' | 'F' | 't' | 'T' => { v.cmd.key = k; v.wait = .Letter; return .More }
+        'r' => { if op != .Nothing { return .Wrong }; v.cmd.key = k; v.wait = .Letter; return .More }
+        'i' | 'a' => if op != .Nothing || is_visual(v) { v.wait = .Object(k); return .More }
+        'd' => return take_op(mut v, .Delete)
+        'c' => return take_op(mut v, .Change)
+        'y' => return take_op(mut v, .Yank)
+        '>' => return take_op(mut v, .Right)
+        '<' => return take_op(mut v, .Left)
+        _ => {}
+    }
+    ready(mut v, 0u8, k, 0u32)
+}
+
+/// The keys typed so far, for the status bar.
+fn pending_keys(v: Vim) -> str {
+    let out = ""
+    if v.cmd.reg != 34u8 { out.push("\""); out.push(std.text.from_scalar(v.cmd.reg.to_u32())) }
+    if v.before > 0u64 { out.push("${v.before}") }
+    let op: str = match v.cmd.op {
+        .Nothing => ""
+        .Delete => "d"
+        .Change => "c"
+        .Yank => "y"
+        .Right => ">"
+        .Left => "<"
+        .Lower => "gu"
+        .Upper => "gU"
+        .Swap => "g~"
+        .Comment => "gc"
+    }
+    out.push(op)
+    if v.count > 0u64 { out.push("${v.count}") }
+    match v.wait {
+        .Command => {}
+        .Second(k) => { if k == 'w' { out.push("Ctrl+W") } else { out.push(std.text.from_scalar(k.to_u32())) } }
+        .Letter => out.push(std.text.from_scalar(v.cmd.key.to_u32()))
+        .Object(k) => out.push(std.text.from_scalar(k.to_u32()))
+        .Register => out.push("\"")
+        .InsertRegister => out.push("Ctrl+R")
+    }
+    out
+}
+
+fn mode_label(m: VimMode) -> str {
+    match m {
+        .Normal => "NORMAL"
+        .Insert => "INSERT"
+        .Chars => "VISUAL"
+        .Rows => "VISUAL LINE"
+    }
+}

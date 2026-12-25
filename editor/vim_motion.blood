@@ -1,0 +1,697 @@
+namespace hema
+
+// Where Vim's motions and text objects lead. They follow Vim's own rules step by step, and
+// `vim_tests` holds them to what Vim 9.1 does.
+
+/// What an operator takes between the two ends of a motion.
+@derive(Copy, Eq) pub enum Reach { Before, Through, Rows }
+
+@derive(Copy) pub struct Move {
+    /// Where it starts: the caret, except for text objects.
+    from: u64
+    to: u64
+    how: Reach = .Before
+    /// Column to keep for `j` and `k`, `NO_GOAL` to take the new caret's.
+    want: u64 = 18446744073709551615
+}
+
+/// `$` keeps the caret at line ends, however long the lines are.
+const WANT_END: u64 = 18446744073709551614
+
+// ---- characters -------------------------------------------------------------
+
+/// `at` stands past the last character of its line.
+fn at_eol(t: str, at: u64) -> bool {
+    let n = t.len()
+    if at >= n { return true }
+    let c = t.byte(at)
+    c == 10u8 || (c == 13u8 && at + 1u64 < n && t.byte(at + 1u64) == 10u8)
+}
+
+fn at_bol(t: str, at: u64) -> bool { at == 0u64 || t.byte(at - 1u64) == 10u8 }
+
+fn on_empty(t: str, at: u64) -> bool { at_bol(t, at) && at_eol(t, at) }
+
+/// Vim's word classes: 0 blank or line end, 1 punctuation, 2 letters, and one for each script
+/// that is written without spaces. A WORD (`big`) is anything that is not blank.
+fn class_at(t: str, at: u64, big: bool) -> u32 {
+    if at_eol(t, at) { return 0u32 }
+    let c = t.byte(at)
+    if c == 32u8 || c == 9u8 { return 0u32 }
+    if c < 128u8 { return if big || !is_word(c) { 1u32 } else { 2u32 } }
+    let k = wide_class(std.text.scalar_at(t, at))
+    if big && k != 0u32 { 1u32 } else { k }
+}
+
+fn wide_class(c: u32) -> u32 {
+    if c < 0x100u32 { return if c == 0xA0u32 { 0u32 } else if c >= 0xC0u32 || c == 0xB5u32 { 2u32 } else { 1u32 } }
+    if c == 0x37Eu32 || c == 0x387u32 { return 1u32 }
+    if c < 0x2000u32 { return 2u32 }
+    if c <= 0x200Bu32 || c == 0x2028u32 || c == 0x2029u32 || c == 0x202Fu32 || c == 0x205Fu32 || c == 0x3000u32 { return 0u32 }
+    if c < 0x2070u32 { return 1u32 }
+    if c >= 0x1F000u32 && c <= 0x1FAFFu32 { return 3u32 }
+    if c >= 0x2190u32 && c <= 0x2BFFu32 { return if c == 0x231Au32 || c == 0x2705u32 || c == 0x2728u32 || c == 0x274Cu32 || c == 0x2B50u32 { 3u32 } else { 1u32 } }
+    if c >= 0x3001u32 && c <= 0x3020u32 { return 1u32 }
+    if c >= 0x3040u32 && c <= 0x309Fu32 { return 0x3040u32 }
+    if c >= 0x30A0u32 && c <= 0x30FFu32 { return 0x30A0u32 }
+    if c >= 0x3400u32 && c <= 0x9FFFu32 { return 0x4E00u32 }
+    if c >= 0xAC00u32 && c <= 0xD7A3u32 { return 0xAC00u32 }
+    if c >= 0xFF01u32 && c <= 0xFF0Fu32 { return 1u32 }
+    2u32
+}
+
+/// The last character of line `l`, or its start when it is empty.
+fn last_char(d: Doc, l: u64) -> u64 {
+    let e = line_end(d, l)
+    if e > d.lines[l] { prev_char(d.text, e) } else { e }
+}
+
+/// The first character of line `l` that is not blank, or its last one.
+fn first_text(d: Doc, l: u64) -> u64 {
+    let i = indent_of(d, l)
+    if i < line_end(d, l) { i } else { last_char(d, l) }
+}
+
+/// A place Normal mode can rest on: never past the last character of a line.
+fn on_char(t: str, at: u64) -> u64 {
+    let p = std.num.min(at, t.len())
+    if at_eol(t, p) && !at_bol(t, p) { prev_char(t, p) } else { p }
+}
+
+// ---- columns ----------------------------------------------------------------
+
+/// The last column the character at `at` covers: Vim stands at the end of a tab.
+fn cell_end(d: Doc, at: u64) -> u64 {
+    let c = column(d.text, d.lines[line_of(d, at)], at, d.tab)
+    if at < d.text.len() && d.text.byte(at) == 9u8 { (c / d.tab + 1u64) * d.tab - 1u64 } else { c }
+}
+
+/// The character of line `l` that covers column `want`. A shorter line gives its last one, or
+/// with `past` the place after it.
+fn cell_at(d: Doc, l: u64, want: u64, past: bool) -> u64 {
+    let e = line_end(d, l)
+    if want < WANT_END {
+        let i = d.lines[l]
+        let c: u64 = 0
+        while i < e {
+            c = if d.text.byte(i) == 9u8 { (c / d.tab + 1u64) * d.tab } else { c + 1u64 }
+            if c > want { return i }
+            i = next_char(d.text, i)
+        }
+    }
+    if past { e } else { last_char(d, l) }
+}
+
+/// The line `n` rows below or above, where a closed fold is one row.
+fn row_from(d: Doc, l: u64, n: u64, down: bool) -> u64 {
+    if d.folds.is_empty() {
+        return if down { std.num.min(l + n, d.lines.len() - 1u64) } else if n > l { 0u64 } else { l - n }
+    }
+    let row = doc_to_visual_line(d, l)
+    visual_to_doc_line(d, if down { row + n } else if n > row { 0u64 } else { row - n })
+}
+
+// ---- words ------------------------------------------------------------------
+
+/// `w`. With an operator (`op`) the last word stops at the end of its line.
+fn word_fwd(t: str, from: u64, count: u64, big: bool, op: bool) -> u64 {
+    let n = t.len()
+    let at = from
+    let left = count
+    while left > 0u64 {
+        left -= 1u64
+        if at >= n { return n }
+        let cls = class_at(t, at, big)
+        let over = at_eol(t, at)
+        at = next_char(t, at)
+        if at >= n { return n }
+        let last = op && left == 0u64
+        if last && (over || at_eol(t, at)) { return at }
+        if cls != 0u32 {
+            while class_at(t, at, big) == cls {
+                at = next_char(t, at)
+                if last && at_eol(t, at) { return at }
+            }
+        }
+        while class_at(t, at, big) == 0u32 && !on_empty(t, at) {
+            if at >= n { return n }
+            at = next_char(t, at)
+        }
+    }
+    at
+}
+
+/// `b`. With `stop`, a word's own start counts when the caret is on it.
+fn word_back(t: str, from: u64, count: u64, big: bool, stop: bool) -> Option<u64> {
+    let at = from
+    let left = count
+    let own = stop
+    while left > 0u64 {
+        left -= 1u64
+        let cls = class_at(t, at, big)
+        if at == 0u64 { return .None }
+        at = prev_char(t, at)
+        let first = own
+        own = false
+        if !first || cls == class_at(t, at, big) || cls == 0u32 {
+            while class_at(t, at, big) == 0u32 && !on_empty(t, at) {
+                if at == 0u64 { return .Some(0u64) }
+                at = prev_char(t, at)
+            }
+            if class_at(t, at, big) == 0u32 { continue }
+            let word = class_at(t, at, big)
+            while class_at(t, at, big) == word {
+                if at == 0u64 { return .Some(0u64) }
+                at = prev_char(t, at)
+            }
+        }
+        at = next_char(t, at)
+    }
+    .Some(at)
+}
+
+@derive(Copy) pub struct Step { at: u64, ok: bool = true }
+
+/// `e`. With `stop`, a word's own end counts when the caret is on it; with `empty`, an empty line
+/// ends the walk. Not `ok` when the text ran out first.
+fn word_end(t: str, from: u64, count: u64, big: bool, stop: bool, empty: bool) -> Step {
+    let n = t.len()
+    let at = from
+    let left = count
+    let own = stop
+    while left > 0u64 {
+        left -= 1u64
+        let cls = class_at(t, at, big)
+        if at >= n { return Step { at: n, ok: false } }
+        at = next_char(t, at)
+        let first = own
+        own = false
+        if cls != 0u32 && class_at(t, at, big) == cls {
+            while class_at(t, at, big) == cls { at = next_char(t, at) }
+        } else if !first || cls == 0u32 {
+            while class_at(t, at, big) == 0u32 && !(empty && on_empty(t, at)) {
+                if at >= n { return Step { at: n, ok: false } }
+                at = next_char(t, at)
+            }
+            let word = class_at(t, at, big)
+            if word == 0u32 { continue }
+            while class_at(t, at, big) == word { at = next_char(t, at) }
+        }
+        at = prev_char(t, at)
+    }
+    Step { at }
+}
+
+/// `ge`. With `eol` it stops at a line's end.
+fn word_end_back(t: str, from: u64, count: u64, big: bool, eol: bool) -> Option<u64> {
+    let at = from
+    let left = count
+    while left > 0u64 {
+        left -= 1u64
+        let cls = class_at(t, at, big)
+        if at == 0u64 { return .None }
+        let over = at_bol(t, at)
+        at = prev_char(t, at)
+        if eol && over { return .Some(at) }
+        if cls != 0u32 {
+            while class_at(t, at, big) == cls {
+                if at == 0u64 { return .Some(0u64) }
+                at = prev_char(t, at)
+            }
+        }
+        while class_at(t, at, big) == 0u32 && !on_empty(t, at) {
+            if at == 0u64 { return .Some(0u64) }
+            let bol = at_bol(t, at)
+            at = prev_char(t, at)
+            if eol && bol { return .Some(at) }
+        }
+    }
+    .Some(at)
+}
+
+// ---- lines and paragraphs ---------------------------------------------------
+
+fn empty_line(d: Doc, l: u64) -> bool { line_end(d, l) == d.lines[l] }
+fn white_line(d: Doc, l: u64) -> bool { indent_of(d, l) == line_end(d, l) }
+
+/// `}` and `{`: the next empty line past some text.
+fn paragraph(d: Doc, from: u64, count: u64, back: bool) -> Option<Move> {
+    let last = d.lines.len() - 1u64
+    let l = line_of(d, from)
+    let left = count
+    while left > 0u64 {
+        left -= 1u64
+        let text = !empty_line(d, l)
+        loop {
+            if if back { l == 0u64 } else { l == last } {
+                if left > 0u64 { return .None }
+                break
+            }
+            l = if back { l - 1u64 } else { l + 1u64 }
+            if !empty_line(d, l) { text = true } else if text { break }
+        }
+    }
+    if !back && l == last && !empty_line(d, l) { return .Some(Move { from, to: last_char(d, l), how: .Through }) }
+    .Some(Move { from, to: d.lines[l] })
+}
+
+/// The `count`th `ch` on the line, or for `t` and `T` (`till`) the character before it. `again`
+/// is `;`, which steps over a neighbour `t` already stands at.
+fn letter_on_line(d: Doc, from: u64, ch: u32, count: u64, back: bool, till: bool, again: bool) -> Option<u64> {
+    let l = line_of(d, from)
+    let a = d.lines[l]
+    let e = line_end(d, l)
+    let want = std.text.from_scalar(ch)
+    let lead = want.byte(0u64)
+    let at = from
+    let left = count
+    let skip = again && till && count == 1u64
+    while left > 0u64 {
+        if back {
+            if at <= a { return .None }
+            at = prev_char(d.text, at)
+        } else {
+            if at >= e { return .None }
+            at = next_char(d.text, at)
+            if at >= e { return .None }
+        }
+        if !skip && d.text.byte(at) == lead && matches_at(d.text, at, want) { left -= 1u64 }
+        skip = false
+    }
+    if till { at = if back { next_char(d.text, at) } else { prev_char(d.text, at) } }
+    .Some(at)
+}
+
+/// The bracket the caret is on or before, on its line.
+fn bracket_ahead(d: Doc, from: u64) -> u64 {
+    let i = from
+    let e = line_end(d, line_of(d, from))
+    while i < e {
+        let c = d.text.byte(i)
+        if c == '(' || c == ')' || c == '[' || c == ']' || c == '{' || c == '}' { return i }
+        i += 1u64
+    }
+    d.text.len()
+}
+
+// ---- motions ----------------------------------------------------------------
+
+/// Where command `c` leads from `at`. None when it is no motion or has nowhere to go; the ones
+/// that depend on the window or a search are in `app/vim`.
+fn vim_motion(d: Doc, v: Vim, c: VimCmd, at: u64) -> Option<Move> {
+    let op = c.op != .Nothing
+    let past = is_visual(v)
+    let l = line_of(d, at)
+    let last = d.lines.len() - 1u64
+    if c.pre == PRE_TWICE {
+        let to = std.num.min(l + c.n - 1u64, last)
+        if c.n > 1u64 && l == last { return .None }
+        return .Some(Move { from: at, to: if to == l { at } else { d.lines[to] }, how: .Rows })
+    }
+    if c.pre == 'g' {
+        return match c.key {
+            'g' => .Some(Move { from: at, to: first_text(d, std.num.min(c.n - 1u64, last)), how: .Rows })
+            '_' => {
+                let to = std.num.min(l + c.n - 1u64, last)
+                let e = line_end(d, to)
+                while e > d.lines[to] && (d.text.byte(e - 1u64) == 32u8 || d.text.byte(e - 1u64) == 9u8) { e -= 1u64 }
+                .Some(Move { from: at, to: if e > d.lines[to] { prev_char(d.text, e) } else { e }, how: .Through })
+            }
+            'e' | 'E' => if word_end_back(d.text, at, c.n, c.key == 'E', false) is .Some(to) { .Some(Move { from: at, to, how: .Through }) } else { .None }
+            _ => .None
+        }
+    }
+    if c.pre != 0u8 { return .None }
+    match c.key {
+        'h' | VK_LEFT => {
+            let to = at
+            let left = c.n
+            while left > 0u64 && to > d.lines[l] { to = prev_char(d.text, to); left -= 1u64 }
+            if to == at && !op { .None } else { .Some(Move { from: at, to }) }
+        }
+        'l' | VK_RIGHT => {
+            let to = at
+            let left = c.n
+            let e = if op || past { line_end(d, l) } else { last_char(d, l) }
+            while left > 0u64 && to < e { to = next_char(d.text, to); left -= 1u64 }
+            if to == at && !op { .None } else { .Some(Move { from: at, to }) }
+        }
+        VK_BACK => {
+            let to = at
+            let left = c.n
+            while left > 0u64 && to > 0u64 {
+                to = prev_char(d.text, to)
+                if !op { to = on_char(d.text, to) }
+                left -= 1u64
+            }
+            if to == at { .None } else { .Some(Move { from: at, to }) }
+        }
+        VK_SPACE => {
+            let to = at
+            let left = c.n
+            while left > 0u64 && to < d.text.len() {
+                let next = next_char(d.text, to)
+                if at_eol(d.text, next) && !at_bol(d.text, next) && !(op && left == 1u64) {
+                    if next >= d.text.len() { break }
+                    next = next_char(d.text, next)
+                }
+                to = next
+                left -= 1u64
+            }
+            if to == at { .None } else { .Some(Move { from: at, to }) }
+        }
+        'j' | 'k' | VK_DOWN | VK_UP => {
+            let down = c.key == 'j' || c.key == VK_DOWN
+            let to = row_from(d, l, c.n, down)
+            if to == l { return .None }
+            let want = if v.want_at == at { v.want } else { cell_end(d, at) }
+            .Some(Move { from: at, to: cell_at(d, to, want, past), how: .Rows, want })
+        }
+        '+' | VK_ENTER | '-' => {
+            let to = row_from(d, l, c.n, c.key != '-')
+            if to == l { .None } else { .Some(Move { from: at, to: first_text(d, to), how: .Rows }) }
+        }
+        '_' => {
+            if c.n > 1u64 && l == last { return .None }
+            .Some(Move { from: at, to: first_text(d, std.num.min(l + c.n - 1u64, last)), how: .Rows })
+        }
+        '0' | VK_HOME => .Some(Move { from: at, to: d.lines[l] })
+        '^' => .Some(Move { from: at, to: first_text(d, l) })
+        '|' => .Some(Move { from: at, to: cell_at(d, l, c.n - 1u64, past) })
+        '$' | VK_END => {
+            if c.n > 1u64 && l == last { return .None }
+            let to = row_from(d, l, c.n - 1u64, true)
+            .Some(Move { from: at, to: if past { line_end(d, to) } else { last_char(d, to) }, how: .Through, want: WANT_END })
+        }
+        'G' => .Some(Move { from: at, to: first_text(d, if c.counted { std.num.min(c.n - 1u64, last) } else { last }), how: .Rows })
+        'w' | 'W' => {
+            let big = c.key == 'W'
+            // `cw` on a word leaves the space after it alone, like `ce`.
+            if c.op == .Change && class_at(d.text, at, big) != 0u32 {
+                return .Some(Move { from: at, to: word_end(d.text, at, c.n, big, true, false).at, how: .Through })
+            }
+            let to = word_fwd(d.text, at, c.n, big, op)
+            if to == at && !op { .None } else { .Some(Move { from: at, to }) }
+        }
+        'e' | 'E' => {
+            let to = word_end(d.text, at, c.n, c.key == 'E', false, false).at
+            if to == at && !op { .None } else { .Some(Move { from: at, to, how: .Through }) }
+        }
+        'b' | 'B' => if word_back(d.text, at, c.n, c.key == 'B', false) is .Some(to) { .Some(Move { from: at, to }) } else { .None }
+        '}' | '{' => paragraph(d, at, c.n, c.key == '{')
+        'f' | 't' => if letter_on_line(d, at, c.arg, c.n, false, c.key == 't', false) is .Some(to) { .Some(Move { from: at, to, how: .Through }) } else { .None }
+        'F' | 'T' => if letter_on_line(d, at, c.arg, c.n, true, c.key == 'T', false) is .Some(to) { .Some(Move { from: at, to }) } else { .None }
+        ';' | ',' => {
+            if v.find == 0u8 { return .None }
+            let back = (v.find == 'F' || v.find == 'T') == (c.key == ';')
+            let till = v.find == 't' || v.find == 'T'
+            if letter_on_line(d, at, v.find_ch, c.n, back, till, true) is .Some(to) { .Some(Move { from: at, to, how: if back { .Before } else { .Through } }) } else { .None }
+        }
+        '%' => {
+            if c.counted {
+                if c.n > 100u64 { return .None }
+                let to = std.num.min((c.n * (last + 1u64) + 99u64) / 100u64, last + 1u64) - 1u64
+                return .Some(Move { from: at, to: first_text(d, to), how: .Rows })
+            }
+            let b = bracket_ahead(d, at)
+            if bracket_match(d.text, b, d.text.len()) is .Some(to) { .Some(Move { from: at, to, how: .Through }) } else { .None }
+        }
+        _ => .None
+    }
+}
+
+// ---- text objects -----------------------------------------------------------
+
+/// The object `c` names around `at`. A selection that began at `anchor` and is more than one
+/// character grows by it instead. `rows` says the selection is by line.
+fn vim_object(d: Doc, c: VimCmd, at: u64, anchor: u64, rows: bool) -> Option<Move> {
+    let around = c.pre == 'a'
+    match c.key {
+        'w' | 'W' => object_word(d, at, anchor, c.n, around, c.key == 'W')
+        '"' | '\'' | '`' => object_quote(d, at, c.key, around)
+        '(' | ')' | 'b' => object_block(d.text, at, anchor, c.n, around, '(', ')')
+        '{' | '}' | 'B' => object_block(d.text, at, anchor, c.n, around, '{', '}')
+        '[' | ']' => object_block(d.text, at, anchor, c.n, around, '[', ']')
+        '<' | '>' => object_block(d.text, at, anchor, c.n, around, '<', '>')
+        'p' => object_paragraph(d, at, anchor, c.n, around, rows)
+        _ => .None
+    }
+}
+
+fn object_word(d: Doc, from: u64, anchor: u64, count: u64, around: bool, big: bool) -> Option<Move> {
+    let t: str = d.text
+    let at = from
+    let start = anchor
+    let left = count
+    let space = false
+    let how: Reach = .Through
+    if from == anchor {
+        // Back to the start of the word or blank under the caret.
+        let cls = class_at(d.text, at, big)
+        while !at_bol(d.text, at) && class_at(d.text, prev_char(d.text, at), big) == cls { at = prev_char(d.text, at) }
+        start = at
+        if (cls == 0u32) == around {
+            let e = word_end(d.text, at, 1u64, big, true, true)
+            if !e.ok { return .None }
+            at = e.at
+        } else {
+            at = word_fwd(d.text, at, 1u64, big, true)
+            if at > 0u64 && (at_bol(d.text, at) || !at_bol(d.text, at)) {
+                let was = at_bol(d.text, at)
+                at = prev_char(d.text, at)
+                // Back over the line's end as well, unless the line is empty.
+                if was && at_eol(d.text, at) && !at_bol(d.text, at) { at = prev_char(d.text, at) }
+            }
+            space = around
+        }
+        left -= 1u64
+    }
+    while left > 0u64 {
+        left -= 1u64
+        how = .Through
+        if at < start {
+            if at == 0u64 { return .None }
+            at = prev_char(d.text, at)
+            if at_eol(d.text, at) && !at_bol(d.text, at) { at = prev_char(d.text, at) }
+            if around != (class_at(d.text, at, big) != 0u32) {
+                if word_back(d.text, at, 1u64, big, true) is .Some(p) { at = p } else { return .None }
+            } else {
+                if word_end_back(d.text, at, 1u64, big, true) is .Some(p) { at = p } else { return .None }
+                at = over_eol(d.text, at)
+            }
+        } else {
+            if at >= d.text.len() { return .None }
+            at = over_eol(d.text, at)
+            if around != (class_at(d.text, at, big) == 0u32) {
+                let to = word_fwd(d.text, at, 1u64, big, true)
+                if to >= d.text.len() && to == at && left > 0u64 { return .None }
+                at = to
+                if at_bol(d.text, at) { how = .Before } else { at = prev_char(d.text, at) }
+            } else {
+                let e = word_end(d.text, at, 1u64, big, true, true)
+                if !e.ok { return .None }
+                at = e.at
+            }
+        }
+    }
+    // With no blank after it, `aw` takes the blank before, but never a line's indentation.
+    if space && (class_at(d.text, at, big) != 0u32 || (at_bol(d.text, at) && how == .Before)) {
+        let p = start
+        while !at_bol(d.text, p) && class_at(d.text, prev_char(d.text, p), big) == 0u32 { p = prev_char(d.text, p) }
+        if p < start && !at_bol(d.text, p) { start = p }
+    }
+    .Some(Move { from: start, to: at, how })
+}
+
+/// One character on, stepping over a line's end that has text before it.
+fn over_eol(t: str, at: u64) -> u64 {
+    let over = at_eol(t, at)
+    let p = next_char(t, at)
+    if !over && at_eol(t, p) && p < t.len() { next_char(t, p) } else { p }
+}
+
+fn quote_from(t: str, from: u64, e: u64, q: u8, escapes: bool) -> u64 {
+    let i = from
+    while i < e {
+        let c = t.byte(i)
+        if escapes && c == '\\' { i += 2u64; continue }
+        if c == q { return i }
+        i += 1u64
+    }
+    e
+}
+
+fn object_quote(d: Doc, at: u64, q: u8, around: bool) -> Option<Move> {
+    let l = line_of(d, at)
+    let bol = d.lines[l]
+    let e = line_end(d, l)
+    let a = at
+    let b = e
+    if at < e && d.text.byte(at) == q {
+        // An opening quote or a closing one? Only the pairs before it can tell.
+        a = bol
+        loop {
+            a = quote_from(d.text, a, e, q, false)
+            if a > at || a >= e { return .None }
+            b = quote_from(d.text, a + 1u64, e, q, true)
+            if b >= e { return .None }
+            if at <= b { break }
+            a = b + 1u64
+        }
+    } else {
+        while a > bol {
+            a -= 1u64
+            let n: u64 = 0
+            while a - n > bol && d.text.byte(a - n - 1u64) == '\\' { n += 1u64 }
+            if n % 2u64 == 1u64 { a -= n } else if d.text.byte(a) == q { break }
+        }
+        if a >= e || d.text.byte(a) != q {
+            a = quote_from(d.text, a, e, q, false)
+            if a >= e { return .None }
+        }
+        b = quote_from(d.text, a + 1u64, e, q, true)
+        if b >= e { return .None }
+    }
+    if !around { return .Some(Move { from: a + 1u64, to: b }) }
+    if b + 1u64 < e && (d.text.byte(b + 1u64) == 32u8 || d.text.byte(b + 1u64) == 9u8) {
+        while b + 1u64 < e && (d.text.byte(b + 1u64) == 32u8 || d.text.byte(b + 1u64) == 9u8) { b += 1u64 }
+    } else {
+        while a > bol && (d.text.byte(a - 1u64) == 32u8 || d.text.byte(a - 1u64) == 9u8) { a -= 1u64 }
+    }
+    .Some(Move { from: a, to: b, how: .Through })
+}
+
+/// The bracket before `at` that is still open there.
+fn open_before(t: str, at: u64, open: u8, close: u8) -> Option<u64> {
+    let tb: [u8] = t
+    let depth: u64 = 0
+    let i = at
+    while i > 0u64 {
+        i -= 1u64
+        let c = tb[i]
+        if c == close { depth += 1u64 }
+        else if c == open {
+            if depth == 0u64 { return .Some(i) }
+            depth -= 1u64
+        }
+    }
+    .None
+}
+
+/// Its partner after `at`.
+fn close_after(t: str, at: u64, open: u8, close: u8) -> Option<u64> {
+    let n = t.len()
+    let depth: u64 = 0
+    let i = at + 1u64
+    while i < n {
+        i = std.bytes.find_byte2(t, i, n, open, close)
+        if i >= n { break }
+        if t.byte(i) == open { depth += 1u64 }
+        else if depth == 0u64 { return .Some(i) }
+        else { depth -= 1u64 }
+        i += 1u64
+    }
+    .None
+}
+
+/// Only blanks stand between the line's start and `at`.
+fn in_indent(t: str, at: u64) -> bool {
+    let i = at
+    while !at_bol(t, i) {
+        i -= 1u64
+        if t.byte(i) != 32u8 && t.byte(i) != 9u8 { return false }
+    }
+    true
+}
+
+fn object_block(t: str, at: u64, anchor: u64, count: u64, around: bool, open: u8, close: u8) -> Option<Move> {
+    let old_a = std.num.min(at, anchor)
+    let old_b = std.num.max(at, anchor)
+    let p = old_a
+    let selected = at != anchor
+    if !selected {
+        // The caret on the indentation before a `{` means the block it opens.
+        if open == '{' { while p < t.len() && (t.byte(p) == 32u8 || t.byte(p) == 9u8) && in_indent(t, p) { p += 1u64 } }
+        if p < t.len() && t.byte(p) == open { p += 1u64 }
+    }
+    let a = p
+    let left = count
+    while left > 0u64 {
+        if open_before(t, p, open, close) is .Some(i) { a = i; p = i; left -= 1u64 }
+        else if left == count { return .None }
+        else { return .None }
+    }
+    let b = if close_after(t, a, open, close) is .Some(i) { i } else { return .None }
+    if around { return .Some(Move { from: a, to: b, how: .Through }) }
+    loop {
+        let from = next_char(t, a)
+        // The line's end after the opening bracket is not part of the block.
+        if at_eol(t, from) && from < t.len() { from = next_char(t, from) }
+        let sol = at_bol(t, b)
+        let to = b
+        if open == '{' && in_indent(t, b) {
+            sol = true
+            while !at_bol(t, to) { to -= 1u64 }
+        }
+        if to <= from && sol && from > b { return .Some(Move { from: b, to: b }) }
+        // `to` is now where the block ends, not included.
+        if selected && from >= old_a && (if to > 0u64 { prev_char(t, to) } else { 0u64 }) <= old_b && from < to {
+            if open_before(t, a, open, close) is .Some(i) { a = i } else { return .None }
+            if close_after(t, a, open, close) is .Some(i) { b = i } else { return .None }
+            continue
+        }
+        if to < from { return .Some(Move { from: b, to: b }) }
+        return .Some(Move { from, to })
+    }
+}
+
+fn object_paragraph(d: Doc, at: u64, anchor: u64, count: u64, around: bool, rows: bool) -> Option<Move> {
+    let last = d.lines.len() - 1u64
+    let l = line_of(d, at)
+    let al = line_of(d, anchor)
+    if l != al { return extend_paragraph(d, anchor, l, l < al, count, around) }
+    let a = l
+    let white = white_line(d, l)
+    while a > 0u64 && white_line(d, a - 1u64) == white { a -= 1u64 }
+    // The end of the blank lines, when it starts with those.
+    let b = a
+    let begun = false
+    if white { while b < last && white_line(d, b + 1u64) { b += 1u64 }; begun = true }
+    let left = if !around && white { count - 1u64 } else { count }
+    while left > 0u64 {
+        left -= 1u64
+        // `next` is the first line not taken yet.
+        let next = if begun { b + 1u64 } else { b }
+        if next > last { return .None }
+        let blank = !around && white_line(d, next)
+        if !blank {
+            b = next
+            while b < last && !white_line(d, b + 1u64) { b += 1u64 }
+            begun = true
+        }
+        if left == 0u64 && white && around { break }
+        if around || blank {
+            while b < last && white_line(d, b + 1u64) { b += 1u64 }
+            begun = true
+        }
+    }
+    if !white && !white_line(d, b) && around { while a > 0u64 && white_line(d, a - 1u64) { a -= 1u64 } }
+    if rows && a == b && a == l { return extend_paragraph(d, anchor, l, false, count, around) }
+    .Some(Move { from: d.lines[a], to: d.lines[b], how: .Rows })
+}
+
+/// Grow a selection that covers lines already.
+fn extend_paragraph(d: Doc, anchor: u64, from: u64, back: bool, count: u64, around: bool) -> Option<Move> {
+    let edge = if back { 0u64 } else { d.lines.len() - 1u64 }
+    let l = from
+    for _ in 0..count {
+        if l == edge { return .None }
+        for _ in 0..(if around { 2u64 } else { 1u64 }) {
+            if l == edge { break }
+            l = if back { l - 1u64 } else { l + 1u64 }
+            let white = white_line(d, l)
+            while l != edge && white_line(d, if back { l - 1u64 } else { l + 1u64 }) == white { l = if back { l - 1u64 } else { l + 1u64 } }
+        }
+    }
+    .Some(Move { from: anchor, to: d.lines[l], how: .Rows })
+}

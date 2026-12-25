@@ -527,8 +527,18 @@ fn perform(mut s: State, mut cmds: ui.Cmds<Msg>, host: u64) needs { std.sys.Fs, 
             save(mut s)
             // An untitled file has nowhere to go yet.
             if s.request == .PickSave { s.request = .Nothing; open_browser(mut s, .Save) }
+            else { vim_after_save(mut s) }
         }
         .Settings => open_settings(mut s)
+        .ClipWrite => {
+            if s.vim.clip.len() > 0u64 {
+                let _ = ui.engine.host_clipboard_write(host, copy_str(s.vim.clip))
+                s.vim.clip = copy_str("")
+            }
+        }
+        .ClipRead => {
+            if ui.engine.host_clipboard_read(host) is .Some(t) { vim_clip_done(mut s, t) }
+        }
         .Copy | .Cut => {
             let t = term_at(s, i)
             if t != NONE { s.terms[t].ops.push(.Copy) }

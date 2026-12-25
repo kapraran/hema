@@ -1,0 +1,117 @@
+namespace hema
+
+fn vim_test_state(text: str) -> State {
+    let s = new_state()
+    s.docs[0u64] = new_doc("test.txt", copy_str(text))
+    s.settings.vim = true
+    s.vim.mode = .Normal
+    s.vim.seen_id = text_id(s.docs[0u64])
+    s
+}
+
+test "app vim off passes typing straight through" {
+    let s = new_state()
+    s.docs[0u64] = new_doc("test.txt", "")
+    update(mut s, .Typed("hello"))
+    assert(s.docs[0u64].text == "hello")
+}
+
+test "app vim modes motions and Greek layout" {
+    let s = vim_test_state("one\ntwo\nthree")
+    update(mut s, .Typed("ξ"))
+    assert(line_of(s.docs[0u64], s.docs[0u64].caret) == 1u64)
+    update(mut s, .Typed("A!"))
+    assert(s.vim.mode == .Insert)
+    assert(s.docs[0u64].text == "one\ntwo!\nthree")
+    update(mut s, .Key(.Escape, ui.Mods {}))
+    assert(s.vim.mode == .Normal)
+    assert(s.docs[0u64].caret == 7u64)
+}
+
+test "app vim operators dot repeat and insert count" {
+    let s = vim_test_state("foo bar baz")
+    update(mut s, .Typed("dw"))
+    assert(s.docs[0u64].text == "bar baz")
+    update(mut s, .Typed("."))
+    assert(s.docs[0u64].text == "baz")
+    update(mut s, .Typed("u"))
+    assert(s.docs[0u64].text == "bar baz")
+    update(mut s, .Typed("3i"))
+    update(mut s, .Typed("x"))
+    update(mut s, .Key(.Escape, ui.Mods {}))
+    assert(s.docs[0u64].text == "xxxbar baz")
+}
+
+test "app vim visual mode and handover" {
+    let s = vim_test_state("abcdef")
+    update(mut s, .Typed("vll"))
+    assert(s.vim.mode == .Chars && s.docs[0u64].anchor == 0u64 && s.docs[0u64].caret == 2u64)
+    update(mut s, .Typed("o"))
+    assert(s.docs[0u64].anchor == 2u64 && s.docs[0u64].caret == 0u64)
+    vim_handover(mut s)
+    assert(s.vim.mode == .Normal)
+    assert(sel_from(s.docs[0u64]) == 0u64 && sel_to(s.docs[0u64]) == 3u64)
+    update(mut s, .Typed("gv"))
+    assert(s.vim.mode == .Chars && s.docs[0u64].anchor == 2u64 && s.docs[0u64].caret == 0u64)
+    update(mut s, .Typed("d"))
+    assert(s.docs[0u64].text == "def")
+}
+
+test "app vim Ctrl+W in Insert deletes word instead of closing tab" {
+    let s = vim_test_state("hello world")
+    update(mut s, .Typed("A"))
+    let cmd = ui.Mods { cmd: true }
+    update(mut s, .Key(ui.KeyIn.Char { ch: 119u32 }, cmd))
+    assert(s.docs.len() == 1u64)
+    assert(s.vim.mode == .Insert)
+    assert(s.docs[0u64].text == "hello ")
+}
+
+test "app vim search command line and Ex commands" {
+    let s = vim_test_state("alpha\nbeta\nalpha\ngamma")
+    update(mut s, .Typed("/beta"))
+    assert(s.vim.line_on && s.vim.line_kind == '/')
+    update(mut s, .Key(.Enter, ui.Mods {}))
+    assert(!s.vim.line_on && s.vim.lit)
+    assert(s.docs[0u64].caret == 6u64)
+    update(mut s, .Typed(":noh"))
+    update(mut s, .Key(.Enter, ui.Mods {}))
+    assert(!s.vim.lit)
+    update(mut s, .Typed(":4"))
+    update(mut s, .Key(.Enter, ui.Mods {}))
+    assert(line_of(s.docs[0u64], s.docs[0u64].caret) == 3u64)
+}
+
+test "app vim :q refuses dirty tab with E37 and :q! discards" {
+    let s = vim_test_state("hello")
+    s.docs.push(new_doc("second.txt", "world"))
+    update(mut s, .Typed("x"))
+    assert(s.docs[0u64].dirty)
+    update(mut s, .Typed(":q"))
+    update(mut s, .Key(.Enter, ui.Mods {}))
+    assert(s.docs.len() == 2u64)
+    assert(s.note.starts_with("E37"))
+    update(mut s, .Typed(":q!"))
+    update(mut s, .Key(.Enter, ui.Mods {}))
+    assert(s.docs.len() == 1u64)
+}
+
+test "app vim viewer scrolling and gt/gT" {
+    let s = vim_test_state("line1\nline2\nline3")
+    s.docs[0u64].view_mode = .Markdown
+    s.docs.push(new_doc("other.txt", "two"))
+    update(mut s, .Typed("gt"))
+    assert(s.cur == 1u64)
+    update(mut s, .Typed("gT"))
+    assert(s.cur == 0u64)
+}
+
+test "app vim tab switch during Insert ends session safely" {
+    let s = vim_test_state("first")
+    s.docs.push(new_doc("second.txt", "second"))
+    update(mut s, .Typed("i"))
+    assert(s.vim.mode == .Insert)
+    pick_tab(mut s, 1u64)
+    vim_settle(mut s)
+    assert(s.vim.mode == .Normal)
+}
