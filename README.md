@@ -65,3 +65,7 @@ blood bench
 
 [AGENTS.md](AGENTS.md) covers the layout, the performance rules and what to watch for in Blood. Commits follow
 [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/).
+
+## Licence
+
+[MIT](LICENSE). The website's fonts in `docs/fonts` are under the SIL Open Font License.
