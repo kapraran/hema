@@ -1,0 +1,215 @@
+namespace hema
+
+// Crash recovery: unsaved tabs are written to a snapshot after a pause in typing, and brought
+// back as unsaved tabs on the next launch. A clean exit removes the snapshot.
+
+const RECOVERY_MAGIC: str = "hema-recovery 1\n"
+/// How long typing must rest before the snapshot is written.
+const RECOVERY_PAUSE_NS: u64 = 1500000000
+
+pub struct Recovered {
+    path: str
+    text: str
+    caret: u64
+}
+
+fn recovery_dir() -> str needs { std.sys.Env } {
+    if std.sys.Env.var("LOCALAPPDATA") is .Some(local) {
+        return "${slashes(local)}/hema"
+    }
+    if std.sys.Env.var("USERPROFILE") is .Some(home) {
+        return "${slashes(home)}/.hema"
+    }
+    copy_str(".hema")
+}
+
+fn recovery_file() -> str needs { std.sys.Env } { "${recovery_dir()}/recovery.dat" }
+
+/// The absolute path kept for `d`, or empty for an untitled tab.
+fn recovery_path(s: State, d: Doc) -> str {
+    if d.path.len() == 0u64 { return copy_str("") }
+    if s.root.len() == 0u64 { return copy_str(d.path) }
+    full_path(s.root, d.path)
+}
+
+/// The snapshot text for every dirty tab, or just the magic when nothing is unsaved.
+fn recovery_text(s: State) -> str {
+    let out = std.text.with_capacity(1024u64)
+    out.push(RECOVERY_MAGIC)
+    let k: u64 = 0
+    while k < s.docs.len() {
+        let d = s.docs[k]
+        if d.dirty && d.unopened.len() == 0u64 && !is_img_doc(d) {
+            let whole = recovery_path(s, d)
+            out.push("R ${d.caret} ${whole.len()} ${d.text.len()}\n")
+            out.push(whole)
+            out.push(d.text)
+        }
+        k += 1u64
+    }
+    out
+}
+
+fn rec_number(t: str, start: u64, end: u64, initial: u64) -> u64 {
+    let i = start
+    let v = initial
+    while i < end {
+        let c = t.byte(i)
+        if c < '0' || c > '9' { break }
+        v = v * 10u64 + (c - 48u8).to_u64()
+        i += 1u64
+    }
+    v
+}
+
+/// Read the snapshot text into `out`. A damaged or partial snapshot restores what came before it.
+fn parse_recovery(text: str, mut out: Vec<Recovered>) {
+    out.clear()
+    let n = text.len()
+    if n < RECOVERY_MAGIC.len() || !text.starts_with(RECOVERY_MAGIC) { return }
+    let pos = RECOVERY_MAGIC.len()
+    while pos < n {
+        if pos + 2u64 > n || text.byte(pos) != 'R' || text.byte(pos + 1u64) != ' ' { break }
+        let nl = std.bytes.find_byte(text, pos, n, 10u8)
+        if nl >= n { break }
+        let i = pos + 2u64
+        let caret = rec_number(text, i, nl, 0u64)
+        // Skip to each space, then the next number.
+        let j = i
+        while j < nl && text.byte(j) != ' ' { j += 1u64 }
+        if j >= nl { break }
+        let p_len = rec_number(text, j + 1u64, nl, 0u64)
+        j = j + 1u64
+        while j < nl && text.byte(j) != ' ' { j += 1u64 }
+        if j >= nl { break }
+        let t_len = rec_number(text, j + 1u64, nl, 0u64)
+        let start = nl + 1u64
+        if start + p_len + t_len > n { break }
+        let path = copy_str(text[start..start + p_len])
+        let body = copy_str(text[start + p_len..start + p_len + t_len])
+        out.push(Recovered { path: move path, text: move body, caret })
+        pos = start + p_len + t_len
+    }
+}
+
+fn write_recovery_file(path: str, text: str) -> bool needs { std.sys.Fs } {
+    let bytes: [u8] = text
+    try {
+        std.sys.Fs.write_atomic(path, bytes)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+}
+
+fn read_recovery_file(path: str, mut out: Vec<Recovered>) needs { std.sys.Fs } {
+    out.clear()
+    try {
+        let text = std.sys.Fs.read_text(path)?
+        parse_recovery(text, mut out)
+    } catch {
+        std.sys.IoError { .. } => {}
+        std.Malformed { .. } => {}
+    }
+}
+
+fn remove_recovery_file(path: str) needs { std.sys.Fs } {
+    try { std.sys.Fs.remove(path)? } catch { std.sys.IoError { .. } => {} }
+}
+
+/// Remove the snapshot. Called once nothing is unsaved and on a clean exit.
+fn remove_recovery() needs { std.sys.Fs, std.sys.Env } { remove_recovery_file(recovery_file()) }
+
+/// Write the snapshot atomically. False when it could not be written.
+fn save_recovery(s: State) -> bool needs { std.sys.Fs, std.sys.Env } {
+    let text = recovery_text(s)
+    let path = recovery_file()
+    if text.len() == RECOVERY_MAGIC.len() {
+        remove_recovery_file(path)
+        return true
+    }
+    try {
+        std.sys.Fs.make_dir_all(recovery_dir())?
+    } catch {
+        std.sys.IoError { .. } => return false
+    }
+    write_recovery_file(path, text)
+}
+
+/// One stable number per set of unsaved tabs and their text; zero when nothing is unsaved.
+@overflow(wrap) fn recovery_signature(s: State) -> u64 {
+    let h: u64 = 1469598103934665603u64
+    let any = false
+    let k: u64 = 0
+    while k < s.docs.len() {
+        let d = s.docs[k]
+        if d.dirty && d.unopened.len() == 0u64 && !is_img_doc(d) {
+            any = true
+            h = (h ^ text_id(d)) * 1099511628211u64
+            h = (h ^ (k + 1u64)) * 1099511628211u64
+            let p = d.path
+            let i: u64 = 0
+            while i < p.len() {
+                h = (h ^ p.byte(i).to_u64()) * 1099511628211u64
+                i += 1u64
+            }
+        }
+        k += 1u64
+    }
+    if !any { return 0u64 }
+    if h == 0u64 { return 1u64 }
+    h
+}
+
+/// Put recovered tabs into `s` as unsaved tabs, replacing clean copies of the same file.
+fn apply_recovered(mut s: State, entries: Vec<Recovered>) -> u64 needs { std.sys.Fs } {
+    let count: u64 = 0
+    let k: u64 = 0
+    while k < entries.len() {
+        let whole = entries[k].path
+        let local = if whole.len() == 0u64 { copy_str("") } else { local_path(s.root, whole) }
+        let body = copy_str(entries[k].text)
+        let at = std.num.min(entries[k].caret, body.len())
+        while at > 0u64 && at < body.len() && is_cont(body.byte(at)) { at -= 1u64 }
+        let where = s.docs.len()
+        let j: u64 = 0
+        while j < s.docs.len() {
+            if !is_img_doc(s.docs[j]) && s.docs[j].path == local && (local.len() > 0u64 || s.docs[j].blank) {
+                where = j
+                break
+            }
+            j += 1u64
+        }
+        if where == s.docs.len() {
+            s.docs.push(new_doc(local, body))
+        } else {
+            s.docs[where] = new_doc(local, body)
+        }
+        s.docs[where].unopened = copy_str("")
+        s.docs[where].blank = false
+        s.docs[where].dirty = true
+        // A name unlike the saved one, so undo/settle cannot call the recovered text clean.
+        s.docs[where].ids = 2u64
+        s.docs[where].base = 2u64
+        s.docs[where].saved = 1u64
+        s.docs[where].caret = at
+        s.docs[where].anchor = at
+        if local.len() > 0u64 {
+            s.docs[where].stamp = stamp_of(local)
+            read_rules(mut s, where)
+        } else {
+            fit_indent(mut s.docs[where], s.settings)
+        }
+        count += 1u64
+        k += 1u64
+    }
+    count
+}
+
+/// Bring back last run's unsaved tabs, if it did not exit cleanly. Returns how many came back.
+fn restore_recovery(mut s: State) -> u64 needs { std.sys.Fs, std.sys.Env } {
+    let entries: Vec<Recovered> = []
+    read_recovery_file(recovery_file(), mut entries)
+    if entries.is_empty() { return 0u64 }
+    apply_recovered(mut s, entries)
+}

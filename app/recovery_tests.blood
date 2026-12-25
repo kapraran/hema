@@ -1,0 +1,69 @@
+namespace hema
+
+test "recovery snapshots dirty tabs and brings them back dirty" {
+    provide { std.sys.Host } { recovery_round_trip()? }
+}
+
+fn recovery_round_trip() needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let dir = std.r#test.TempDir.with_prefix("hema-recovery")?
+    defer std.r#test.TempDir.close(move dir) catch {
+        std.sys.IoError { .. } => {}
+    }
+    let s = new_state()
+    s.root = copy_str("C:/work")
+    show_doc(mut s, "a.txt", "disk\n")
+    update(mut s, .Typed("mine "))
+    show_doc(mut s, "clean.txt", "clean\n")
+    press(mut s, 110u32)
+    update(mut s, .Typed("scratch"))
+    assert recovery_signature(s) != 0u64
+
+    let path = slashes("${dir.path()}/recovery.dat")
+    assert write_recovery_file(path, recovery_text(s))
+    let entries: Vec<Recovered> = []
+    read_recovery_file(path, mut entries)
+    assert entries.len() == 2u64
+
+    let s2 = new_state()
+    s2.root = copy_str("C:/work")
+    // A clean copy of a.txt from the session is replaced by the snapshot.
+    show_doc(mut s2, "a.txt", "disk\n")
+    assert !s2.docs[0u64].dirty
+    assert apply_recovered(mut s2, entries) == 2u64
+    assert s2.docs[0u64].path == "a.txt" && s2.docs[0u64].dirty
+    assert s2.docs[0u64].text == "mine disk\n"
+    assert s2.docs[1u64].path == "" && s2.docs[1u64].dirty
+    assert s2.docs[1u64].text == "scratch"
+
+    // Saving the last unsaved tab drops the signature to zero.
+    mark_saved(mut s2.docs[0u64])
+    assert recovery_signature(s2) != 0u64
+    mark_saved(mut s2.docs[1u64])
+    assert recovery_signature(s2) == 0u64
+    assert recovery_text(s2).len() == RECOVERY_MAGIC.len()
+}
+
+test "recovery ignores a damaged snapshot instead of restoring garbage" {
+    let entries: Vec<Recovered> = []
+    parse_recovery("not a snapshot", mut entries)
+    assert entries.is_empty()
+    parse_recovery("hema-recovery 1\nR 5 3 10\nab", mut entries)
+    assert entries.is_empty()
+}
+
+test "atomic save replaces the file and leaves nothing behind" {
+    provide { std.sys.Host } { atomic_round_trip()? }
+}
+
+fn atomic_round_trip() needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let dir = std.r#test.TempDir.with_prefix("hema-atomic")?
+    defer std.r#test.TempDir.close(move dir) catch {
+        std.sys.IoError { .. } => {}
+    }
+    let path = slashes("${dir.path()}/a.txt")
+    std.sys.write_text(path, "old\n")?
+    assert write_file_atomic(path, "new\n")
+    assert std.sys.Fs.read_text(path)? == "new\n"
+    let names = std.sys.Fs.list(slashes("${dir.path()}"))?
+    assert names.len() == 1u64
+}

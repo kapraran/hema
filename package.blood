@@ -8,7 +8,7 @@ Package {
             "FindFirstChangeNotificationW", "FindNextChangeNotification", "FindCloseChangeNotification"
             "ShellExecuteW", "GetAsyncKeyState", "GetCursorPos", "ScreenToClient", "GetClientRect"
             "GetForegroundWindow", "GetSystemMetrics", "GetModuleHandleW", "LoadImageW", "SendMessageW"
-            "MoveFileExW", "DeleteFileW", "RemoveDirectoryW"
+            "MoveFileExW", "lstrcpyW", "SHFileOperationW"
         ]
         windows: Link { libs: ["shell32", "user32"] }
     }

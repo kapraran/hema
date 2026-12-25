@@ -44,7 +44,7 @@ const MAP_ROW: f32 = 3.0
 /// `State.armed` when the thing waiting for a second press is quitting.
 const ARMED_QUIT: u64 = 18446744073709551615
 
-@derive(Copy, Eq) pub enum Mode { Edit, Goto, Find, Command, Replace, ReplaceWith, Search, SearchReplace, SearchReplaceWith, Symbol, Browse, Recent, Input }
+@derive(Copy, Eq) pub enum Mode { Edit, Goto, Find, Command, Replace, ReplaceWith, Search, SearchReplace, SearchReplaceWith, ConfirmReplace, Symbol, Browse, Recent, Input }
 
 @derive(Copy, Eq) pub enum InputKind { NewFile, NewFolder, Rename, Delete }
 

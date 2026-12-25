@@ -77,25 +77,6 @@ fn sync_deleted_tabs(mut s: State, rel: str, is_dir: bool) {
     }
 }
 
-fn delete_tree_win(path: str) -> bool needs { std.sys.Fs, Win32 } {
-    try {
-        let st = std.sys.Fs.lstat(path)?
-        if st.kind is std.sys.FileKind.Dir {
-            let entries = std.sys.Fs.list(path)?
-            for e in entries {
-                let child = join_rel(path, e.name)
-                if !delete_tree_win(child) { return false }
-            }
-            let wide = std.sys.utf8_to_utf16_nul(path.replace("/", "\\"))
-            return Win32.remove_dir(wide[..]) != 0i32
-        }
-        let wide = std.sys.utf8_to_utf16_nul(path.replace("/", "\\"))
-        Win32.delete_file(wide[..]) != 0i32
-    } catch {
-        std.sys.IoError { .. } => false
-    }
-}
-
 fn entry_exists(path: str) -> bool needs { std.sys.Fs } {
     try {
         std.sys.Fs.exists(path)?
@@ -183,13 +164,14 @@ fn rename_entry_op(mut s: State, old_rel: str, raw_name: str) needs { std.sys.Fs
 fn delete_entry_op(mut s: State, rel: str) needs { std.sys.Fs, Win32 } {
     if rel.len() == 0u64 { return }
     let is_dir = target_is_dir(s, rel)
-    if !delete_tree_win(rel) {
+    let whole = full_path(s.root, rel)
+    if !recycle_path(whole) {
         s.note = "could not delete ${rel}"
         return
     }
     sync_deleted_tabs(mut s, rel, is_dir)
     let _ = refresh_tree(mut s)
-    s.note = "deleted ${rel}"
+    s.note = "moved ${rel} to Recycle Bin"
 }
 
 fn open_input(mut s: State, kind: InputKind, target: str) {

@@ -81,7 +81,7 @@ fn lists(m: Mode) -> bool { m == .Goto || m == .Command || m == .Symbol || m == 
 
 /// Rows the open palette lists.
 fn pal_rows(s: State) -> u64 {
-    if !lists(s.mode) && s.mode != .Search && s.mode != .SearchReplaceWith { return 0u64 }
+    if !lists(s.mode) && s.mode != .Search && s.mode != .SearchReplaceWith && s.mode != .ConfirmReplace { return 0u64 }
     if s.mode == .Goto && s.query.len() > 0u64 && s.query.byte(0u64) == ':' { return 0u64 }
     std.num.min(s.hits.len(), pal_fit(s))
 }

@@ -167,6 +167,31 @@ test "every palette command and menu entry has a name" {
     }
 }
 
+test "replace in files asks for confirmation before touching disk" {
+    let s = new_state()
+    show_doc(mut s, "a.go", "foo\n")
+    s.mode = .SearchReplaceWith
+    s.needle = copy_str("foo")
+    s.query = copy_str("bar")
+    s.found.push(Found { path: "a.go", line: 0u64, label: "a.go:1: foo" })
+    submit(mut s)
+    assert s.mode == .ConfirmReplace && s.request == .Nothing
+    // Typing and backspace leave the confirmation alone.
+    update(mut s, .Typed("x"))
+    update(mut s, .Key(ui.KeyIn.Backspace, ui.Mods {}))
+    assert s.mode == .ConfirmReplace && s.query == "bar"
+    update(mut s, .Key(ui.KeyIn.Enter, ui.Mods {}))
+    assert s.mode == .Edit && s.request == .ReplaceFiles
+
+    // Escape cancels without asking for the replace.
+    s.mode = .SearchReplaceWith
+    s.request = .Nothing
+    update(mut s, .Key(ui.KeyIn.Enter, ui.Mods { cmd: true }))
+    assert s.mode == .ConfirmReplace && s.request == .Nothing
+    update(mut s, .Key(ui.KeyIn.Escape, ui.Mods {}))
+    assert s.mode == .Edit && s.request == .Nothing
+}
+
 test "tabs open, switch and close" {
     let s = new_state()
     show_doc(mut s, "a.go", "a")

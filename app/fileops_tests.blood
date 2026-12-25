@@ -72,6 +72,22 @@ test "sync_renamed_tabs and sync_deleted_tabs update matching tabs" {
     assert(!s.docs[3u64].gone)
 }
 
+test "sidebar delete moves the entry to the Recycle Bin" {
+    provide { std.sys.Host, Win32 } { recycle_round_trip()? }
+}
+
+fn recycle_round_trip() needs { std.sys.Env, std.sys.Fs, Win32 } fails { std.sys.IoError, std.Malformed } {
+    let dir = std.r#test.TempDir.with_prefix("hema-bin")?
+    defer std.r#test.TempDir.close(move dir) catch {
+        std.sys.IoError { .. } => {}
+    }
+    let path = slashes("${dir.path()}/bye.txt")
+    std.sys.write_text(path, "bye\n")?
+    let abs = path.replace("/", "\\")
+    assert recycle_path(abs)
+    assert !std.sys.Fs.exists(path)?
+}
+
 test "sidebar right-click empty area opens SideRoot menu" {
     let s = new_state()
     s.side = true

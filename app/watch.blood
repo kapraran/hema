@@ -19,8 +19,48 @@ extern service Win32 {
     fn load_image(module: u64, id: u64, kind: u32, w: i32, h: i32, flags: u32) -> u64 = "LoadImageW"
     fn send(window: u64, msg: u32, w: u64, l: u64) -> i64 = "SendMessageW"
     fn move_file(@ptr from: [u16], @ptr to: [u16], flags: u32) -> i32 = "MoveFileExW"
-    fn delete_file(@ptr path: [u16]) -> i32 = "DeleteFileW"
-    fn remove_dir(@ptr path: [u16]) -> i32 = "RemoveDirectoryW"
+    fn lstrcpy_w(@ptr to: [u16], @ptr from: [u16]) -> std.ffi.Ptr<u16> = "lstrcpyW"
+    fn sh_file_operation(mut op: ShFileOp) -> i32 = "SHFileOperationW"
+}
+
+/// SHFILEOPSTRUCTW, as Windows lays it out on x64.
+@repr(C)
+struct ShFileOp {
+    hwnd: u64
+    w_func: u32
+    p_from: u64
+    p_to: u64
+    f_flags: u16
+    f_any_aborted: u32
+    h_name_mappings: u64
+    lpsz_progress: u64
+}
+
+/// FO_DELETE with FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI |
+/// FOF_WANTNUKEWARNING, so a volume without a Recycle Bin warns instead of deleting silently.
+const RECYCLE_FLAGS: u16 = 0x4454u16
+/// Longest wide path kept on the stack, including both NULs.
+const RECYCLE_WIDE_MAX: u64 = 520
+
+/// Move the file or folder at `path` to the Recycle Bin without a dialog. False when Windows
+/// refuses or the path is longer than the shell accepts (the entry is then left alone).
+fn recycle_path(path: str) -> bool needs { Win32 } {
+    let wide = std.sys.utf8_to_utf16_nul(path)
+    // One spare zero after the copied terminator makes the double NUL the shell wants.
+    if wide.len() >= RECYCLE_WIDE_MAX { return false }
+    let buf: [u16; 520] = [0u16; 520]
+    let ptr = Win32.lstrcpy_w(buf[..], wide[..])
+    let op = ShFileOp {
+        hwnd: 0u64
+        w_func: 3u32
+        p_from: std.ffi.Ptr.raw(ptr)
+        p_to: 0u64
+        f_flags: RECYCLE_FLAGS
+        f_any_aborted: 0u32
+        h_name_mappings: 0u64
+        lpsz_progress: 0u64
+    }
+    Win32.sh_file_operation(mut op) == 0i32
 }
 
 /// Where the right button was just pressed, in window points. Blood's Windows shell passes

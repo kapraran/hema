@@ -116,6 +116,11 @@ Every file is `namespace hema`; folders are only for people. `*_tests.blood` sit
 
 - Unsaved work is never dropped on one press. `State.armed` names what was warned about (a tab, or quitting); typing,
   any chord other than close/quit, and clicking elsewhere withdraw it. The window's X goes through `sh.on_close`.
+- Saves are atomic (`write_file_atomic`, temp + durable rename), never a truncating write. Dirty tabs are snapshotted
+  to `%LOCALAPPDATA%/hema/recovery.dat` after a 1.5 s typing pause (`app/recovery.blood`, driven from `main`'s loop so
+  no redraw happens) and restored as dirty tabs on an unclean next launch; clean exits remove the snapshot.
+- Sidebar Delete goes through the Recycle Bin (`SHFileOperationW`, undo allowed); Replace in Files shows hit/file
+  counts in `.ConfirmReplace` mode and only writes on the second Enter.
 - The user's settings are `%USERPROFILE%\.hema.json`: JSON with comments and trailing commas (`plain_json` blanks them,
   keeping offsets). Keys are flat and dotted: `ui.` is the window around the text, `editor.` the text itself. No VS Code
   names like `workbench` (the user's rule). Choosing a theme rewrites only that value; the rest of the file is the

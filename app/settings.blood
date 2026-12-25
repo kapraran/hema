@@ -395,7 +395,7 @@ fn save_dirty_settings(mut s: State) needs { std.sys.Fs, std.sys.Env } {
             cur
         }
         if text.len() == 0u64 { s.note = copy_str("settings not saved: .hema.json has a mistake in it"); return }
-        std.sys.write_text(path, text)?
+        if !write_file_atomic(path, text) { s.note = copy_str("could not save .hema.json"); return }
         if (mask & DIRTY_THEME) != 0u64 { s.settings.theme = copy_str(theme_name(s.kept)) }
         if (mask & DIRTY_FONT_SIZE) != 0u64 { s.settings.font_size = s.size }
         if (mask & DIRTY_WORD_WRAP) != 0u64 { s.settings.word_wrap = s.wrap }
@@ -411,8 +411,9 @@ fn save_dirty_settings(mut s: State) needs { std.sys.Fs, std.sys.Env } {
 fn open_settings(mut s: State) needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
     let path = settings_file()
     if stamp_of(path) == (Stamp {}) {
-        try { std.sys.write_text(path, settings_text(s))? } catch {
-            std.sys.IoError { .. } => { s.note = copy_str("could not create .hema.json"); return }
+        if !write_file_atomic(path, settings_text(s)) {
+            s.note = copy_str("could not create .hema.json")
+            return
         }
     }
     open_path(mut s, path)

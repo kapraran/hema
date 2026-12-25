@@ -51,12 +51,8 @@ fn save_session(mut s: State) needs { std.sys.Fs } {
             std.Malformed { .. } => {}
         }
     }
-    try {
-        std.sys.write_text(SESSION, text)?
-    } catch {
-        // The window is already gone: all that is lost is which tabs to reopen.
-        std.sys.IoError { .. } => return
-    }
+    // The window is already gone: all that is lost is which tabs to reopen.
+    let _ = write_file_atomic(SESSION, text)
 }
 
 /// Reopen last time's tabs, carets where they were. Missing files are skipped.

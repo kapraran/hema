@@ -96,7 +96,8 @@ fn invitation(m: Mode) -> str {
         .ReplaceWith => "Replacement"
         .Search => "Text to find in files"
         .SearchReplace => "Text to replace in files"
-        .SearchReplaceWith => "Replacement (Enter to apply all)"
+        .SearchReplaceWith => "Replacement (Enter to review)"
+        .ConfirmReplace => ""
         .Browse | .Edit => ""
     }
 }
@@ -113,7 +114,11 @@ fn verdict(s: State) -> str {
         }
     }
     if s.mode == .SearchReplaceWith {
-        return if s.found.is_empty() { copy_str("No matches") } else { "${s.found.len()} hits · Enter replaces" }
+        return if s.found.is_empty() { copy_str("No matches") } else { "${s.found.len()} hits · Enter reviews" }
+    }
+    if s.mode == .ConfirmReplace {
+        let files = found_file_count(s)
+        return if files == 1u64 { "${s.found.len()} hits in 1 file" } else { "${s.found.len()} hits in ${files} files" }
     }
     if s.query.len() == 0u64 { return copy_str("") }
     if s.mode == .Find {
@@ -154,7 +159,7 @@ fn paint_prompt(mut v: ui.View<Msg>, s: State) {
     // The folder, or the text being replaced, stays in sight ahead of what is typed.
     let lead = if s.mode == .Browse { browse_label(s) }
         else if s.mode == .Input { input_lead(s) }
-        else if s.mode == .ReplaceWith || s.mode == .SearchReplaceWith { "${short(s.needle)}  →  " }
+        else if s.mode == .ReplaceWith || s.mode == .SearchReplaceWith || s.mode == .ConfirmReplace { "${short(s.needle)}  →  " }
         else { copy_str("") }
     if lead.len() > 0u64 {
         let lead_max = std.f32.max(wide * 0.48, 80.0)
@@ -195,7 +200,7 @@ fn paint_prompt(mut v: ui.View<Msg>, s: State) {
             }
             .Command => paint_command(mut v, s, hit, y, wide)
             .Symbol => paint_choice(mut v, s, s.symbols[hit].label, y, wide - 36.0, 0u64)
-            .Search | .SearchReplaceWith => paint_choice(mut v, s, s.found[hit].label, y, wide - 36.0, s.found[hit].path.len())
+            .Search | .SearchReplaceWith | .ConfirmReplace => paint_choice(mut v, s, s.found[hit].label, y, wide - 36.0, s.found[hit].path.len())
             _ => paint_choice(mut v, s, s.index[hit], y, wide - 36.0, dir_len(s.index[hit]))
         }
         k += 1u64

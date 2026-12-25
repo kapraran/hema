@@ -426,13 +426,9 @@ fn execute_patches_ex(patches: Vec<FilePatch>, dry_run: bool, show_diff: bool) -
     if !dry_run {
         let k: u64 = 0
         while k < staged_paths.len() {
-            try {
-                std.sys.write_text(staged_paths[k], staged_texts[k])?
-            } catch {
-                std.sys.IoError { .. } => {
-                    std.sys.Stdio.eprintln("edit: write failed for ${staged_paths[k]}")
-                    return 1u8
-                }
+            if !write_file_atomic(staged_paths[k], staged_texts[k]) {
+                std.sys.Stdio.eprintln("edit: write failed for ${staged_paths[k]}")
+                return 1u8
             }
             k += 1u64
         }

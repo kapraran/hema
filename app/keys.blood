@@ -219,9 +219,10 @@ fn key_press(mut s: State, key: ui.KeyIn, mods: ui.Mods) {
     if s.mode == .Edit && mods.opt && !mods.cmd && !mods.shift && key is .Right { nav_forward(mut s); return }
     if s.mode == .Find && mods.shift && key is .Enter { find_step(mut s, true); return }
     if (s.mode == .ReplaceWith || s.mode == .SearchReplaceWith) && mods.cmd && key is .Enter {
-        if s.mode == .SearchReplaceWith { s.request = .ReplaceFiles } else { replace_rest(mut s) }
+        if s.mode == .SearchReplaceWith { ask_replace_files(mut s) } else { replace_rest(mut s) }
         return
     }
+    if s.mode == .ConfirmReplace && mods.cmd && key is .Enter { confirm_replace_files(mut s); return }
     if mods.opt && !mods.cmd && is_find_mode(s.mode) && key is .Char { ch } {
         let lc = if ch >= 65u32 && ch <= 90u32 { ch + 32u32 } else { ch }
         if lc == 99u32 { toggle_flag(mut s, 0u64); return }

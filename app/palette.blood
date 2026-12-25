@@ -167,6 +167,7 @@ fn ranked(name: str, q: str, pass: u64) -> bool {
 
 /// Text for the prompt box. It takes the place of what the box was opened with.
 fn type_query(mut s: State, t: str) {
+    if s.mode == .ConfirmReplace { return }
     if s.seeded { s.query = copy_str("") }
     s.query.push(t)
     typed_query(mut s)
@@ -585,8 +586,42 @@ fn parse_line(q: str) -> u64 {
     n
 }
 
+/// How many files the hits in `found` span.
+fn found_file_count(s: State) -> u64 {
+    let n: u64 = 0
+    let k: u64 = 0
+    while k < s.found.len() {
+        let p = s.found[k].path
+        let seen = false
+        let j: u64 = 0
+        while j < k {
+            if s.found[j].path == p { seen = true; break }
+            j += 1u64
+        }
+        if !seen { n += 1u64 }
+        k += 1u64
+    }
+    n
+}
+
+/// A replace in files asks once more, with the hit and file count on screen.
+fn ask_replace_files(mut s: State) {
+    if s.found.is_empty() {
+        s.note = copy_str("no matches to replace")
+        return
+    }
+    s.mode = .ConfirmReplace
+    s.note = copy_str("Enter to replace all, Esc to cancel")
+}
+
+fn confirm_replace_files(mut s: State) {
+    s.mode = .Edit
+    s.request = .ReplaceFiles
+}
+
 fn submit(mut s: State) {
     let i = s.cur
+    if s.mode == .ConfirmReplace { confirm_replace_files(mut s); return }
     if s.mode == .Find { find_step(mut s, false); return }
     if s.mode == .Browse { browse_submit(mut s); return }
     if s.mode == .Input {
@@ -640,7 +675,7 @@ fn submit(mut s: State) {
         return
     }
     if s.mode == .SearchReplaceWith {
-        s.request = .ReplaceFiles
+        ask_replace_files(mut s)
         return
     }
     if s.mode == .Search {
@@ -670,6 +705,11 @@ fn submit(mut s: State) {
 }
 
 fn prompt_key(mut s: State, key: ui.KeyIn) {
+    if s.mode == .ConfirmReplace {
+        if key is .Escape { close_palette(mut s) }
+        else if key is .Enter { confirm_replace_files(mut s) }
+        return
+    }
     match key {
         .Escape => close_palette(mut s)
         .Enter => submit(mut s)

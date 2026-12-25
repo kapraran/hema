@@ -18,13 +18,13 @@ Zero Electron, zero LSPs, ~54 MB RAM. Named after Greek *αίμα* (*aíma*, blo
 
 - **Split panes & tabs**: up to 3 side-by-side panes, each with its own scrolling tab bar, preview tabs, tab reorder / move-to-pane, and reopen closed tab (`Ctrl+Shift+T`)
 - **Fast navigation**: Goto Anything (`.gitignore`-aware ranked fuzzy search), Goto Symbol (`Ctrl+R`), Open Recent (`Ctrl+Shift+R`), status-bar breadcrumbs (`path › symbol`), zero-LSP Jump to Definition (`F12`, `Ctrl+click`), nav history (`Alt+Left` / `Alt+Right`), and command palette (`Ctrl+Shift+P`)
-- **Sidebar & workspace**: folder tree with per-type icons, live watch, right-click New File, New Folder, Rename, Delete, Copy Path, and Copy Relative Path, with open tabs kept in sync
+- **Sidebar & workspace**: folder tree with per-type icons, live watch, right-click New File, New Folder, Rename, Delete to the Recycle Bin, Copy Path, and Copy Relative Path, with open tabs kept in sync
 - **Editing**: multiple cursors (`Ctrl+D`, `Alt+F3` select all, `Alt+drag` box selection), code folding with gutter arrows (braces, indentation, Markdown headings), indent guides, join lines, auto-pairs, and bracket matching
-- **Search & replace**: regex (`Alt+R`), whole word (`Alt+W`), exact case (`Alt+C`), in-selection (`Alt+L`), find in files, and replace in files (`Ctrl+Shift+H`)
+- **Search & replace**: regex (`Alt+R`), whole word (`Alt+W`), exact case (`Alt+C`), in-selection (`Alt+L`), find in files, and replace in files (`Ctrl+Shift+H`, confirmed with match and file counts before writing)
 - **Git**: current branch in the status bar, live diff gutter markers (added / modified / deleted), and hunk navigation (`Alt+F5`)
 - **35 languages, no LSP**: Blood, Rust, Go, JS/TS/JSX/TSX, Python, C/C++, Java, C#, Swift, Kotlin, Zig, Dart, PHP, Ruby, Lua, Shell, PowerShell, Batch, SQL, GraphQL, Protobuf, HTML/XML/SVG/Vue/Svelte/Astro, CSS/SCSS/Less, JSON/JSONC, YAML/TOML/INI, Markdown, Diff, Dockerfile, Makefile, CMake, and Terraform/HCL
 - **Built-in viewers**: Markdown preview that wraps to the pane (`Ctrl+Shift+M`), CSV/TSV table with a pinned header, images (PNG, JPEG, GIF, WebP, BMP, QOI, PPM) with zoom and live reload, and a hex view of a binary file's first 256 KB
-- **Safe file handling**: open files follow changes on disk without ever overwriting unsaved edits; binary, oversized (>64 MB), or unreadable files open a clean placeholder tab with Open / Open With / Reveal in Explorer actions
+- **Safe file handling**: atomic saves (temp file + rename), crash recovery that brings back unsaved tabs after an unclean exit, open files follow changes on disk without ever overwriting unsaved edits, and binary, oversized (>64 MB), or unreadable files open a clean placeholder tab with Open / Open With / Reveal in Explorer actions
 - **Look & config**: 16 colour schemes, minimap with caret & match markers, `.editorconfig` support, and JSONC settings (`%USERPROFILE%\.hema.json`) that auto-persist live toggles
 
 ## Agent CLI (`hema`)

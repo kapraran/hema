@@ -53,6 +53,11 @@ pub fn main() -> u8 {
         r.set_idle_wait_ms(250u64)
         let clock = std.time.Timer.start()
         let checked: u64 = 0
+        // Snapshot unsaved tabs once typing has rested. The restored snapshot counts as saved
+        // for this run until an edit changes the signature.
+        let snapshot_sig = recovery_signature(state)
+        let recover_sig = snapshot_sig
+        let recover_at: u64 = 0
         while r.next(
             mut state,
             |s, mut sh| {
@@ -85,8 +90,25 @@ pub fn main() -> u8 {
                     let _ = r.send(mut state, ui.app.MAIN, .DiskChanged, |mut s, move msg, mut cmds| { update(mut s, move msg); perform(mut s, mut cmds, host) })
                 }
             }
+            if inited {
+                let sig = recovery_signature(state)
+                if sig != recover_sig {
+                    recover_sig = sig
+                    recover_at = now
+                }
+                if sig == 0u64 {
+                    if snapshot_sig != 0u64 {
+                        remove_recovery()
+                        snapshot_sig = 0u64
+                    }
+                } else if sig != snapshot_sig && now - recover_at >= RECOVERY_PAUSE_NS {
+                    if save_recovery(state) { snapshot_sig = sig }
+                }
+            }
         }
-        // The window is closed: remember the tabs for next time.
+        // The window is closed: unsaved work was discarded on purpose, so drop the snapshot.
+        remove_recovery()
+        // Remember the tabs for next time.
         if state.settings.restore_session { save_session(mut state) }
         0u8
     }

@@ -181,6 +181,18 @@ fn index_files(mut s: State) needs { std.sys.Fs } {
     }
 }
 
+/// Replace `path` with `text` atomically: sibling temp, flush, then rename over the file.
+/// A crash or full disk leaves the old file whole. False on any I/O failure.
+fn write_file_atomic(path: str, text: str) -> bool needs { std.sys.Fs } {
+    let bytes: [u8] = text
+    try {
+        std.sys.Fs.write_durable(path, bytes, std.os.SyncMode.Stable)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+}
+
 /// Write tab `i`, whatever is on disk, tidied first the way `.editorconfig` and settings ask.
 fn write_doc(mut s: State, i: u64) needs { std.sys.Fs, std.sys.Env } {
     let r = effective_rules(s.docs[i].rules, s.settings)
@@ -188,8 +200,7 @@ fn write_doc(mut s: State, i: u64) needs { std.sys.Fs, std.sys.Env } {
         let text = tidied(s.docs[i].text, r)
         swap_text(mut s, i, text)
     }
-    try {
-        std.sys.write_text(s.docs[i].path, s.docs[i].text)?
+    if write_file_atomic(s.docs[i].path, s.docs[i].text) {
         s.docs[i].stamp = stamp_of(s.docs[i].path)
         mark_saved(mut s.docs[i])
         s.docs[i].conflict = false
@@ -198,8 +209,8 @@ fn write_doc(mut s: State, i: u64) needs { std.sys.Fs, std.sys.Env } {
         s.overwrite = 0u64
         s.note = copy_str("saved")
         config_changed(mut s, i)
-    } catch {
-        std.sys.IoError { .. } => { s.note = copy_str("save failed") }
+    } else {
+        s.note = copy_str("save failed")
     }
 }
 
@@ -286,6 +297,7 @@ fn replace_files(mut s: State) needs { std.sys.Fs, std.sys.Clock } {
     if q.len() == 0u64 { return }
     let total_hits: u64 = 0
     let total_files: u64 = 0
+    let failed: u64 = 0
     let bytes: u64 = 0
     let k: u64 = 0
     while k < s.index.len() && bytes < SEARCH_BYTES {
@@ -315,19 +327,23 @@ fn replace_files(mut s: State) needs { std.sys.Fs, std.sys.Clock } {
                 if cnt > 0u64 {
                     let r = effective_rules(rules_for(path), s.settings)
                     let final_text = if r.trim == .Yes || r.last_newline == .Yes || r.ending != .Keep { tidied(rebuilt, r) } else { move rebuilt }
-                    std.sys.write_text(path, final_text)?
-                    total_hits += cnt
-                    total_files += 1u64
+                    if write_file_atomic(path, final_text) {
+                        total_hits += cnt
+                        total_files += 1u64
+                    } else {
+                        failed += 1u64
+                    }
                 }
             } catch {
-                std.sys.IoError { .. } => {}
+                std.sys.IoError { .. } => { failed += 1u64 }
                 std.Malformed { .. } => {}
             }
         }
         k += 1u64
     }
     let ms = timer.elapsed_ns() / 1000000u64
-    s.note = "replaced ${total_hits} in ${total_files} files (${ms} ms)"
+    let bad = if failed > 0u64 { ", ${failed} failed" } else { "" }
+    s.note = "replaced ${total_hits} in ${total_files} files${bad} (${ms} ms)"
 }
 
 /// Everything the first frame shows: settings, sidebar, last tabs and the file or folder
@@ -343,6 +359,7 @@ fn load_start(mut s: State) needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.
     show_folder(mut s)
     record_recent_folder(mut s, s.root)
     if s.settings.restore_session { restore_session(mut s) }
+    let recovered = restore_recovery(mut s)
     if p.len() > 0u64 {
         open_path(mut s, p)
         let ci = s.cur
@@ -359,6 +376,10 @@ fn load_start(mut s: State) needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.
         s.goto_col = 0u64
     }
     if wrong.len() > 0u64 { s.note = move wrong }
+    else if recovered > 0u64 {
+        let what = if recovered == 1u64 { "tab" } else { "tabs" }
+        s.note = "recovered ${recovered} unsaved ${what}"
+    }
     let c = s.cur
     let lh = line_h(s)
     if !is_readonly_doc(s.docs[c]) {
