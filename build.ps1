@@ -62,8 +62,11 @@ public static class ExeIcon {
     }
 }
 '@
-[ExeIcon]::Set($exe, (Join-Path $PSScriptRoot 'assets\hema.ico'))
-"${Out}: icon"
+# Both files need it: typing `hema` in a terminal opens the window from hema.com.
+foreach ($f in $exe, $cliExe) {
+    [ExeIcon]::Set($f, (Join-Path $PSScriptRoot 'assets\hema.ico'))
+    "$(Split-Path -Leaf $f): icon"
+}
 
 function Invoke-Sign([string[]]$Files) {
     if (-not $Sign) { return }

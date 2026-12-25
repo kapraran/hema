@@ -35,6 +35,8 @@ VIAddVersionKey "ProductVersion" "${HEMA_VERSION}"
 VIAddVersionKey "LegalCopyright" "MIT"
 VIAddVersionKey "CompanyName" "Hema"
 
+!define MUI_ICON "${HEMA_SOURCE}\assets\hema.ico"
+!define MUI_UNICON "${HEMA_SOURCE}\assets\hema.ico"
 !define MUI_ABORTWARNING
 !define MUI_FINISHPAGE_RUN "$INSTDIR\hema.exe"
 !insertmacro MUI_PAGE_WELCOME
