@@ -6,9 +6,51 @@ namespace aima
 fn cursor_for(z: Zone) -> ui.PointerCursor {
     match z {
         .Code => ui.PointerCursor.Text
-        .Tab(_) | .Side(_) | .Row => ui.PointerCursor.Pointer
+        .Tab(_) | .Side(_) | .Row | .Title(_) => ui.PointerCursor.Pointer
         .Nowhere | .Map | .Panel => ui.PointerCursor.Default
     }
+}
+
+/// The text offset at a clicked (line slot, column).
+fn point(s: State, l: u64, col: u64) -> u64 {
+    let i = s.cur
+    let at = if s.wrap { unwrap(s, l, col) } else { Sel { anchor: l, caret: col } }
+    offset_at(s.docs[i], std.num.min(at.anchor, s.docs[i].lines.len() - 1u64), at.caret)
+}
+
+/// Open the menu for whatever is under `(x, y)`: a tab, a sidebar row or the text.
+fn right_click(mut s: State, x: f32, y: f32) {
+    let top = MENU_H + TAB_H
+    if y < MENU_H || y >= top + code_h(s) { close_menu(mut s); return }
+    s.refocus = true
+    close_palette(mut s)
+    let i = s.cur
+    if y < top {
+        let t = (x / std.f32.min(TAB_W, s.w / s.docs.len().to_f32())).to_u64()
+        if t < s.docs.len() && !s.docs[t].blank {
+            s.cur = t
+            open_menu(mut s, .TabTitle, x, top - 6.0)
+        } else { close_menu(mut s) }
+    } else if x < side_w(s) {
+        let inside = y - top - SIDE_HEAD
+        let row = (std.f32.max(inside + s.side_top, 0.0) / SIDE_ROW).to_u64()
+        if inside >= 0.0 && row < s.tree.len() {
+            open_menu(mut s, if s.tree[row].dir { .SideFolder } else { .SideFile }, x, y)
+            s.target = copy_str(s.tree[row].path)
+        } else { close_menu(mut s) }
+    } else if x < side_w(s) + code_w(s) {
+        open_menu(mut s, .Text, x, y)
+        // Outside the selection, the click also moves the caret there. The column is
+        // estimated from the mono face's width: only drawing can measure it.
+        let line = (std.f32.max(y - top + s.docs[i].top, 0.0) / line_h(s)).to_u64()
+        let col = (std.f32.max(x - side_w(s) - gutter(s), 0.0) / (s.size * 0.586) + 0.5).to_u64() + s.docs[i].left
+        let p = point(s, line, col)
+        if p < sel_from(s.docs[i]) || p >= sel_to(s.docs[i]) {
+            s.docs[i].extra.clear()
+            s.docs[i].caret = p
+            s.docs[i].anchor = p
+        }
+    } else { close_menu(mut s) }
 }
 
 pub fn update(mut s: State, move msg: Msg) {
@@ -17,6 +59,7 @@ pub fn update(mut s: State, move msg: Msg) {
         .Init => s.request = .Start
         .Window(w, h) => { s.w = w; s.h = h }
         .Typed(t) => {
+            close_menu(mut s)
             if s.mode != .Edit { s.query.push(t); typed_query(mut s) }
             else { s.armed = 0u64; typed(mut s.docs[i], t); reveal(mut s) }
         }
@@ -28,26 +71,27 @@ pub fn update(mut s: State, move msg: Msg) {
             close_palette(mut s)
             s.armed = 0u64
             s.dragging = true
+            s.refocus = true
             s.docs[i].extra.clear()
-            if s.wrap { let w = unwrap(s, l, col); l = w.anchor; col = w.caret }
-            let line = std.num.min(l, s.docs[i].lines.len() - 1u64)
-            let p = offset_at(s.docs[i], line, col)
+            let p = point(s, l, col)
             s.docs[i].caret = p
             if !shift { s.docs[i].anchor = p }
             if clicks == 2u32 { select_word(mut s.docs[i]) }
             if clicks > 2u32 { select_line(mut s.docs[i]) }
         }
         .Drag(l, col) => {
-            if s.wrap { let w = unwrap(s, l, col); l = w.anchor; col = w.caret }
-            let line = std.num.min(l, s.docs[i].lines.len() - 1u64)
-            let p = offset_at(s.docs[i], line, col)
+            let p = point(s, l, col)
             s.docs[i].caret = p
             reveal(mut s)
         }
         .Release => { s.dragging = false; s.map_grab = false }
-        .Tab(t) => { if t < s.docs.len() { close_palette(mut s); s.armed = 0u64; s.cur = t } }
-        .CloseTab(t) => { close_palette(mut s); close_tab(mut s, t) }
+        .Tab(t) => {
+            s.refocus = true
+            if t < s.docs.len() { close_palette(mut s); s.armed = 0u64; s.cur = t }
+        }
+        .CloseTab(t) => { s.refocus = true; close_palette(mut s); close_tab(mut s, t) }
         .Side(row) => {
+            s.refocus = true
             if row < s.tree.len() {
                 close_palette(mut s)
                 s.armed = 0u64
@@ -85,6 +129,18 @@ pub fn update(mut s: State, move msg: Msg) {
         .PalWheel(down) => { let k: ui.KeyIn = if down { .Down } else { .Up }; prompt_key(mut s, k) }
         .Over(zone) => { s.zone = zone; s.pointer = cursor_for(zone) }
         .CloseWindow => request_quit(mut s)
+        .ShowMenu(m) => {
+            s.refocus = true
+            match m {
+                .Closed => close_menu(mut s)
+                .Bar(k) => open_bar(mut s, k)
+                _ => {}
+            }
+        }
+        .MenuHot(k) => s.menu_hot = k
+        .MenuPick(k) => { s.refocus = true; pick_entry(mut s, k) }
+        .RightClick(x, y) => right_click(mut s, x, y)
+        .DiskChanged => s.request = .Sync
     }
     let c = s.cur
     let lh = line_h(s)

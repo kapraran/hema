@@ -1,0 +1,208 @@
+namespace aima
+
+// The top menu bar and the right-click menus: what they list and where they sit. Update and
+// paint share the geometry.
+
+const MENU_H: f32 = 26.0
+const MENU_W: f32 = 290.0
+const MENU_ROW: f32 = 26.0
+const MENU_GAP: f32 = 9.0
+const MENU_PAD: f32 = 5.0
+const MENU_TITLES: u64 = 5
+
+/// A separator line.
+const SEP: u64 = 9999
+/// Entries that only the sidebar's menu has.
+const SIDE_OPEN: u64 = 1000
+const SIDE_OPEN_FOLDER: u64 = 1001
+const NONE: u64 = 18446744073709551615
+
+/// Which menu is open.
+@derive(Copy, Eq) pub enum Menu {
+    Closed
+    Bar(u64)
+    Text
+    TabTitle
+    SideFile
+    SideFolder
+}
+
+fn title(k: u64) -> str {
+    match k {
+        0u64 => "File"
+        1u64 => "Edit"
+        2u64 => "Selection"
+        3u64 => "Find"
+        _ => "View"
+    }
+}
+
+fn title_w(k: u64) -> f32 { if k == 2u64 { 82.0 } else { 50.0 } }
+
+fn title_x(k: u64) -> f32 {
+    let x: f32 = 6.0
+    let j: u64 = 0
+    while j < k { x += title_w(j); j += 1u64 }
+    x
+}
+
+/// The bar title under `x`, or `NONE`.
+fn title_at(x: f32) -> u64 {
+    let k: u64 = 0
+    while k < MENU_TITLES {
+        if x >= title_x(k) && x < title_x(k) + title_w(k) { return k }
+        k += 1u64
+    }
+    NONE
+}
+
+fn menu_items(m: Menu) -> Vec<u64> {
+    match m {
+        .Closed => []
+        .Bar(k) => match k {
+            0u64 => [29u64, 30u64, SEP, 1u64, 2u64, 21u64, 31u64, SEP, 32u64, 33u64, SEP, 3u64, 35u64, SEP, 7u64]
+            1u64 => [8u64, 9u64, SEP, 10u64, 11u64, 12u64, SEP, 23u64, 24u64, 25u64, 26u64]
+            2u64 => [13u64, 14u64, 15u64, 27u64]
+            3u64 => [6u64, 20u64, 22u64, SEP, 4u64, 5u64, 28u64]
+            _ => [36u64, SEP, 0u64, 19u64, SEP, 16u64, 17u64, 18u64]
+        }
+        .Text => [10u64, 11u64, 12u64, SEP, 13u64, SEP, 28u64, 23u64, SEP, 32u64, 33u64]
+        .TabTitle => [3u64, 34u64, 35u64, SEP, 33u64, 32u64, 31u64]
+        .SideFile => [SIDE_OPEN, SEP, 33u64, 32u64]
+        .SideFolder => [SIDE_OPEN_FOLDER, SEP, 33u64, 32u64]
+    }
+}
+
+/// An entry's label and the shortcut shown beside it.
+fn menu_text(id: u64) -> [str; 2] {
+    match id {
+        0u64 => ["Toggle Side Bar", "Ctrl+B"]
+        1u64 => ["New File", "Ctrl+N"]
+        2u64 => ["Save", "Ctrl+S"]
+        3u64 => ["Close File", "Ctrl+W"]
+        4u64 => ["Goto Anything", "Ctrl+P"]
+        5u64 => ["Goto Line", "Ctrl+G"]
+        6u64 => ["Find", "Ctrl+F"]
+        7u64 => ["Exit", "Ctrl+Q"]
+        8u64 => ["Undo", "Ctrl+Z"]
+        9u64 => ["Redo", "Ctrl+Y"]
+        10u64 => ["Cut", "Ctrl+X"]
+        11u64 => ["Copy", "Ctrl+C"]
+        12u64 => ["Paste", "Ctrl+V"]
+        13u64 => ["Select All", "Ctrl+A"]
+        14u64 => ["Select Word", "Ctrl+D"]
+        15u64 => ["Select Line", "Ctrl+L"]
+        16u64 => ["Zoom In", "Ctrl++"]
+        17u64 => ["Zoom Out", "Ctrl+-"]
+        18u64 => ["Reset Zoom", "Ctrl+0"]
+        19u64 => ["Toggle Word Wrap", ""]
+        20u64 => ["Replace All", "Ctrl+H"]
+        21u64 => ["Save As…", "Ctrl+Shift+S"]
+        22u64 => ["Find in Files", "Ctrl+Shift+F"]
+        23u64 => ["Toggle Comment", "Ctrl+/"]
+        24u64 => ["Duplicate Line", "Ctrl+Shift+D"]
+        25u64 => ["Move Line Up", "Ctrl+Shift+Up"]
+        26u64 => ["Move Line Down", "Ctrl+Shift+Down"]
+        27u64 => ["Add Next Occurrence", "Ctrl+D"]
+        28u64 => ["Goto Symbol", "Ctrl+R"]
+        29u64 => ["Open File…", "Ctrl+O"]
+        30u64 => ["Open Folder…", "Ctrl+Shift+O"]
+        31u64 => ["Reload from Disk", ""]
+        32u64 => ["Reveal in File Explorer", ""]
+        33u64 => ["Copy Path", ""]
+        34u64 => ["Close Other Files", ""]
+        35u64 => ["Close All Files", ""]
+        36u64 => ["Command Palette", "Ctrl+Shift+P"]
+        SIDE_OPEN => ["Open", ""]
+        SIDE_OPEN_FOLDER => ["Open as Folder", ""]
+        _ => ["", ""]
+    }
+}
+
+fn entry_h(id: u64) -> f32 { if id == SEP { MENU_GAP } else { MENU_ROW } }
+
+fn menu_height(items: Vec<u64>) -> f32 {
+    let h: f32 = MENU_PAD * 2.0
+    for id in items { h += entry_h(id) }
+    h
+}
+
+/// Top left of the open menu, kept inside the window.
+fn menu_place(s: State, items: Vec<u64>) -> [f32; 2] {
+    let x = std.f32.max(std.f32.min(s.menu_x, s.w - MENU_W - 4.0), 0.0)
+    let y = std.f32.max(std.f32.min(s.menu_y, s.h - menu_height(items) - 4.0), 0.0)
+    [x, y]
+}
+
+/// The entry of menu `m`, placed at `(left, top)`, under the point `(px, py)`, or `NONE`.
+/// Separators are not entries.
+fn entry_under(m: Menu, left: f32, top: f32, px: f32, py: f32) -> u64 {
+    let items = menu_items(m)
+    if px < left || px >= left + MENU_W { return NONE }
+    let y = top + MENU_PAD
+    let k: u64 = 0
+    while k < items.len() {
+        let h = entry_h(items[k])
+        if py >= y && py < y + h { return if items[k] == SEP { NONE } else { k } }
+        y += h
+        k += 1u64
+    }
+    NONE
+}
+
+// ---- opening, moving and running --------------------------------------------
+
+fn open_menu(mut s: State, m: Menu, x: f32, y: f32) {
+    close_palette(mut s)
+    s.menu = m
+    s.menu_x = x
+    s.menu_y = y
+    s.menu_hot = NONE
+    s.target = copy_str("")
+}
+
+fn open_bar(mut s: State, k: u64) { open_menu(mut s, .Bar(k), title_x(k), MENU_H) }
+
+fn close_menu(mut s: State) { s.menu = .Closed; s.menu_hot = NONE }
+
+/// Move the highlight, skipping separators and wrapping around.
+fn step_menu(mut s: State, down: bool) {
+    let items = menu_items(s.menu)
+    let n = items.len()
+    if n == 0u64 { return }
+    let k = if s.menu_hot < n { s.menu_hot } else if down { n - 1u64 } else { 0u64 }
+    loop {
+        k = if down { (k + 1u64) % n } else { (k + n - 1u64) % n }
+        if items[k] != SEP { break }
+    }
+    s.menu_hot = k
+}
+
+/// Run entry `k` of the open menu.
+fn pick_entry(mut s: State, k: u64) {
+    let items = menu_items(s.menu)
+    close_menu(mut s)
+    if k >= items.len() || items[k] == SEP { return }
+    let id = items[k]
+    if id == SIDE_OPEN { s.open_next = copy_str(s.target); s.request = .OpenPick }
+    else if id == SIDE_OPEN_FOLDER { s.open_next = copy_str(s.target); s.request = .SwitchFolder }
+    else { run_command(mut s, id) }
+}
+
+/// Keys while a menu is open. False lets the key carry on to the editor.
+fn menu_key(mut s: State, key: ui.KeyIn) -> bool {
+    match key {
+        .Escape => { close_menu(mut s); true }
+        .Down => { step_menu(mut s, true); true }
+        .Up => { step_menu(mut s, false); true }
+        .Left | .Right => {
+            if s.menu is .Bar(k) {
+                let step: u64 = if key is .Right { 1u64 } else { MENU_TITLES - 1u64 }
+                open_bar(mut s, (k + step) % MENU_TITLES)
+            }
+            true
+        }
+        .Enter => { let k = s.menu_hot; pick_entry(mut s, k); true }
+        _ => { close_menu(mut s); false }
+    }
+}

@@ -91,7 +91,7 @@ fn paint_side(mut v: ui.View<Msg>, s: State, height: f32) {
         k += 1u64
     }
     fill(mut v, 0.0, 0.0, SIDE_W, SIDE_HEAD, ink(th.side))
-    put(mut v, "FOLDERS", 12.0, 8.0, 120.0, ink(th.dim), strong())
+    put(mut v, base_name(s.root), 12.0, 8.0, SIDE_W - 24.0, ink(th.dim), strong())
     fill(mut v, 12.0, SIDE_HEAD - 3.0, 24.0, 2.0, ink(BLOOD_RED))
     fill(mut v, SIDE_W - 1.0, 0.0, 1.0, height, tint(0x000000, 0.35))
 }

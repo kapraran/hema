@@ -54,7 +54,7 @@ Every file is `namespace aima`; folders are only for people. `*_tests.blood` sit
 | Where | What |
 |---|---|
 | `main.blood` | `main`, the window loop, the window title |
-| `app/` | `state` (State, Msg, sizes), `update` (the only place messages change state), `keys`, `tabs` (and discard confirmation), `palette`, `scroll`, `layout` (geometry, word wrap), `files` (`load_start`; `perform`: disk, clipboard, window), `session`, `snap` (the one FFI: no fade-in) |
+| `app/` | `state` (State, Msg, sizes), `update` (the only place messages change state), `keys`, `tabs` (and discard confirmation), `palette`, `scroll`, `layout` (geometry, word wrap), `files` (`load_start`; `perform`: disk, clipboard, window), `session`, `disk` (tabs follow their files), `folder` (open folder, tree), `browse` (Open/Save As picker), `menu`, `watch` (Win32: folder watch, right button, Explorer), `snap` (no fade-in) |
 | `editor/` | `doc` (text, line index, lex checkpoints), `edit`, `cursors`, `find`, `symbols`, `complete` |
 | `lang/` | `highlight` (Lang, lex_line, Go and Markdown), `scanners` (other languages) |
 | `view/` | `draw` (layout and input), `paint` (primitives), `code` (editor and welcome), `tabs`, `sidebar`, `minimap`, `status`, `prompt`, `theme` |
@@ -67,7 +67,9 @@ Every file is `namespace aima`; folders are only for people. `*_tests.blood` sit
   once per token: that made a minified file take 146 ms a frame.
 - Lex state is checkpointed every `STRIDE` lines; a frame lexes from the nearest checkpoint.
 - Byte scans use `std.bytes.find`, `find_byte`, `find_byte2` (SIMD).
-- No animations and no timers: an idle window draws nothing. Hover sends a message only when the zone changes.
+- No animations and no draw timers: an idle window draws nothing. Hover sends a message only when the zone changes.
+  The loop wakes every 250 ms to `lstat` open files and poll the folder watch; a message (and so a draw) is sent
+  only when something differs.
 - Longest known cost: `syntax.lex_line` is about 80 ns a byte, so a screen of 3600-byte lines takes about 6 ms.
   Caching spans for visible lines would be the next step if that matters.
 
@@ -90,6 +92,11 @@ Every file is `namespace aima`; folders are only for people. `*_tests.blood` sit
 - The theme name is remembered in `%USERPROFILE%\.aima-theme`, the open tabs in `.aima-session` in the folder Aima
   is run in. To try the app without touching the user's theme, start it with another `USERPROFILE`.
 - "Blood" is scheme 0 and the default.
+- A clean tab always shows the file as it is on disk. Unsaved edits are never replaced: the tab is flagged, and
+  saving over someone else's change takes a second Ctrl+S.
+- Aima is Blood only (the user's rule): no C or other language. Windows is reached through `extern service`.
+- Blood's `ui.desktop` dialogs don't link with this SDK, so the pickers are Aima's own prompt box.
+- Blood's Windows shell passes only the left mouse button to apps; `watch.right_press` reads the right one.
 
 ## Blood gotchas learned here
 

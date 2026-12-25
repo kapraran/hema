@@ -32,7 +32,8 @@ fn ranked(name: str, q: str, pass: u64) -> bool {
 }
 
 fn typed_query(mut s: State) {
-    if lists(s.mode) { refilter(mut s) }
+    if s.mode == .Browse { browse_typed(mut s) }
+    else if lists(s.mode) { refilter(mut s) }
     else if s.mode == .Find { live_find(mut s) }
     else if s.mode == .Search { s.hits.clear(); s.found.clear() }
 }
@@ -48,6 +49,7 @@ fn preview(mut s: State) {
 }
 
 fn refilter(mut s: State) {
+    if s.mode == .Browse { browse_filter(mut s); return }
     s.hits.clear()
     s.hit = 0u64
     if s.mode == .Command {
@@ -103,14 +105,13 @@ fn close_palette(mut s: State) {
 }
 
 fn open_save_as(mut s: State) {
-    open_palette(mut s, .SaveAs)
-    let i = s.cur
-    s.query = copy_str(s.docs[i].path)
+    close_palette(mut s)
+    s.request = .PickSave
 }
 
 // ---- commands ---------------------------------------------------------------
 
-const ACTION_COUNT: u64 = 29
+const ACTION_COUNT: u64 = 37
 
 /// Entry `i` of the command palette: editor actions, then one per color scheme.
 fn command_name(i: u64) -> str {
@@ -144,7 +145,15 @@ fn command_name(i: u64) -> str {
         25u64 => "Edit: Move Line Up   (Ctrl+Shift+Up)"
         26u64 => "Edit: Move Line Down   (Ctrl+Shift+Down)"
         27u64 => "Selection: Add Next Occurrence   (Ctrl+D)"
-        _ => "Goto: Symbol   (Ctrl+R)"
+        28u64 => "Goto: Symbol   (Ctrl+R)"
+        29u64 => "File: Open File   (Ctrl+O)"
+        30u64 => "File: Open Folder   (Ctrl+Shift+O)"
+        31u64 => "File: Reload from Disk"
+        32u64 => "File: Reveal in File Explorer"
+        33u64 => "File: Copy Path"
+        34u64 => "File: Close Other Files"
+        35u64 => "File: Close All Files"
+        _ => "View: Command Palette"
     }
     copy_str(n)
 }
@@ -188,7 +197,15 @@ fn run_command(mut s: State, k: u64) {
         25u64 => command(mut s, .Up, true)
         26u64 => command(mut s, .Down, true)
         27u64 => shortcut(mut s, 100u32)
-        _ => open_palette(mut s, .Symbol)
+        28u64 => open_palette(mut s, .Symbol)
+        29u64 => s.request = .PickFile
+        30u64 => s.request = .PickFolder
+        31u64 => s.request = .Reload
+        32u64 => s.request = .Reveal
+        33u64 => s.request = .CopyPath
+        34u64 => close_saved(mut s, i)
+        35u64 => { let none = s.docs.len(); close_saved(mut s, none) }
+        _ => open_palette(mut s, .Command)
     }
 }
 
@@ -208,6 +225,7 @@ fn parse_line(q: str) -> u64 {
 fn submit(mut s: State) {
     let i = s.cur
     if s.mode == .Find { find_step(mut s, false); return }
+    if s.mode == .Browse { browse_submit(mut s); return }
     if s.mode == .Symbol {
         s.mode = .Edit
         if s.hit < s.hits.len() { let k = s.hits[s.hit]; let l = s.symbols[k].line; jump(mut s, l) }
@@ -231,16 +249,6 @@ fn submit(mut s: State) {
         let count = replace_all(mut s.docs[i], q, with)
         s.note = "replaced ${count}"
         reveal(mut s)
-        return
-    }
-    if s.mode == .SaveAs {
-        if s.query.len() == 0u64 { return }
-        s.mode = .Edit
-        s.docs[i].path = copy_str(s.query)
-        s.docs[i].lang = Lang.from_name(s.query)
-        s.docs[i].ckpts.clear()
-        s.docs[i].blank = false
-        s.request = .Save
         return
     }
     if s.mode == .Search {
@@ -272,6 +280,7 @@ fn prompt_key(mut s: State, key: ui.KeyIn) {
         .Escape => close_palette(mut s)
         .Enter => submit(mut s)
         .Backspace => {
+            if s.mode == .Browse && s.query.len() == 0u64 { let up = parent_of(s.browse_dir); go_to(mut s, up); return }
             let e = prev_char(s.query, s.query.len())
             let cut = copy_str(s.query[0u64..e])
             s.query = move cut

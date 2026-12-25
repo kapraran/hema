@@ -20,7 +20,7 @@ fn gutter(s: State) -> f32 {
     std.f32.round(std.f32.max(s.size * GUTTER / 13.0, need))
 }
 
-fn code_h(s: State) -> f32 { std.f32.max(s.h - TAB_H - STATUS_H, LINE_H) }
+fn code_h(s: State) -> f32 { std.f32.max(s.h - MENU_H - TAB_H - STATUS_H, LINE_H) }
 fn code_w(s: State) -> f32 { std.f32.max(s.w - side_w(s) - MAP_W, 160.0) }
 fn page(s: State) -> u64 { (code_h(s) / line_h(s)).to_u64() }
 
@@ -33,7 +33,7 @@ fn text_cols(s: State) -> u64 {
 // ---- palette ----------------------------------------------------------------
 
 /// Modes that list choices under the prompt and filter them while typing.
-fn lists(m: Mode) -> bool { m == .Goto || m == .Command || m == .Symbol }
+fn lists(m: Mode) -> bool { m == .Goto || m == .Command || m == .Symbol || m == .Browse }
 
 /// Rows the open palette lists.
 fn pal_rows(s: State) -> u64 {

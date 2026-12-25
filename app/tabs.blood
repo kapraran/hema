@@ -9,13 +9,21 @@ fn new_tab(mut s: State) {
     s.cur = s.docs.len() - 1u64
 }
 
+/// Closing this tab would lose something: unsaved edits, or a file deleted under it.
+fn unsaved(d: Doc) -> bool { d.dirty || d.gone }
+
 fn close_tab(mut s: State, i: u64) {
     if i >= s.docs.len() { return }
-    if s.docs[i].dirty && s.armed != i + 1u64 {
+    if unsaved(s.docs[i]) && s.armed != i + 1u64 {
         s.armed = i + 1u64
         return
     }
     s.armed = 0u64
+    drop_tab(mut s, i)
+}
+
+fn drop_tab(mut s: State, i: u64) {
+    s.overwrite = 0u64
     let j = i
     while j + 1u64 < s.docs.len() {
         s.docs.swap(j, j + 1u64)
@@ -26,9 +34,21 @@ fn close_tab(mut s: State, i: u64) {
     if s.cur > i || s.cur >= s.docs.len() { s.cur = if s.cur == 0u64 { 0u64 } else { s.cur - 1u64 } }
 }
 
+/// Close every tab that has nothing to lose, except `keep` (pass the tab count for none).
+fn close_saved(mut s: State, keep: u64) {
+    s.armed = 0u64
+    let k = s.docs.len()
+    while k > 0u64 {
+        k -= 1u64
+        if k != keep && !unsaved(s.docs[k]) { drop_tab(mut s, k) }
+    }
+    let left = unsaved_count(s)
+    if left > 0u64 { s.note = "kept ${left} unsaved" }
+}
+
 fn unsaved_count(s: State) -> u64 {
     let n: u64 = 0
-    for d in s.docs { if d.dirty { n += 1u64 } }
+    for d in s.docs { if unsaved(d) { n += 1u64 } }
     n
 }
 

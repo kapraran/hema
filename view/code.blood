@@ -199,13 +199,13 @@ fn paint_welcome(mut v: ui.View<Msg>, s: State) {
     let _ = v.paint_text("AIMA", ui.PaintText { at: ui.Rect.new(x, y, 300.0, 60.0), color: ink(BLOOD_WET), font: ui.Font.sized(46.0, ui.FACE_BOLD) })
     fill(mut v, x, y + 60.0, 123.0, 2.0, ink(BLOOD_RED))
     put(mut v, "αίμα — a blood-fast editor", x, y + 76.0, 300.0, ink(th.dim), sans())
-    let keys = ["Ctrl+P", "Ctrl+N", "Ctrl+Shift+P", "Ctrl+Shift+F"]
-    let does = ["Open a file", "New file", "Commands and themes", "Find in files"]
-    for k in 0..4u64 {
+    let keys = ["Ctrl+Shift+O", "Ctrl+O", "Ctrl+P", "Ctrl+N", "Ctrl+Shift+P"]
+    let does = ["Open a folder", "Open a file", "Goto anything", "New file", "Commands and themes"]
+    for k in 0..5u64 {
         let row = y + 112.0 + k.to_f32() * 28.0
         round_fill(mut v, x, row - 2.0, 116.0, 22.0, 4.0, ink(th.line))
         put(mut v, keys[k], x + 10.0, row, 110.0, ink(th.accent), mono())
         put(mut v, does[k], x + 132.0, row, 200.0, ink(th.fg), sans())
     }
-    put(mut v, "or click a file in the sidebar", x, y + 232.0, 300.0, ink(th.dim), sans())
+    put(mut v, "or click a file in the sidebar", x, y + 260.0, 300.0, ink(th.dim), sans())
 }

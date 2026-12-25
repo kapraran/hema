@@ -5,16 +5,26 @@ namespace aima
 const MAX_FILE: u64 = 67108864
 const MAX_INDEX: u64 = 4000
 
-fn open_path(mut s: State, path: str) needs { std.sys.Fs, std.sys.Clock } {
+fn open_path(mut s: State, named: str) needs { std.sys.Fs, std.sys.Clock } {
     let timer = std.time.Timer.start()
+    let path = local_path(s.root, named)
+    // Already open: the tab is kept in step with the file, so there is nothing to read.
+    let k: u64 = 0
+    while k < s.docs.len() {
+        if s.docs[k].path == path { s.cur = k; return }
+        k += 1u64
+    }
     try {
-        // Refuse a huge file before reading it.
-        if std.sys.Fs.lstat(path)?.len > MAX_FILE { s.note = copy_str("file is over 64 MB"); return }
+        // Refuse a huge file before reading it. The stamp is taken first: a write that lands
+        // during the read is then seen as a change.
+        let st = std.sys.Fs.lstat(path)?
+        if st.len > MAX_FILE { s.note = copy_str("file is over 64 MB"); return }
         let text = std.sys.Fs.read_text(path)?
         if text.len() > MAX_FILE { s.note = copy_str("file is over 64 MB") }
         else {
             show_doc(mut s, path, move text)
             let c = s.cur
+            s.docs[c].stamp = Stamp { len: st.len, ns: st.modified.ns }
             let lh = line_h(s)
             ensure_ckpts(mut s.docs[c], lh)
             let us = timer.elapsed_ns() / 1000u64
@@ -90,17 +100,50 @@ fn index_files(mut s: State) needs { std.sys.Fs } {
     }
 }
 
-fn save(mut s: State) needs { std.sys.Fs } {
-    let i = s.cur
-    if s.docs[i].path.len() == 0u64 { open_save_as(mut s); return }
+/// Write tab `i`, whatever is on disk.
+fn write_doc(mut s: State, i: u64) needs { std.sys.Fs } {
     try {
         std.sys.write_text(s.docs[i].path, s.docs[i].text)?
+        s.docs[i].stamp = stamp_of(s.docs[i].path)
         s.docs[i].dirty = false
+        s.docs[i].conflict = false
+        s.docs[i].gone = false
         s.armed = 0u64
+        s.overwrite = 0u64
         s.note = copy_str("saved")
     } catch {
         std.sys.IoError { .. } => { s.note = copy_str("save failed") }
     }
+}
+
+fn save(mut s: State) needs { std.sys.Fs } {
+    let i = s.cur
+    if s.docs[i].path.len() == 0u64 { open_save_as(mut s); return }
+    // Someone else's change is only written over on a second press.
+    let now = stamp_of(s.docs[i].path)
+    if now != s.docs[i].stamp && now != (Stamp {}) { s.docs[i].conflict = true; s.docs[i].stamp = now }
+    if s.docs[i].conflict && s.overwrite != i + 1u64 {
+        s.overwrite = i + 1u64
+        s.note = copy_str("press Ctrl+S again to overwrite")
+        return
+    }
+    write_doc(mut s, i)
+}
+
+/// Save As, once any replacing has been agreed to (`write_as`).
+fn save_as(mut s: State, chosen: str) needs { std.sys.Fs } {
+    let i = s.cur
+    let path = local_path(s.root, chosen)
+    let k: u64 = 0
+    while k < s.docs.len() {
+        if k != i && s.docs[k].path == path { s.note = copy_str("that file is open in another tab"); return }
+        k += 1u64
+    }
+    s.docs[i].lang = Lang.from_name(path)
+    s.docs[i].path = move path
+    s.docs[i].ckpts.clear()
+    s.docs[i].blank = false
+    write_doc(mut s, i)
 }
 
 /// Search the indexed files; unsaved tabs are searched as they are on screen.
@@ -138,12 +181,14 @@ fn search_files(mut s: State) needs { std.sys.Fs, std.sys.Clock } {
     s.note = "${s.found.len()} matches in ${ms} ms${more}"
 }
 
-/// Everything the first frame shows: color scheme, sidebar, last tabs and the file named on the
-/// command line. `main` runs it before the window opens, so no empty editor flashes up first.
-fn load_start(mut s: State) needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
+/// Everything the first frame shows: color scheme, sidebar, last tabs and the file or folder
+/// named on the command line. `main` runs it before the window opens, so no empty editor
+/// flashes up first.
+fn load_start(mut s: State) needs { std.sys.Fs, std.sys.Env, std.sys.Clock, Win32 } {
     load_theme(mut s)
-    list_dir(".", 0u64, mut s.tree)
     let p = copy_str(s.open_next)
+    if p.len() > 0u64 && is_folder(p) && enter_folder(p) { p = copy_str("") }
+    show_folder(mut s)
     restore_session(mut s)
     if p.len() > 0u64 { open_path(mut s, p) }
     let c = s.cur
@@ -151,8 +196,18 @@ fn load_start(mut s: State) needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
     ensure_ckpts(mut s.docs[c], lh)
 }
 
+fn is_folder(path: str) -> bool needs { std.sys.Fs } {
+    try {
+        std.sys.Fs.lstat(path)?.kind is std.sys.FileKind.Dir
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+}
+
+fn focus_editor(mut cmds: ui.Cmds<Msg>) { cmds.focus(ui.key("frame").child("root").child("body").child("code")) }
+
 /// Carry out whatever `update` asked of the outside world.
-fn perform(mut s: State, mut cmds: ui.Cmds<Msg>, host: u64) needs { std.sys.Fs, std.sys.Env, std.sys.Clock, ui.WindowHost } {
+fn perform(mut s: State, mut cmds: ui.Cmds<Msg>, host: u64) needs { std.sys.Fs, std.sys.Env, std.sys.Clock, ui.WindowHost, Win32, Shell } {
     let want = s.request
     s.request = .Nothing
     let i = s.cur
@@ -169,7 +224,26 @@ fn perform(mut s: State, mut cmds: ui.Cmds<Msg>, host: u64) needs { std.sys.Fs, 
         .Nothing => {}
         .SaveTheme => save_theme(mut s)
         // Focus needs the window; the files are already loaded (`load_start`).
-        .Start => cmds.focus(ui.key("frame").child("root").child("body").child("code"))
+        .Start => focus_editor(mut cmds)
+        // The browser is the prompt box, which takes its keys through the editor.
+        .PickFile => { open_browser(mut s, .File); focus_editor(mut cmds) }
+        .PickFolder => { open_browser(mut s, .Folder); focus_editor(mut cmds) }
+        .PickSave => { open_browser(mut s, .Save); focus_editor(mut cmds) }
+        .ListDir => { read_entries(mut s); refilter(mut s) }
+        .WriteAs => { let path = copy_str(s.open_next); write_as(mut s, path) }
+        .SwitchFolder => { let dir = copy_str(s.open_next); switch_folder(mut s, dir) }
+        .Reload => reload(mut s)
+        .Sync => sync_disk(mut s)
+        .Reveal => {
+            let c = s.cur
+            let path = copy_str(if s.target.len() > 0u64 { s.target } else { s.docs[c].path })
+            reveal_in_explorer(mut s, path)
+        }
+        .CopyPath => {
+            let c = s.cur
+            let path = copy_str(if s.target.len() > 0u64 { s.target } else { s.docs[c].path })
+            if path.len() > 0u64 && ui.engine.host_clipboard_write(host, full_path(s.root, path)) { s.note = copy_str("path copied") }
+        }
         .OpenPick => {
             let p = copy_str(s.open_next)
             open_path(mut s, p)
@@ -179,7 +253,11 @@ fn perform(mut s: State, mut cmds: ui.Cmds<Msg>, host: u64) needs { std.sys.Fs, 
         }
         .Search => search_files(mut s)
         .OpenFolder => { let row = s.folder_next; toggle_folder(mut s, row) }
-        .Save => save(mut s)
+        .Save => {
+            save(mut s)
+            // An untitled file has nowhere to go yet.
+            if s.request == .PickSave { s.request = .Nothing; open_browser(mut s, .Save) }
+        }
         .Copy | .Cut => {
             let a = sel_from(s.docs[i])
             let b = sel_to(s.docs[i])
@@ -198,10 +276,14 @@ fn perform(mut s: State, mut cmds: ui.Cmds<Msg>, host: u64) needs { std.sys.Fs, 
             if ui.engine.host_clipboard_read(host) is .Some(t) {
                 if s.mode == .Edit { insert(mut s.docs[i], t); reveal(mut s) }
                 else { s.query.push(t); typed_query(mut s) }
+                // A pasted path ending in a slash walks into it.
+                if s.request == .ListDir { s.request = .Nothing; read_entries(mut s); refilter(mut s) }
             }
         }
         .Quit => cmds.quit()
     }
+    // A click on a panel or menu takes the keyboard with it; hand it back to the editor.
+    if s.refocus { s.refocus = false; focus_editor(mut cmds) }
     let c = s.cur
     let lh = line_h(s)
     ensure_ckpts(mut s.docs[c], lh)

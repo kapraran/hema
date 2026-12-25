@@ -1,0 +1,68 @@
+namespace aima
+
+// The few Win32 calls Blood has no wrapper for: the working folder, and being told that files
+// in it were added, removed or renamed. The handle is polled, never waited on.
+
+extern service Win32 {
+    fn set_cwd(@ptr path: [u16]) -> i32 = "SetCurrentDirectoryW"
+    fn watch(@ptr path: [u16], subtree: i32, filter: u32) -> u64 = "FindFirstChangeNotificationW"
+    fn watch_again(handle: u64) -> i32 = "FindNextChangeNotification"
+    fn watch_state(handle: u64, wait_ms: u32) -> u32 = "WaitForSingleObject"
+    fn watch_close(handle: u64) -> i32 = "FindCloseChangeNotification"
+    fn key_state(key: i32) -> i16 = "GetAsyncKeyState"
+    fn cursor_pos(@ptr mut point: [i32]) -> i32 = "GetCursorPos"
+    fn to_client(window: u64, @ptr mut point: [i32]) -> i32 = "ScreenToClient"
+    fn client_rect(window: u64, @ptr mut rect: [i32]) -> i32 = "GetClientRect"
+    fn foreground() -> u64 = "GetForegroundWindow"
+    fn metric(which: i32) -> i32 = "GetSystemMetrics"
+}
+
+/// Where the right button was just pressed, in window points. Blood's Windows shell passes
+/// only the left button on, so this one is read from Windows each time the loop wakes.
+fn right_press(mut s: State, window: u64) -> Option<[f32; 2]> needs { Win32 } {
+    // SM_SWAPBUTTON: a left-handed mouse's secondary button is the physical left one.
+    let key: i32 = if Win32.metric(23i32) != 0i32 { 1i32 } else { 2i32 }
+    let state = Win32.key_state(key)
+    let down = state < 0i16
+    // The low bit catches a click that came and went between two wakes.
+    let pressed = (state & 1i16) != 0i16 || (down && !s.right_down)
+    s.right_down = down
+    if !pressed || Win32.foreground() != window { return .None }
+    let point: [i32; 2] = [0i32; 2]
+    let rect: [i32; 4] = [0i32; 4]
+    let _ = Win32.cursor_pos(mut point[..])
+    let _ = Win32.to_client(window, mut point[..])
+    let _ = Win32.client_rect(window, mut rect[..])
+    if rect[2u64] <= 0i32 || point[0u64] < 0i32 || point[1u64] < 0i32 || point[0u64] >= rect[2u64] || point[1u64] >= rect[3u64] { return .None }
+    let scale = s.w / rect[2u64].to_f32()
+    .Some([point[0u64].to_f32() * scale, point[1u64].to_f32() * scale])
+}
+
+extern service Shell {
+    fn execute(owner: u64, @ptr verb: [u16], @ptr file: [u16], @ptr args: [u16], @ptr dir: [u16], show: i32) -> u64 = "ShellExecuteW"
+}
+
+/// FILE_NOTIFY_CHANGE_FILE_NAME and _DIR_NAME: contents are checked by stamp instead.
+const WATCH_NAMES: u32 = 3
+const NO_WATCH: u64 = 18446744073709551615
+
+/// Make `dir` the folder relative paths start from. False when Windows refuses.
+fn enter_folder(dir: str) -> bool needs { Win32 } {
+    let wide = std.sys.utf8_to_utf16_nul(dir)
+    Win32.set_cwd(wide[..]) != 0i32
+}
+
+/// Watch the current folder and everything below it, replacing any watch already held.
+fn watch_folder(mut s: State) needs { Win32 } {
+    if s.watch != 0u64 { let _ = Win32.watch_close(s.watch); s.watch = 0u64 }
+    let wide = std.sys.utf8_to_utf16_nul(".")
+    let handle = Win32.watch(wide[..], 1i32, WATCH_NAMES)
+    if handle != NO_WATCH { s.watch = handle }
+}
+
+/// Whether names changed since the last call. Never blocks.
+fn names_changed(s: State) -> bool needs { Win32 } {
+    if s.watch == 0u64 || Win32.watch_state(s.watch, 0u32) != 0u32 { return false }
+    let _ = Win32.watch_again(s.watch)
+    true
+}

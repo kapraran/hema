@@ -1,0 +1,164 @@
+namespace aima
+
+// Keeping open tabs equal to what is on disk. A clean tab follows the file; unsaved edits are
+// never replaced, they are flagged instead. Checking costs one `lstat` per open tab.
+
+/// Past this, the differing part of a reload is not kept for undo.
+const UNDO_RELOAD_MAX: u64 = 4194304
+
+/// Size and modified time of a file, enough to tell that it was rewritten.
+@derive(Copy, Eq) pub struct Stamp {
+    pub len: u64 = 0
+    pub ns: i64 = 0
+}
+
+/// The stamp of `path`, or the zero stamp when there is no file there.
+fn stamp_of(path: str) -> Stamp needs { std.sys.Fs } {
+    try {
+        let st = std.sys.Fs.lstat(path)?
+        Stamp { len: st.len, ns: st.modified.ns }
+    } catch {
+        std.sys.IoError { .. } => Stamp {}
+    }
+}
+
+/// Whether any tab's file no longer looks as it did. Changes nothing, so an idle tick that
+/// finds nothing costs no redraw.
+fn disk_changed(s: State) -> bool needs { std.sys.Fs } {
+    let k: u64 = 0
+    while k < s.docs.len() {
+        if s.docs[k].path.len() > 0u64 && stamp_of(s.docs[k].path) != s.docs[k].stamp { return true }
+        k += 1u64
+    }
+    false
+}
+
+/// Bytes `a` and `b` share at the start, never ending inside a character.
+fn shared_head(a: str, b: str) -> u64 {
+    let x: [u8] = a
+    let y: [u8] = b
+    let most = std.num.min(x.len, y.len)
+    let i: u64 = 0
+    while i < most && x[i] == y[i] { i += 1u64 }
+    while i > 0u64 && i < x.len && is_cont(x[i]) { i -= 1u64 }
+    i
+}
+
+/// Bytes they share at the end, not overlapping the first `head`, starting on a character.
+fn shared_tail(a: str, b: str, head: u64) -> u64 {
+    let x: [u8] = a
+    let y: [u8] = b
+    let most = std.num.min(x.len, y.len) - head
+    let n: u64 = 0
+    while n < most && x[x.len - 1u64 - n] == y[y.len - 1u64 - n] { n += 1u64 }
+    while n > 0u64 && is_cont(x[x.len - n]) { n -= 1u64 }
+    n
+}
+
+/// Where an offset lands once `[head, old_end)` became `[head, new_end)`.
+fn moved(at: u64, head: u64, old_end: u64, new_end: u64) -> Option<u64> {
+    if at <= head { .Some(at) }
+    else if at >= old_end { .Some(at - old_end + new_end) }
+    else { .None }
+}
+
+/// Make tab `k` hold `text`, keeping the caret and the view on the same content. Only the part
+/// that differs is replaced, so it is one undo step and lexing restarts no earlier than needed.
+fn adopt(mut s: State, k: u64, text: str) {
+    let head = shared_head(s.docs[k].text, text)
+    let tail = shared_tail(s.docs[k].text, text, head)
+    let old_end = s.docs[k].text.len() - tail
+    let new_end = text.len() - tail
+    if head == old_end && head == new_end { s.docs[k].dirty = false; return }
+
+    let lh = line_h(s)
+    let caret = s.docs[k].caret
+    let line = line_of(s.docs[k], caret)
+    let col = column(s.docs[k].text, s.docs[k].lines[line], caret)
+    let anchor = s.docs[k].anchor
+    let first = (s.docs[k].top / lh).to_u64()
+    let changed_at = line_of(s.docs[k], head)
+    let before = s.docs[k].lines.len()
+
+    s.docs[k].extra.clear()
+    if std.num.max(old_end - head, new_end - head) <= UNDO_RELOAD_MAX {
+        edit(mut s.docs[k], head, old_end, text[head..new_end])
+    } else {
+        apply(mut s.docs[k], head, old_end - head, text[head..new_end])
+        s.docs[k].undo.clear()
+        s.docs[k].redo.clear()
+    }
+
+    let to = match moved(caret, head, old_end, new_end) {
+        .Some(p) => p
+        .None => offset_at(s.docs[k], std.num.min(line, s.docs[k].lines.len() - 1u64), col)
+    }
+    s.docs[k].caret = to
+    s.docs[k].anchor = match moved(anchor, head, old_end, new_end) { .Some(p) => p, .None => to }
+    // Lines added or removed above the screen move it along with its content.
+    if changed_at < first {
+        let after = s.docs[k].lines.len()
+        let shift = if after >= before { s.docs[k].top + (after - before).to_f32() * lh }
+            else { s.docs[k].top - (before - after).to_f32() * lh }
+        s.docs[k].top = std.f32.max(shift, 0.0)
+    }
+    let last = s.docs[k].lines.len() - 1u64
+    s.docs[k].top = std.f32.min(s.docs[k].top, last.to_f32() * lh)
+    s.docs[k].dirty = false
+}
+
+/// Re-read tab `k`. False when the file could not be read just now (it may be mid-write).
+fn read_again(mut s: State, k: u64, now: Stamp) -> bool needs { std.sys.Fs } {
+    if now.len > MAX_FILE { s.note = copy_str("file on disk is over 64 MB"); s.docs[k].stamp = now; return false }
+    let path = copy_str(s.docs[k].path)
+    try {
+        let text = std.sys.Fs.read_text(path)?
+        adopt(mut s, k, text)
+        s.docs[k].stamp = now
+        s.docs[k].conflict = false
+        true
+    } catch {
+        // Locked by whoever is writing it: the stamp stays old, so the next tick tries again.
+        std.sys.IoError { .. } => false
+        std.Malformed { .. } => {
+            s.docs[k].stamp = now
+            s.note = "${base_name(path)} is no longer UTF-8 text; showing the old contents"
+            false
+        }
+    }
+}
+
+/// Bring every tab in line with its file.
+fn sync_disk(mut s: State) needs { std.sys.Fs } {
+    let k: u64 = 0
+    while k < s.docs.len() {
+        if s.docs[k].path.len() > 0u64 {
+            let now = stamp_of(s.docs[k].path)
+            if now != s.docs[k].stamp {
+                if now == (Stamp {}) {
+                    s.docs[k].gone = true
+                    s.docs[k].stamp = now
+                    s.note = "${base_name(s.docs[k].path)} was deleted on disk"
+                } else {
+                    s.docs[k].gone = false
+                    if s.docs[k].dirty {
+                        s.docs[k].conflict = true
+                        s.docs[k].stamp = now
+                    } else if read_again(mut s, k, now) {
+                        s.note = "${base_name(s.docs[k].path)} reloaded from disk"
+                    }
+                }
+            }
+        }
+        k += 1u64
+    }
+}
+
+/// Throw the tab's edits away for what is on disk. Undo brings them back.
+fn reload(mut s: State) needs { std.sys.Fs } {
+    let i = s.cur
+    if s.docs[i].path.len() == 0u64 { return }
+    let now = stamp_of(s.docs[i].path)
+    if now == (Stamp {}) { s.note = copy_str("there is no file on disk to reload") }
+    else if read_again(mut s, i, now) { s.docs[i].gone = false; s.note = copy_str("reloaded from disk") }
+}

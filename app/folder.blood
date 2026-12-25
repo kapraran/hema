@@ -1,0 +1,124 @@
+namespace aima
+
+// The open folder: its paths, its sidebar tree and switching to another one.
+
+/// Forward slashes, without the `\\?\` prefix a resolved path may carry.
+fn slashes(path: str) -> str {
+    let out = path.replace("\\", "/")
+    if out.starts_with("//?/") { return copy_str(out[4u64..out.len()]) }
+    out
+}
+
+/// `path` as tabs and the sidebar spell it: relative when it is inside `root`.
+fn local_path(root: str, path: str) -> str {
+    let p = slashes(path)
+    let n = root.len()
+    if n > 0u64 && p.len() > n + 1u64 && p.byte(n) == '/' {
+        let i: u64 = 0
+        while i < n && lower(p.byte(i)) == lower(root.byte(i)) { i += 1u64 }
+        if i == n { return copy_str(p[n + 1u64..p.len()]) }
+    }
+    p
+}
+
+fn is_absolute(path: str) -> bool {
+    path.starts_with("/") || (path.len() > 2u64 && path.byte(1u64) == ':')
+}
+
+/// The whole path, with the backslashes Windows programs expect.
+fn full_path(root: str, path: str) -> str {
+    let p = if path.len() == 0u64 || path == "." { copy_str(root) }
+        else if is_absolute(path) { copy_str(path) }
+        else { "${root}/${path}" }
+    p.replace("/", "\\")
+}
+
+fn current_folder() -> str needs { std.sys.Fs } {
+    try {
+        slashes(std.sys.Fs.resolve(".")?)
+    } catch {
+        std.sys.IoError { .. } => copy_str(".")
+    }
+}
+
+// ---- the sidebar tree -------------------------------------------------------
+
+/// List `dir` again, going into the folders that were open before.
+fn relist(dir: str, depth: u64, old: Vec<Node>, mut out: Vec<Node>) needs { std.sys.Fs } {
+    let here: Vec<Node> = []
+    list_dir(dir, depth, mut here)
+    for n in here {
+        let open = false
+        for o in old {
+            if o.open && o.path == n.path { open = true }
+        }
+        out.push(Node { path: copy_str(n.path), name: copy_str(n.name), depth, dir: n.dir, open })
+        if open { relist(n.path, depth + 1u64, old, mut out) }
+    }
+}
+
+/// Read the sidebar again. True when what it shows changed.
+fn refresh_tree(mut s: State) -> bool needs { std.sys.Fs } {
+    // The file list for Ctrl+P is rebuilt on next use; an open list keeps the one it indexes.
+    if s.mode != .Goto { s.index.clear() }
+    let next: Vec<Node> = []
+    relist(".", 0u64, s.tree, mut next)
+    let same = next.len() == s.tree.len()
+    let k: u64 = 0
+    while same && k < next.len() {
+        if next[k].path != s.tree[k].path || next[k].dir != s.tree[k].dir { same = false }
+        k += 1u64
+    }
+    if same { return false }
+    s.tree = move next
+    true
+}
+
+// ---- switching --------------------------------------------------------------
+
+/// Point the sidebar, the watcher and relative paths at the current folder.
+fn show_folder(mut s: State) needs { std.sys.Fs, Win32 } {
+    s.root = current_folder()
+    s.tree.clear()
+    s.index.clear()
+    s.side_top = 0.0
+    list_dir(".", 0u64, mut s.tree)
+    watch_folder(mut s)
+}
+
+/// Open `dir`: saved tabs close (their folder remembers them), unsaved ones stay, and the new
+/// folder's own tabs come back.
+fn switch_folder(mut s: State, dir: str) needs { std.sys.Fs, std.sys.Clock, Win32 } {
+    save_session(mut s)
+    let old = copy_str(s.root)
+    if !enter_folder(dir) { s.note = "cannot open folder ${dir}"; return }
+    // Kept tabs must still name the same files from the new folder.
+    let new_root = current_folder()
+    let k: u64 = 0
+    while k < s.docs.len() {
+        if s.docs[k].path.len() > 0u64 {
+            let whole = full_path(old, s.docs[k].path)
+            s.docs[k].path = local_path(new_root, whole)
+        }
+        k += 1u64
+    }
+    close_saved(mut s, s.docs.len())
+    show_folder(mut s)
+    s.side = true
+    restore_session(mut s)
+    s.note = "opened folder ${s.root}"
+}
+
+// ---- File Explorer ----------------------------------------------------------
+
+/// Show a file or folder selected in File Explorer.
+fn reveal_in_explorer(mut s: State, path: str) needs { Shell } {
+    let verb = std.sys.utf8_to_utf16_nul("open")
+    let program = std.sys.utf8_to_utf16_nul("explorer.exe")
+    let args = std.sys.utf8_to_utf16_nul("/select,\"${full_path(s.root, path)}\"")
+    let dir = std.sys.utf8_to_utf16_nul(".")
+    // ShellExecuteW reports failure as a value of 32 or less.
+    if Shell.execute(0u64, verb[..], program[..], args[..], dir[..], 1i32) <= 32u64 {
+        s.note = copy_str("could not show it in File Explorer")
+    }
+}

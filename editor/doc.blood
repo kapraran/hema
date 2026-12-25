@@ -25,6 +25,12 @@ pub struct Doc {
     /// Cursors added with Ctrl+D.
     extra: Vec<Sel> = []
     dirty: bool = false
+    /// The file as last read or written.
+    stamp: Stamp = Stamp {}
+    /// The file changed on disk while this tab had unsaved edits.
+    conflict: bool = false
+    /// The file was deleted on disk; the tab holds the only copy.
+    gone: bool = false
     /// Stands in when no file is open. Typing turns it into an untitled file.
     blank: bool = false
     undo: Vec<Change> = []

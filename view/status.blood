@@ -15,6 +15,18 @@ fn paint_status(mut v: ui.View<Msg>, s: State, width: f32) {
         put(mut v, what, 12.0, 4.0, width - 24.0, ink(0xffffff), sans())
         return
     }
+    if s.docs[n].conflict || s.docs[n].gone {
+        fill(mut v, 0.0, 0.0, width, STATUS_H, ink(BLOOD_RED))
+        let what = if s.docs[n].gone {
+            "Deleted on disk — Ctrl+S puts it back"
+        } else if s.overwrite == n + 1u64 {
+            "Changed on disk — Ctrl+S again overwrites it with yours"
+        } else {
+            "Changed on disk, your edits are kept — File ▸ Reload from Disk takes theirs, Ctrl+S twice keeps yours"
+        }
+        put(mut v, what, 12.0, 4.0, width - 24.0, ink(0xffffff), sans())
+        return
+    }
     fill(mut v, 0.0, 0.0, width, 1.0, ink(BLOOD_RED))
     if s.docs[n].blank {
         put(mut v, "No file open     ${s.note}", 12.0, 4.0, width - 24.0, ink(th.dim), sans())

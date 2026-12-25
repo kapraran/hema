@@ -22,6 +22,17 @@ fn paint_choice(mut v: ui.View<Msg>, s: State, name: str, x: f32, y: f32, cw: f3
     }
 }
 
+/// The folder shown, cut from the left when long, ahead of what is typed.
+fn browse_label(s: State) -> str {
+    let verb: str = match s.browse { .File => "Open  ", .Folder => "Folder  ", .Save => "Save  " }
+    let dir = s.browse_dir
+    let from = if dir.len() > 36u64 { dir.len() - 36u64 } else { 0u64 }
+    while from < dir.len() && is_cont(dir.byte(from)) { from += 1u64 }
+    let cut = if from > 0u64 { "…" } else { "" }
+    let slash = if dir.ends_with("/") { "" } else { "/" }
+    "${verb}${cut}${dir[from..dir.len()]}${slash}"
+}
+
 fn paint_prompt(mut v: ui.View<Msg>, s: State) {
     if s.mode == .Edit { return }
     let th = theme(s.theme)
@@ -36,9 +47,9 @@ fn paint_prompt(mut v: ui.View<Msg>, s: State) {
         .Find => "Find  "
         .Replace => "Replace  "
         .ReplaceWith => "Replace with  "
-        .SaveAs => "Save as  "
         .Search => "Find in files  "
         .Symbol => "Symbol  "
+        .Browse => browse_label(s)
         .Edit => ""
     }
     let lead = v.measure_text(label, mono())
@@ -58,7 +69,9 @@ fn paint_prompt(mut v: ui.View<Msg>, s: State) {
             round_fill(mut v, 5.0, y, PAL_W - 10.0, PAL_ROW, 4.0, ink(th.sel))
             fill(mut v, 5.0, y + 4.0, 3.0, PAL_ROW - 8.0, ink(BLOOD_WET))
         }
-        if s.mode == .Command {
+        if s.mode == .Browse {
+            paint_choice(mut v, s, browse_row(s, s.hits[at]), 18.0, y + 4.0, cw)
+        } else if s.mode == .Command {
             paint_choice(mut v, s, command_name(s.hits[at]), 18.0, y + 4.0, cw)
         } else if s.mode == .Symbol {
             paint_choice(mut v, s, s.symbols[s.hits[at]].label, 18.0, y + 4.0, cw)

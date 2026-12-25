@@ -7,11 +7,14 @@ fn window_title(s: State) -> str {
     let i = s.cur
     if s.docs[i].blank { return copy_str("Aima") }
     let mark = if s.docs[i].dirty { "• " } else { "" }
-    "${mark}${base_name(s.docs[i].path)} — Aima"
+    "${mark}${base_name(s.docs[i].path)} — ${base_name(s.root)} — Aima"
 }
 
+/// How often open files and the folder are compared with disk.
+const CHECK_NS: u64 = 200000000
+
 pub fn main() -> u8 {
-    provide { std.sys.Host, ui.WindowHost, Dwm } {
+    provide { std.sys.Host, ui.WindowHost, Dwm, Win32, Shell } {
         let r = ui.app.Runner.open<ui.app.Main, Msg>()
         defer r.close()
         let state = new_state()
@@ -23,6 +26,11 @@ pub fn main() -> u8 {
         load_start(mut state)
         // The first turn has no input to wait for while hidden (it would sleep 2 s).
         r.wake_now()
+        // An idle window wakes a few times a second to look at the disk. It draws nothing
+        // unless something there changed.
+        r.set_idle_wait_ms(250u64)
+        let clock = std.time.Timer.start()
+        let checked: u64 = 0
         while r.next(
             mut state,
             |s, mut sh| {
@@ -42,6 +50,17 @@ pub fn main() -> u8 {
                 inited = true
                 appear_at_once(host)
                 state.revealed = true
+            }
+            if inited && right_press(mut state, Dwm.hwnd(host)) is .Some(at) {
+                let _ = r.send(mut state, ui.app.MAIN, .RightClick(at[0u64], at[1u64]), |mut s, move msg, mut cmds| { update(mut s, move msg); perform(mut s, mut cmds, host) })
+            }
+            let now = clock.elapsed_ns()
+            if inited && now - checked >= CHECK_NS {
+                checked = now
+                let tree = names_changed(state) && refresh_tree(mut state)
+                if tree || disk_changed(state) {
+                    let _ = r.send(mut state, ui.app.MAIN, .DiskChanged, |mut s, move msg, mut cmds| { update(mut s, move msg); perform(mut s, mut cmds, host) })
+                }
             }
         }
         // The window is closed: remember the tabs for next time.

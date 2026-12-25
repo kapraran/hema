@@ -34,7 +34,8 @@ fn command(mut s: State, key: ui.KeyIn, shift: bool) {
             else if c == 108u32 { select_line(mut s.docs[i]) }
             else if c == 102u32 { open_palette(mut s, .Find) }
             else if c == 112u32 && shift { open_palette(mut s, .Command) }
-            else if c == 112u32 || c == 111u32 { open_palette(mut s, .Goto) }
+            else if c == 112u32 { open_palette(mut s, .Goto) }
+            else if c == 111u32 { close_palette(mut s); s.request = if shift { .PickFolder } else { .PickFile } }
             else if c == 103u32 { open_palette(mut s, .Goto); s.query = copy_str(":") }
             else if c == 110u32 { new_tab(mut s) }
             else if c == 119u32 { close_tab(mut s, i) }
@@ -96,6 +97,7 @@ fn home(s: State) -> u64 {
 }
 
 fn key_press(mut s: State, key: ui.KeyIn, mods: ui.Mods) {
+    if s.menu != .Closed && menu_key(mut s, key) { return }
     if s.mode == .Find && mods.shift && key is .Enter { find_step(mut s, true); return }
     if s.mode != .Edit && mods.cmd && key is .Backspace {
         let e = word_left(s.query, s.query.len())

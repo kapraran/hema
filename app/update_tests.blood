@@ -102,6 +102,71 @@ test "a command holding the query as typed comes before looser matches" {
     assert command_name(s.hits[0u64]) == "Color Scheme: Blood"
 }
 
+test "open and save shortcuts ask for the native dialogs" {
+    let s = new_state()
+    show_doc(mut s, "a.js", "x")
+    press(mut s, 111u32)
+    assert s.request == .PickFile
+    update(mut s, .Key(ui.KeyIn.Char { ch: 79u32 }, ui.Mods { cmd: true, shift: true }))
+    assert s.request == .PickFolder
+    update(mut s, .Key(ui.KeyIn.Char { ch: 83u32 }, ui.Mods { cmd: true, shift: true }))
+    assert s.request == .PickSave
+}
+
+test "menus run from the keyboard, and right clicks act on what was clicked" {
+    let s = new_state()
+    show_doc(mut s, "a.go", "alpha beta")
+    show_doc(mut s, "b.md", "b")
+    update(mut s, .ShowMenu(.Bar(1u64)))
+    update(mut s, .Key(ui.KeyIn.Right, ui.Mods {}))
+    assert s.menu == .Bar(2u64)
+    update(mut s, .Key(ui.KeyIn.Down, ui.Mods {}))
+    update(mut s, .Key(ui.KeyIn.Enter, ui.Mods {}))
+    // Selection ▸ Select All.
+    assert s.menu == .Closed && sel_to(s.docs[1u64]) == 1u64 && sel_from(s.docs[1u64]) == 0u64
+    update(mut s, .ShowMenu(.Bar(0u64)))
+    update(mut s, .Key(ui.KeyIn.Escape, ui.Mods {}))
+    assert s.menu == .Closed
+
+    // Right click on the first tab, then "Close Other Files".
+    update(mut s, .Window(1200.0, 760.0))
+    update(mut s, .RightClick(10.0, MENU_H + 10.0))
+    assert s.cur == 0u64 && s.menu == .TabTitle
+    update(mut s, .MenuPick(1u64))
+    assert s.docs.len() == 1u64 && s.docs[0u64].path == "a.go"
+
+    // A right click outside the selection moves the caret; inside it, the selection stays.
+    let text_x = SIDE_W + GUTTER
+    let text_y = MENU_H + TAB_H + 5.0
+    update(mut s, .RightClick(text_x + 6.0 * 13.0 * 0.586, text_y))
+    assert s.menu == .Text && s.docs[0u64].caret == 6u64
+    update(mut s, .Click(0u64, 0u64, false, 2u32))
+    update(mut s, .RightClick(text_x + 2.0 * 13.0 * 0.586, text_y))
+    assert sel_from(s.docs[0u64]) == 0u64 && sel_to(s.docs[0u64]) == 5u64
+    // Cut is the menu's first entry.
+    update(mut s, .MenuPick(0u64))
+    assert s.request == .Cut && s.menu == .Closed
+}
+
+test "closing every file keeps the unsaved ones" {
+    let s = new_state()
+    show_doc(mut s, "a.go", "a")
+    show_doc(mut s, "b.md", "b")
+    update(mut s, .Typed("!"))
+    show_doc(mut s, "c.js", "c")
+    close_saved(mut s, s.docs.len())
+    assert s.docs.len() == 1u64 && s.docs[0u64].path == "b.md"
+}
+
+test "every palette command and menu entry has a name" {
+    for k in 0..ACTION_COUNT { assert command_name(k).len() > 0u64 }
+    for m in [Menu.Bar(0u64), Menu.Bar(1u64), Menu.Bar(2u64), Menu.Bar(3u64), Menu.Bar(4u64), Menu.Text, Menu.TabTitle, Menu.SideFile, Menu.SideFolder] {
+        for id in menu_items(m) {
+            if id != SEP { let text = menu_text(id); assert text[0u64].len() > 0u64 }
+        }
+    }
+}
+
 test "tabs open, switch and close" {
     let s = new_state()
     show_doc(mut s, "a.go", "a")

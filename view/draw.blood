@@ -41,8 +41,29 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
         shadow_blur: 28.0, shadow_dy: 10.0, shadow_alpha: 0.55
     })
     let pal_left = side_w(s) + pal_left_in
+    let menu = s.menu
+    let menu_hot = s.menu_hot
+    // Above everything, and takes every click while a menu is open.
+    let veil = v.style(ui.Style { overlay: true })
+    let body_top = MENU_H + TAB_H
     v.stack("frame", ui.Box { h: .Fill }) { mut v =>
     v.col("root", ui.Box { h: .Fill, style: root }) { mut v =>
+        v.col("bar", ui.Box { h: .Fixed(MENU_H), style: tabs }) { mut v => paint_menubar(mut v, s) }
+        v.on_input(|move ev| {
+            let t = title_at(ev.x)
+            match ev.kind {
+                .Down { .. } => if t == NONE { .Take } else { .Send(.ShowMenu(.Bar(t))) }
+                .Move => {
+                    let z: Zone = if t == NONE { .Nowhere } else { .Title(t) }
+                    // Press and slide: the bar still holds the pointer.
+                    if menu is .Bar(o) && t != NONE && t != o { .Send(.ShowMenu(.Bar(t))) }
+                    else if z != zone { .Send(.Over(z)) }
+                    else { .Pass }
+                }
+                .Leave => if zone != .Nowhere { .Send(.Over(.Nowhere)) } else { .Pass }
+                _ => .Pass
+            }
+        })
         v.stack("top", ui.Box { h: .Fixed(TAB_H), style: tabs }) { mut v =>
             v.col("tabs", ui.Box { h: .Fill }) { mut v => paint_tabs(mut v, s, tab_w) }
             v.on_input(|move ev| {
@@ -140,13 +161,45 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
         v.col("status", ui.Box { h: .Fixed(STATUS_H), style: status }) { mut v => paint_status(mut v, s, width) }
     }
     if palette {
-        v.row("palette", ui.Box { h: .Fixed(TAB_H + pal_tall) }) { mut v =>
+        v.row("palette", ui.Box { h: .Fixed(body_top + pal_tall) }) { mut v =>
             v.col("gap", ui.Box { w: .Fixed(pal_left) }) { mut _v => }
             v.col("drop", ui.Box { w: .Fixed(PAL_W), h: .Fill }) { mut v =>
-                v.col("space", ui.Box { h: .Fixed(TAB_H) }) { mut _v => }
+                v.col("space", ui.Box { h: .Fixed(body_top) }) { mut _v => }
                 v.col("panel", ui.Box { h: .Fixed(pal_tall), style: over }) { mut v => paint_prompt(mut v, s) }
             }
         }
+    }
+    if menu != .Closed {
+        v.col("menu", ui.Box { h: .Fill, style: veil }) { mut v => paint_menu(mut v, s) }
+        let items = menu_items(menu)
+        let at = menu_place(s, items)
+        let count = items.len()
+        let mut_x = at[0u64]
+        let mut_y = at[1u64]
+        v.on_input(|move ev| {
+            let x = ev.x
+            let y = ev.y
+            let k = entry_under(menu, mut_x, mut_y, x, y)
+            let t = if y < MENU_H { title_at(x) } else { NONE }
+            match ev.kind {
+                .Down { .. } => {
+                    if k < count { .Send(.MenuPick(k)) }
+                    else if t != NONE && !(menu is .Bar(o) && o == t) { .Send(.ShowMenu(.Bar(t))) }
+                    else if x >= mut_x && x < mut_x + MENU_W && y >= mut_y && y < mut_y + menu_height(menu_items(menu)) { .Take }
+                    else { .Send(.ShowMenu(.Closed)) }
+                }
+                .Move => {
+                    // Sliding along the bar opens the menu under the pointer.
+                    if menu is .Bar(o) && t != NONE && t != o { .Send(.ShowMenu(.Bar(t))) }
+                    else if k != menu_hot { .Send(.MenuHot(k)) }
+                    else { .Take }
+                }
+                .Wheel { .. } => .Take
+                .Key { key, .. } => .Send(.Key(key, ev.mods))
+                .Text { text } => .Send(.Typed(copy_str(text)))
+                _ => .Pass
+            }
+        })
     }
     }
 }

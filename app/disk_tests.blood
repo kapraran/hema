@@ -1,0 +1,119 @@
+namespace aima
+
+test "a reload replaces only what changed, keeps the caret's text and can be undone" {
+    let s = new_state()
+    show_doc(mut s, "a.js", "one\ntwo\nthree\n")
+    // Caret before "three".
+    update(mut s, .Click(2u64, 0u64, false, 1u32))
+    adopt(mut s, 0u64, "zero\none\ntwo\nthree\n")
+    assert s.docs[0u64].text == "zero\none\ntwo\nthree\n"
+    assert s.docs[0u64].lines.len() == 5u64
+    assert s.docs[0u64].caret == 13u64
+    assert !s.docs[0u64].dirty
+    undo(mut s.docs[0u64])
+    assert s.docs[0u64].text == "one\ntwo\nthree\n"
+}
+
+test "a reload never splits a character" {
+    let s = new_state()
+    show_doc(mut s, "a.md", "α β γ\n")
+    adopt(mut s, 0u64, "α δ γ\n")
+    assert s.docs[0u64].text == "α δ γ\n"
+    adopt(mut s, 0u64, "α δ γγ\n")
+    assert s.docs[0u64].text == "α δ γγ\n"
+    adopt(mut s, 0u64, "")
+    assert s.docs[0u64].text == "" && s.docs[0u64].caret == 0u64
+}
+
+test "tabs follow their files, unsaved edits are kept and overwriting takes two presses" {
+    provide { std.sys.Host } { follow_disk()? }
+}
+
+fn follow_disk() needs { std.sys.Env, std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, std.Malformed } {
+    let dir = std.r#test.TempDir.with_prefix("aima")?
+    defer std.r#test.TempDir.close(move dir) catch {
+        std.sys.IoError { .. } => {}
+    }
+    let path = slashes("${dir.path()}/a.txt")
+    std.sys.write_text(path, "first\n")?
+    let s = new_state()
+    open_path(mut s, path)
+    assert s.docs[0u64].text == "first\n"
+    assert !disk_changed(s)
+
+    std.sys.write_text(path, "second line\n")?
+    assert disk_changed(s)
+    sync_disk(mut s)
+    assert s.docs[0u64].text == "second line\n" && !s.docs[0u64].dirty
+    assert !disk_changed(s)
+
+    update(mut s, .Typed("mine "))
+    std.sys.write_text(path, "theirs, and longer than before\n")?
+    sync_disk(mut s)
+    assert s.docs[0u64].conflict && s.docs[0u64].text == "mine second line\n"
+    save(mut s)
+    assert std.sys.Fs.read_text(path)? == "theirs, and longer than before\n"
+    save(mut s)
+    assert std.sys.Fs.read_text(path)? == "mine second line\n"
+    assert !s.docs[0u64].conflict && !s.docs[0u64].dirty
+
+    // A change that lands between two checks is still not written over blind.
+    update(mut s, .Typed("x"))
+    std.sys.write_text(path, "raced\n")?
+    save(mut s)
+    assert std.sys.Fs.read_text(path)? == "raced\n"
+
+    reload(mut s)
+    assert s.docs[0u64].text == "raced\n"
+
+    std.sys.Fs.remove(path)?
+    sync_disk(mut s)
+    assert s.docs[0u64].gone && unsaved_count(s) == 1u64
+    save(mut s)
+    assert std.sys.Fs.read_text(path)? == "raced\n" && !s.docs[0u64].gone
+}
+
+test "the file browser walks folders, opens files and saves" {
+    assert parent_of("C:/a/b") == "C:/a"
+    assert parent_of("C:/a") == "C:/"
+    assert parent_of("C:/") == "C:/"
+    assert join_dir("C:/", "a") == "C:/a"
+    assert join_dir("C:/a", "D:/b") == "D:/b"
+
+    let s = new_state()
+    s.browse = .File
+    s.browse_dir = copy_str("C:/work")
+    s.entries = ["../", "src/", "main.go"]
+    open_palette(mut s, .Browse)
+    update(mut s, .Typed("main"))
+    update(mut s, .Key(ui.KeyIn.Enter, ui.Mods {}))
+    assert s.request == .OpenPick && s.open_next == "C:/work/main.go" && s.mode == .Edit
+
+    open_palette(mut s, .Browse)
+    update(mut s, .Typed("src/"))
+    assert s.request == .ListDir && s.browse_dir == "C:/work/src" && s.query == ""
+    update(mut s, .Key(ui.KeyIn.Backspace, ui.Mods {}))
+    assert s.browse_dir == "C:/work"
+
+    // Open Folder's first row takes the folder shown.
+    s.browse = .Folder
+    open_palette(mut s, .Browse)
+    update(mut s, .Key(ui.KeyIn.Enter, ui.Mods {}))
+    assert s.request == .SwitchFolder && s.open_next == "C:/work"
+
+    s.browse = .Save
+    open_palette(mut s, .Browse)
+    update(mut s, .Typed("new.js"))
+    assert browse_row(s, s.hits[0u64]) == "Save as new.js"
+    update(mut s, .Key(ui.KeyIn.Enter, ui.Mods {}))
+    assert s.request == .WriteAs && s.open_next == "C:/work/new.js" && s.mode == .Browse
+}
+
+test "paths inside the folder are relative, the rest stay whole" {
+    assert local_path("C:/work", "c:\\Work\\src\\a.js") == "src/a.js"
+    assert local_path("C:/work", "C:\\other\\a.js") == "C:/other/a.js"
+    assert local_path("C:/work", "C:/workshop/a.js") == "C:/workshop/a.js"
+    assert full_path("C:/work", "src/a.js") == "C:\\work\\src\\a.js"
+    assert full_path("C:/work", "D:/b.js") == "D:\\b.js"
+    assert slashes("\\\\?\\C:\\work") == "C:/work"
+}

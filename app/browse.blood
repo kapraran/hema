@@ -1,0 +1,151 @@
+namespace aima
+
+// Aima's own Open File, Open Folder and Save As: the prompt box listing one folder. Type to
+// filter, Enter to go in, Backspace on an empty box to go up, or type a path ending in a slash.
+
+@derive(Copy, Eq) pub enum Browse { File, Folder, Save }
+
+/// The row that acts on the folder itself: "open this folder" or "save here".
+const HERE: u64 = 18446744073709551615
+
+fn rooted(path: str) -> bool {
+    path.starts_with("/") || (path.len() > 1u64 && path.byte(1u64) == ':')
+}
+
+fn join_dir(dir: str, name: str) -> str {
+    if rooted(name) { copy_str(name) }
+    else if dir.ends_with("/") { "${dir}${name}" }
+    else { "${dir}/${name}" }
+}
+
+/// The folder above `dir`; a drive's root is its own parent.
+fn parent_of(dir: str) -> str {
+    if dir.len() == 0u64 || dir.ends_with("/") { return copy_str(dir) }
+    let i = dir.len()
+    while i > 0u64 && dir.byte(i - 1u64) != '/' { i -= 1u64 }
+    if i == 0u64 { return copy_str(dir) }
+    // "C:/" and "/" keep their slash.
+    let keep = if i == 1u64 || (i == 3u64 && dir.byte(1u64) == ':') { i } else { i - 1u64 }
+    copy_str(dir[0u64..keep])
+}
+
+/// Show `dir`. `perform` reads it. A file name being typed for Save As stays.
+fn go_to(mut s: State, dir: str) {
+    s.browse_dir = copy_str(dir)
+    if s.browse != .Save { s.query = copy_str("") }
+    s.hits.clear()
+    s.hit = 0u64
+    s.request = .ListDir
+}
+
+fn read_entries(mut s: State) needs { std.sys.Fs } {
+    s.entries.clear()
+    if parent_of(s.browse_dir) != s.browse_dir { s.entries.push(copy_str("../")) }
+    let found: Vec<Node> = []
+    list_dir(s.browse_dir, 0u64, mut found)
+    for n in found {
+        if n.dir { s.entries.push("${n.name}/") }
+        else if s.browse != .Folder { s.entries.push(copy_str(n.name)) }
+    }
+}
+
+fn open_browser(mut s: State, kind: Browse) needs { std.sys.Fs } {
+    s.browse = kind
+    s.browse_dir = copy_str(s.root)
+    s.confirm = copy_str("")
+    open_palette(mut s, .Browse)
+    if kind == .Save {
+        let i = s.cur
+        s.query = if s.docs[i].path.len() == 0u64 { copy_str("untitled.txt") } else { base_name(s.docs[i].path) }
+    }
+    read_entries(mut s)
+    refilter(mut s)
+}
+
+fn browse_filter(mut s: State) {
+    s.hits.clear()
+    s.hit = 0u64
+    if s.browse == .Save {
+        // The box holds the new file's name, so only folders are listed under it.
+        if s.query.len() > 0u64 { s.hits.push(HERE) }
+        let k: u64 = 0
+        while k < s.entries.len() {
+            if s.entries[k].ends_with("/") { s.hits.push(k) }
+            k += 1u64
+        }
+        return
+    }
+    if s.browse == .Folder && s.query.len() == 0u64 { s.hits.push(HERE) }
+    for pass in 0..2u64 {
+        let k: u64 = 0
+        while k < s.entries.len() {
+            if ranked(s.entries[k], s.query, pass) { s.hits.push(k) }
+            k += 1u64
+        }
+    }
+}
+
+fn browse_row(s: State, hit: u64) -> str {
+    if hit != HERE { return copy_str(s.entries[hit]) }
+    if s.browse == .Folder { return copy_str("Open this folder") }
+    if s.confirm == join_dir(s.browse_dir, s.query) { "Replace ${s.query}?  Enter again" }
+    else { "Save as ${s.query}" }
+}
+
+/// Typing a slash walks into the folder typed so far.
+fn browse_typed(mut s: State) {
+    s.confirm = copy_str("")
+    if !s.query.ends_with("/") && !s.query.ends_with("\\") { browse_filter(mut s); return }
+    let typed = slashes(s.query)
+    let dir = if typed == "../" { parent_of(s.browse_dir) } else { join_dir(s.browse_dir, typed) }
+    let n = dir.len()
+    // Drop the trailing slash, except on "C:/" and "/".
+    if n > 1u64 && dir.ends_with("/") && !(n == 3u64 && dir.byte(1u64) == ':') { dir = copy_str(dir[0u64..n - 1u64]) }
+    if s.browse == .Save { s.query = copy_str("") }
+    go_to(mut s, dir)
+}
+
+/// Enter or a click on a row.
+fn browse_submit(mut s: State) {
+    if s.hit >= s.hits.len() {
+        // Nothing listed matches: take what was typed as a path.
+        if s.query.len() == 0u64 || s.browse == .Save { return }
+        s.open_next = join_dir(s.browse_dir, slashes(s.query))
+        s.request = if s.browse == .Folder { .SwitchFolder } else { .OpenPick }
+        s.mode = .Edit
+        return
+    }
+    let k = s.hits[s.hit]
+    if k == HERE {
+        if s.browse == .Folder {
+            s.open_next = copy_str(s.browse_dir)
+            s.request = .SwitchFolder
+            s.mode = .Edit
+        } else {
+            // Stays open until `perform` has written, in case it has to ask first.
+            s.open_next = join_dir(s.browse_dir, s.query)
+            s.request = .WriteAs
+        }
+        return
+    }
+    let name = copy_str(s.entries[k])
+    if name == "../" { let up = parent_of(s.browse_dir); go_to(mut s, up) }
+    else if name.ends_with("/") { let into = join_dir(s.browse_dir, name[0u64..name.len() - 1u64]); go_to(mut s, into) }
+    else {
+        s.open_next = join_dir(s.browse_dir, name)
+        s.request = .OpenPick
+        s.mode = .Edit
+    }
+}
+
+/// Write the current tab where Save As points, asking before replacing another file.
+fn write_as(mut s: State, path: str) needs { std.sys.Fs } {
+    let i = s.cur
+    if stamp_of(path) != (Stamp {}) && local_path(s.root, path) != s.docs[i].path && s.confirm != path {
+        s.confirm = copy_str(path)
+        s.note = copy_str("that file exists: Enter again to replace it")
+        return
+    }
+    close_palette(mut s)
+    save_as(mut s, path)
+}
