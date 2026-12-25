@@ -250,6 +250,42 @@ test "the preview wraps, scrolls by points and stops at its last row" {
     assert s.docs[0u64].top == 0.0
 }
 
+test "nothing edits a file while a viewer covers its text" {
+    let s = new_state()
+    show_doc(mut s, "a.md", "one two\nthree\nfour\n")
+    update(mut s, .Window(1200.0, 760.0))
+    // One edit, so undo has something to take back, and another taken back, for redo.
+    update(mut s, .Typed("x"))
+    update(mut s, .Key(.Enter, ui.Mods {}))
+    update(mut s, .Key(.Char { ch: 122u32 }, ui.Mods { cmd: true }))
+    let before = copy_str(s.docs[0u64].text)
+    assert before == "xone two\nthree\nfour\n"
+    for m in [ViewMode.Markdown, ViewMode.Table, ViewMode.Hex] {
+        s.docs[0u64].view_mode = m
+        update(mut s, .Typed("y"))
+        for k in [ui.KeyIn.Enter, ui.KeyIn.Tab, ui.KeyIn.Space, ui.KeyIn.Backspace, ui.KeyIn.Delete] {
+            update(mut s, .Key(k, ui.Mods {}))
+        }
+        for k in [ui.KeyIn.Backspace, ui.KeyIn.Delete] { update(mut s, .Key(k, ui.Mods { cmd: true })) }
+        // Undo, redo, comment, duplicate, move up and down, join.
+        for id in [8u64, 9u64, 23u64, 24u64, 25u64, 26u64, 44u64] { update(mut s, .Run(id)) }
+        assert s.docs[0u64].text == before
+        update(mut s, .Run(20u64))
+        assert s.mode == .Edit
+        // A replace that was already under way stops too.
+        s.needle = copy_str("three")
+        s.query = copy_str("no")
+        replace_rest(mut s)
+        s.mode = .ReplaceWith
+        replace_one(mut s)
+        assert s.docs[0u64].text == before && s.mode == .Edit
+    }
+    // Back in the text, the same keys work again.
+    s.docs[0u64].view_mode = .Source
+    update(mut s, .Run(8u64))
+    assert s.docs[0u64].text == "one two\nthree\nfour\n"
+}
+
 test "a click in the gutter folds, in either pane" {
     let s = new_state()
     show_doc(mut s, "a.js", "function a() {\n  one\n  two\n}\n")

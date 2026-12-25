@@ -352,6 +352,7 @@ fn find_opts(s: State) -> SearchOpts {
 }
 
 fn open_palette(mut s: State, mode: Mode) {
+    if mode == .Replace && !can_edit(s.docs[s.cur]) { s.note = copy_str("read-only view"); return }
     s.mode = mode
     s.query = copy_str("")
     s.theme = s.kept
@@ -535,7 +536,7 @@ fn run_command(mut s: State, k: u64) {
         41u64 => add_row(mut s, false)
         42u64 => add_row(mut s, true)
         43u64 => reopen_closed(mut s)
-        44u64 => { join_lines(mut s.docs[i]); reveal(mut s) }
+        44u64 => shortcut(mut s, 106u32)
         45u64 => { select_all_occurrences(mut s.docs[i]); reveal(mut s) }
         46u64 => open_palette(mut s, .SearchReplace)
         47u64 => { let cl = line_of(s.docs[i], s.docs[i].caret); let _ = fold_line(mut s.docs[i], cl); reveal(mut s) }
@@ -749,6 +750,8 @@ fn find_again(mut s: State, back: bool) {
 /// Enter in the replacement box: replace the match on screen and go to the next.
 fn replace_one(mut s: State) {
     let i = s.cur
+    // A viewer can be switched on while the box is open.
+    if !can_edit(s.docs[i]) { s.mode = .Edit; return }
     let opts = find_opts(s)
     let a = sel_from(s.docs[i])
     let b = sel_to(s.docs[i])
@@ -774,6 +777,7 @@ fn replace_one(mut s: State) {
 fn replace_rest(mut s: State) {
     let i = s.cur
     s.mode = .Edit
+    if !can_edit(s.docs[i]) { return }
     let opts = find_opts(s)
     let lo = if s.find_in_sel && s.sel_lo < s.sel_hi { std.num.min(s.sel_lo, s.docs[i].text.len()) } else { 0u64 }
     let hi = if s.find_in_sel && s.sel_lo < s.sel_hi { std.num.min(s.sel_hi, s.docs[i].text.len()) } else { s.docs[i].text.len() }

@@ -89,7 +89,7 @@ pub fn update(mut s: State, move msg: Msg) {
         .Typed(t) => {
             close_menu(mut s)
             if s.mode != .Edit { type_query(mut s, t) }
-            else if !is_readonly_doc(s.docs[i]) { s.armed = 0u64; type_text_paired(mut s.docs[i], t, s.settings.auto_pairs); reveal(mut s) }
+            else if can_edit(s.docs[i]) { s.armed = 0u64; type_text_paired(mut s.docs[i], t, s.settings.auto_pairs); reveal(mut s) }
         }
         .Key(k, m) => key_press(mut s, k, m)
         .Wheel(dy) => scroll_by(mut s, dy)
@@ -155,7 +155,7 @@ pub fn update(mut s: State, move msg: Msg) {
             close_palette(mut s)
             s.refocus = true
             let c = s.cur
-            if !is_readonly_doc(s.docs[c]) && s.docs[c].view_mode == .Source {
+            if can_edit(s.docs[c]) {
                 let dl = line_of(s.docs[c], point(s, vrow, 0u64))
                 let _ = toggle_fold(mut s.docs[c], dl)
                 // What is left may be shorter than how far down it was scrolled.

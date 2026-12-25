@@ -131,6 +131,10 @@ fn is_img_doc(d: Doc) -> bool { d.img_w > 0u32 && d.img_h > 0u32 }
 
 fn is_readonly_doc(d: Doc) -> bool { d.unopened.len() > 0u64 || is_img_doc(d) }
 
+/// Whether the user may change the text now. The viewers show no caret, so an edit there would go
+/// unseen; the file itself can still be saved.
+fn can_edit(d: Doc) -> bool { d.view_mode == .Source && !is_readonly_doc(d) }
+
 // ---- characters -------------------------------------------------------------
 
 fn lower(c: u8) -> u8 { if c >= 'A' && c <= 'Z' { c + 32u8 } else { c } }
