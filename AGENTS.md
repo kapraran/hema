@@ -41,6 +41,7 @@ blood lint
 blood bench                                   # frame, open, edit, find and lexer costs
 blood bench --save before.bench               # then later: blood bench --compare before.bench
 .\build.ps1                                   # release hema.exe (GUI) + hema.com (console CLI; PATHEXT prefers .com in terminals)
+.\build.ps1 -Installer                        # also dist\hema-<version>-setup.exe (NSIS); -Sign uses HEMA_CERT_FILE/HEMA_CERT_PASS
 .\hema [file]
 .\hema <outline|map|read|find|edit> ...
 ```
@@ -60,6 +61,8 @@ Every file is `namespace hema`; folders are only for people. `*_tests.blood` sit
 | `cli/` | `cli` (headless dispatcher), `hash` (2-char base32 FNV-1a hashlines, workspace walker), `outline` (`outline`, token-budgeted `map`), `read` (batch symbol/range hashline reader), `find` (lexer-aware SIMD search), `edit` (hash-anchored atomic single/batch patches) |
 | `lang/` | `highlight` (Lang, lex_line, Go and Markdown), `scanners` (other languages) |
 | `view/` | `draw` (layout and input), `paint` (primitives), `code` (editor and welcome), `tabs` (the top bar), `menu`, `sidebar`, `minimap`, `status`, `prompt`, `rich` (table and hex views), `markdown` (the wrapped preview), `wordmark` (the "hema" lettering, a tinted picture), `theme` (schemes and derived tones) |
+| `installer/` | `hema.nsi` (per-user NSIS installer), `path.ps1` (safe long-PATH add/remove helper) |
+| `.github/` | CI and release workflows; `actions/setup` installs Blood 0.0.22, LLVM and NSIS |
 | `docs/` | `index.html` — public project website (keep updated when user-facing features, CLI commands, or benchmarks change) |
 | `assets/` | `hema.ico`, and `make-icon.ps1` which draws it (a Greek alpha) and copies it to `docs/`; `build.ps1` puts it in the exe |
 | `bench/` | `bench_tests` |
@@ -121,6 +124,12 @@ Every file is `namespace hema`; folders are only for people. `*_tests.blood` sit
   no redraw happens) and restored as dirty tabs on an unclean next launch; clean exits remove the snapshot.
 - Sidebar Delete goes through the Recycle Bin (`SHFileOperationW`, undo allowed); Replace in Files shows hit/file
   counts in `.ConfirmReplace` mode and only writes on the second Enter.
+- One GUI window per user session: `app/instance.blood` holds a `Local\hema-gui-<hash>` mutex and passes second-launch
+  paths through `%LOCALAPPDATA%/hema/requests/*.req`, polled on the same 200 ms tick. The first launch opens every
+  command-line target (`State.start_open`). CLI commands dispatch before the mutex. A launch without targets still writes an
+  empty request, so the running window comes to the front.
+- `HEMA_VERSION` in `cli/cli.blood` must match `version` in `package.blood`; `build.ps1` checks both and reads the
+  version from `package.blood` when building the installer. Tag releases `v<version>` to trigger `.github/workflows/release.yml`.
 - The user's settings are `%USERPROFILE%\.hema.json`: JSON with comments and trailing commas (`plain_json` blanks them,
   keeping offsets). Keys are flat and dotted: `ui.` is the window around the text, `editor.` the text itself. No VS Code
   names like `workbench` (the user's rule). Choosing a theme rewrites only that value; the rest of the file is the

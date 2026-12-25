@@ -108,6 +108,7 @@ footer { padding-top: 88px; padding-bottom: 48px; color: var(--dim) }
     <ul>
       <li><strong>split panes</strong> — up to 3 columns with per-pane scrolling tab bars, preview tabs, move tab between panes and reopen closed tab</li>
       <li><strong>navigation</strong> — goto anything (<code>.gitignore</code>-aware fuzzy), goto symbol, open recent (<code>Ctrl+Shift+R</code>), breadcrumbs, <code>hema open file:line:col</code>, jump to definition (<code>F12</code> / <code>Ctrl+click</code>), nav history and command palette</li>
+      <li><strong>one window</strong> — <code>hema a.txt b.txt</code> opens them all and Explorer or the context menu hands files to the running window</li>
       <li><strong>sidebar</strong> — folder tree with per-type icons, live watch, right-click new file/folder, rename, delete to the Recycle Bin and copy path / relative path</li>
       <li><strong>editing</strong> — multiple cursors, column box selection, code folding with gutter arrows, indent guides, join lines and minimap match markers</li>
       <li><strong>viewers</strong> — Markdown preview that wraps to the pane (<code>Ctrl+Shift+M</code>), CSV/TSV table with a pinned header, images (PNG, JPEG, GIF, WebP, BMP, QOI, PPM) with zoom and live reload, and a hex view of a binary's first 256 KB</li>
@@ -141,10 +142,12 @@ hema edit editor/doc.blood --replace 42:k0..45:8r --text "    return 0"</code></
     <div>
 <pre><code>git clone https://github.com/kapraran/hema
 cd hema
-.\build.ps1
-.\hema          # GUI editor (hema.exe)
-.\hema help     # headless CLI (hema.com)</code></pre>
-      <p class="note" style="margin:0">Windows x64. needs <a href="https://github.com/anomalyco/blood">Blood</a>, LLVM and the Visual Studio Build Tools. <code>build.ps1</code> emits both <code>hema.exe</code> and <code>hema.com</code> so <code>hema</code> works cleanly in terminals and desktop.</p>
+.\build.ps1             # hema.exe + hema.com
+.\build.ps1 -Installer  # also dist\hema-&lt;version&gt;-setup.exe
+.\hema [file...]        # GUI editor (hema.exe)
+.\hema help             # headless CLI (hema.com)
+.\hema --version</code></pre>
+      <p class="note" style="margin:0">Windows x64. needs <a href="https://github.com/anomalyco/blood">Blood</a>, LLVM, the Visual Studio Build Tools and NSIS for the installer. the per-user installer adds <code>hema</code> to PATH, context menus and "open with" entries, and ships an uninstaller.</p>
     </div>
   </section>
 </main>

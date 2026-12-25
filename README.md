@@ -17,6 +17,7 @@ Zero Electron, zero LSPs, ~54 MB RAM. Named after Greek *αίμα* (*aíma*, blo
 ## Features
 
 - **Split panes & tabs**: up to 3 side-by-side panes, each with its own scrolling tab bar, preview tabs, tab reorder / move-to-pane, and reopen closed tab (`Ctrl+Shift+T`)
+- **Single window, many files**: `hema a.txt b.txt` opens them all, and opening files from Explorer or the context menu hands them to the running Hema window instead of starting a second one
 - **Fast navigation**: Goto Anything (`.gitignore`-aware ranked fuzzy search), Goto Symbol (`Ctrl+R`), Open Recent (`Ctrl+Shift+R`), status-bar breadcrumbs (`path › symbol`), zero-LSP Jump to Definition (`F12`, `Ctrl+click`), nav history (`Alt+Left` / `Alt+Right`), and command palette (`Ctrl+Shift+P`)
 - **Sidebar & workspace**: folder tree with per-type icons, live watch, right-click New File, New Folder, Rename, Delete to the Recycle Bin, Copy Path, and Copy Relative Path, with open tabs kept in sync
 - **Editing**: multiple cursors (`Ctrl+D`, `Alt+F3` select all, `Alt+drag` box selection), code folding with gutter arrows (braces, indentation, Markdown headings), indent guides, join lines, auto-pairs, and bracket matching
@@ -44,7 +45,8 @@ hema edit editor/doc.blood --replace 42:k0..45:8r --text "    return 0"
 
 | Command | Purpose | Key flags |
 |---|---|---|
-| `hema open <file[:line[:col]]>` | Open the GUI jumped straight to a line/column | |
+| `hema open <file[:line[:col]]>...` | Open the GUI on one or more files, the first jumped to its line/column | |
+| `hema --version` | Print the version | |
 | `hema files [dir]` | Deterministic `.gitignore`-aware file list | `--ext a,b`, `--limit N`, `--no-ignore` |
 | `hema stats [dir]` | Repo file, line, and byte totals by extension | `--ext a,b`, `--no-ignore` |
 | `hema map [dir]` | Token-budgeted repository symbol overview | `--budget N`, `--ext a,b`, `--files`, `--no-ignore` |
@@ -104,17 +106,24 @@ Medians from `blood bench` (`-O3`) on one desktop PC, tested on a **5 MB (60,000
 | Lexer-filtered `--code` hit on line 59,999 (`find --code`) | **0.61 ms** | zero-copy SIMD, skips comments & strings, adds enclosing symbol |
 | Outline 60,000 lines with symbol ranges (`outline`) | **1.78 ms** | brace / indent / Markdown spans |
 
+## Install
+
+Download `hema-<version>-setup.exe` from [Releases](https://github.com/kapraran/hema/releases). It installs per user into `%LOCALAPPDATA%\Programs\Hema` with no administrator rights, adds `hema` to the user `PATH`, registers "Open with Hema" file and folder context menus, adds Hema to Windows' "Open with" list, creates a Start Menu shortcut, and includes an uninstaller. Settings and recovery data are left alone on uninstall.
+
 ## Build
 
-Requires Windows x64, [Blood](https://github.com/anomalyco/blood) 0.0.22, LLVM, and Visual Studio Build Tools with a Windows SDK (`blood` and LLVM's `bin` directory on `PATH`).
+Requires Windows x64, [Blood](https://github.com/anomalyco/blood) 0.0.22, LLVM, and Visual Studio Build Tools with a Windows SDK (`blood` and LLVM's `bin` directory on `PATH`). Building the installer also needs NSIS 3 (`makensis` on `PATH`).
 
 ```powershell
 git clone https://github.com/kapraran/hema
 cd hema
-.\build.ps1
-.\hema [file]   # GUI editor
-.\hema help     # headless CLI
+.\build.ps1             # hema.exe (GUI) + hema.com (CLI)
+.\build.ps1 -Installer  # also dist\hema-<version>-setup.exe
+.\hema [file...]        # GUI editor
+.\hema help             # headless CLI
 ```
+
+`-Sign` signs `hema.exe`, `hema.com` and the installer with `HEMA_CERT_FILE` (PFX) and `HEMA_CERT_PASS`; the release workflow signs when `WINDOWS_CERT_PFX` and `WINDOWS_CERT_PASS` secrets are set. CI runs check, tests, bench, build and packaging on every push and PR.
 
 ## Shortcuts
 
