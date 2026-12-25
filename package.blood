@@ -11,6 +11,7 @@ Package {
             "MoveFileExW", "lstrcpyW", "SHFileOperationW"
             "CreateMutexW", "SetLastError", "GetLastError", "SetForegroundWindow"
             "AllowSetForegroundWindow", "IsIconic", "ShowWindow"
+            "GetWindowLongPtrW", "GetWindowPlacement", "SetWindowPlacement"
         ]
         windows: Link { libs: ["shell32", "user32"] }
     }

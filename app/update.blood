@@ -39,6 +39,8 @@ fn right_click(mut s: State, x: f32, y: f32) {
         if inside >= 0.0 && row < s.tree.len() {
             open_menu(mut s, if s.tree[row].dir { .SideFolder } else { .SideFile }, x, y)
             s.target = copy_str(s.tree[row].path)
+        } else if s.no_folder {
+            close_menu(mut s)
         } else {
             open_menu(mut s, .SideRoot, x, y)
             s.target = copy_str("")
@@ -81,6 +83,16 @@ fn right_click(mut s: State, x: f32, y: f32) {
     } else { close_menu(mut s) }
 }
 
+/// Show tab `t` of the top bar. Choosing the current one again keeps a preview open.
+fn pick_tab(mut s: State, t: u64) {
+    s.refocus = true
+    if t >= s.docs.len() { return }
+    close_palette(mut s)
+    s.armed = 0u64
+    if s.cur == t { s.docs[t].preview = false }
+    s.cur = t
+}
+
 pub fn update(mut s: State, move msg: Msg) {
     let i = s.cur
     match move msg {
@@ -91,7 +103,12 @@ pub fn update(mut s: State, move msg: Msg) {
             if s.mode != .Edit { type_query(mut s, t) }
             else if can_edit(s.docs[i]) { s.armed = 0u64; type_text_paired(mut s.docs[i], t, s.settings.auto_pairs); reveal(mut s) }
         }
-        .Key(k, m) => key_press(mut s, k, m)
+        .Key(k, m) => {
+            // Any key lets go of a dragged tab; Escape does nothing more than that.
+            let dropped = s.drop != .Nowhere && k is .Escape
+            let_go(mut s)
+            if !dropped { key_press(mut s, k, m) }
+        }
         .Wheel(dy) => scroll_by(mut s, dy)
         .Zoom(step) => {
             if is_img_doc(s.docs[i]) { zoom_image(mut s, step) }
@@ -181,7 +198,7 @@ pub fn update(mut s: State, move msg: Msg) {
                 if clicks > 2u32 { select_line(mut s.docs[ci]) }
             }
         }
-        .PaneTabHit(p, px) => {
+        .PaneTabHit(p, px, y) => {
             s.refocus = true
             close_palette(mut s)
             s.armed = 0u64
@@ -193,7 +210,12 @@ pub fn update(mut s: State, move msg: Msg) {
                 if slot >= st.shown { if st.more { turn_tabs(mut s, p, .Page) } }
                 else if t < s.panes[p].tabs.len() {
                     if px - slot.to_f32() * tw > tw - PANE_TAB_CLOSE { close_pane_tab(mut s, p, t) }
-                    else { select_pane_tab(mut s, p, t) }
+                    else {
+                        let back = pane_doc(s, p)
+                        select_pane_tab(mut s, p, t)
+                        let x = side_w(s) + p.to_f32() * (pane_w(s) + 1.0) + px
+                        grab_tab(mut s, p, t, back, x, y)
+                    }
                 }
             }
         }
@@ -216,16 +238,11 @@ pub fn update(mut s: State, move msg: Msg) {
             }
             reveal(mut s)
         }
-        .Release => { s.dragging = false; s.box_drag = false; s.map_grab = false; s.bar_grab = false; s.side_grab = false; tidy_cursors(mut s.docs[i]) }
-        .Tab(t) => {
-            s.refocus = true
-            if t < s.docs.len() {
-                close_palette(mut s)
-                s.armed = 0u64
-                if s.cur == t { s.docs[t].preview = false }
-                s.cur = t
-            }
-        }
+        .Release => { s.dragging = false; s.box_drag = false; s.map_grab = false; s.bar_grab = false; s.side_grab = false; tidy_cursors(mut s.docs[i]); drop_dragged(mut s) }
+        .Tab(t) => pick_tab(mut s, t)
+        .TabPress(t, x, y) => { pick_tab(mut s, t); if t < s.docs.len() { grab_tab(mut s, 0u64, t, i, x, y) } }
+        .TabOver(d) => s.drop = d
+        .DragOff => let_go(mut s)
         .CloseTab(t) => { s.refocus = true; close_palette(mut s); close_tab(mut s, t) }
         .TabWheel(p, down) => turn_tabs(mut s, p, if down { .On } else { .Back })
         .TabPage(p) => turn_tabs(mut s, p, .Page)
@@ -311,7 +328,7 @@ pub fn update(mut s: State, move msg: Msg) {
         }
         .MenuHot(k) => s.menu_hot = k
         .MenuPick(k) => { s.refocus = true; pick_entry(mut s, k) }
-        .RightClick(x, y) => right_click(mut s, x, y)
+        .RightClick(x, y) => { let_go(mut s); right_click(mut s, x, y) }
         .UnopenedAction(k) => {
             s.refocus = true
             if k == 0u64 { s.request = .OpenExternal }
@@ -321,7 +338,7 @@ pub fn update(mut s: State, move msg: Msg) {
             else if k == 4u64 { close_tab(mut s, s.cur) }
         }
         .DiskChanged => s.request = .Sync
-        .Nudge => {}
+        .Nudge => let_go(mut s)
     }
     sync_active_pane(mut s)
     settle_tabs(mut s)

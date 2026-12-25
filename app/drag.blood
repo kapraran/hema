@@ -1,0 +1,321 @@
+namespace hema
+
+// Dragging a tab: along its strip, into another pane's, or to the side of the editor for a new pane.
+// The pointer is matched against a `DropMap` while it moves, and a message (so a frame) is sent only
+// when the place it would land in changes.
+
+/// How far the pointer travels before a press on a tab becomes a drag.
+const DRAG_SLOP: f32 = 6.0
+
+/// Where a dragged tab would land.
+@derive(Copy, Eq) pub enum Drop {
+    Nowhere
+    /// Before the tab at this place in a pane's strip. Pane 0 stands for the top bar when not split.
+    Into(u64, u64)
+    /// At the end of a pane's tabs.
+    Pane(u64)
+    /// In a new pane, in front of the pane at this place.
+    Side(u64)
+}
+
+/// The pressed tab: its pane and place in the strip, the document shown before the press, and the
+/// point of the window it was pressed at.
+@derive(Copy) pub struct TabGrab {
+    pub on: bool = false
+    pub pane: u64 = 0
+    pub tab: u64 = 0
+    pub back: u64 = 0
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+}
+
+/// What `drop_at` needs to know about the window. Only filled in while a tab is held.
+@derive(Copy) pub struct DropMap {
+    grab: TabGrab = TabGrab {}
+    drop: Drop = .Nowhere
+    side: f32 = 0.0
+    tall: f32 = 0.0
+    /// Panes on screen, and the width of one.
+    n: u64 = 1
+    pw: f32 = 1.0
+    /// Left edge of the first strip.
+    left: f32 = 0.0
+    /// The tab is alone in its pane, which goes away when it leaves.
+    sole: bool = false
+    first: [u64; 3] = [0, 0, 0]
+    shown: [u64; 3] = [0, 0, 0]
+    count: [u64; 3] = [0, 0, 0]
+    wide: [f32; 3] = [1.0, 1.0, 1.0]
+}
+
+fn grab_tab(mut s: State, pane: u64, tab: u64, back: u64, x: f32, y: f32) {
+    s.grab = TabGrab { on: true, pane, tab, back, x, y }
+    s.drop = .Nowhere
+}
+
+fn let_go(mut s: State) {
+    s.grab = TabGrab {}
+    s.drop = .Nowhere
+}
+
+fn drop_map(s: State) -> DropMap {
+    let m = DropMap {}
+    if !s.grab.on { return m }
+    m.grab = s.grab
+    m.drop = s.drop
+    m.side = side_w(s)
+    m.tall = body_h(s)
+    m.n = pane_count(s)
+    m.pw = pane_w(s)
+    if m.n <= 1u64 {
+        let st = top_strip(s)
+        m.left = tabs_x(s)
+        m.first[0u64] = st.first
+        m.shown[0u64] = st.shown
+        m.wide[0u64] = st.wide
+        m.count[0u64] = s.docs.len()
+        return m
+    }
+    m.left = side_w(s)
+    m.sole = s.grab.pane < m.n && s.panes[s.grab.pane].tabs.len() == 1u64
+    let p: u64 = 0
+    while p < m.n && p < MAX_PANES {
+        let st = pane_strip(s, p)
+        m.first[p] = st.first
+        m.shown[p] = st.shown
+        m.wide[p] = st.wide
+        m.count[p] = s.panes[p].tabs.len()
+        p += 1u64
+    }
+    m
+}
+
+/// The gap between tabs of pane `p` nearest to `x`, measured from its strip's left edge. Past the
+/// last one shown (the "+N" count too) it is the end.
+fn drop_in_strip(m: DropMap, p: u64, x: f32) -> Drop {
+    let slot = (std.f32.max(x, 0.0) / m.wide[p] + 0.5).to_u64()
+    let past = x >= m.shown[p].to_f32() * m.wide[p]
+    let at = if past { m.count[p] } else { std.num.min(m.first[p] + slot, m.count[p]) }
+    if p == m.grab.pane && (at == m.grab.tab || at == m.grab.tab + 1u64) { return .Nowhere }
+    .Into(p, at)
+}
+
+/// Where the held tab would land with the pointer at `(x, y)` of the window.
+fn drop_at(m: DropMap, x: f32, y: f32) -> Drop {
+    if std.f32.abs(x - m.grab.x) < DRAG_SLOP && std.f32.abs(y - m.grab.y) < DRAG_SLOP { return .Nowhere }
+    if m.n <= 1u64 && y < TAB_H { return drop_in_strip(m, 0u64, x - m.left) }
+    if x < m.side || y >= TAB_H + m.tall { return .Nowhere }
+    let step = m.pw + 1.0
+    let p = std.num.min(((x - m.side) / step).to_u64(), m.n - 1u64)
+    let px = x - m.side - p.to_f32() * step
+    if m.n > 1u64 && y < TAB_H + PANE_TAB_H { return drop_in_strip(m, p, px) }
+    // The outer thirds of a pane open a new one beside it.
+    if m.n < MAX_PANES || m.sole {
+        let at = if px < m.pw / 3.0 { p } else if px > m.pw * 2.0 / 3.0 { p + 1u64 } else { NONE }
+        let stays = m.n > 1u64 && m.sole && (at == m.grab.pane || at == m.grab.pane + 1u64)
+        if at != NONE && !stays { return .Side(at) }
+    }
+    if m.n <= 1u64 || p == m.grab.pane { .Nowhere } else { .Pane(p) }
+}
+
+/// The part of the editor a dropped tab would fill, as left edge and width; no width for none.
+fn drop_span(s: State) -> [f32; 2] {
+    if !s.grab.on { return [0.0, 0.0] }
+    if s.drop is .Pane(p) { return [side_w(s) + p.to_f32() * (pane_w(s) + 1.0), pane_w(s)] }
+    if s.drop is .Side(at) {
+        // Where the new pane will be, once a pane left empty is gone.
+        let g = s.grab.pane
+        let gone = s.panes.len() > 1u64 && g < s.panes.len() && s.panes[g].tabs.len() == 1u64
+        let n = pane_count(s) + (if gone { 0u64 } else { 1u64 })
+        let to = if gone && at > g { at - 1u64 } else { at }
+        // The minimap makes way for a split.
+        let w = (std.f32.max(s.w - side_w(s), 160.0) - (n - 1u64).to_f32()) / n.to_f32()
+        return [side_w(s) + to.to_f32() * (w + 1.0), w]
+    }
+    [0.0, 0.0]
+}
+
+/// Where the insertion mark goes in the strip `st` of pane `p`, from its left edge; negative for none.
+fn drop_mark(s: State, p: u64, st: Strip) -> f32 {
+    if s.grab.on && s.drop is .Into(q, at) && q == p && at >= st.first {
+        // The end of a strip that does not fit is marked at the last tab shown.
+        return std.num.min(at - st.first, st.shown).to_f32() * st.wide
+    }
+    -1.0
+}
+
+/// Move the item at `from` to `to`, keeping the others in order.
+fn shift_item(mut v: Vec<u64>, from: u64, to: u64) {
+    let k = from
+    while k < to { v.swap(k, k + 1u64); k += 1u64 }
+    while k > to { v.swap(k, k - 1u64); k -= 1u64 }
+}
+
+/// Take the `t`-th tab out of pane `p`. If it was the one shown, `back` is shown instead when the
+/// pane has it, else the tab that took its place. The pane may be left empty.
+fn take_from_pane(mut s: State, p: u64, t: u64, back: u64) {
+    let last = s.panes[p].tabs.len() - 1u64
+    let act = s.panes[p].active
+    shift_item(mut s.panes[p].tabs, t, last)
+    s.panes[p].tabs.truncate(last)
+    if last == 0u64 { s.panes[p].active = 0u64; return }
+    if t != act {
+        if act > t { s.panes[p].active = act - 1u64 }
+        return
+    }
+    let show = std.num.min(t, last - 1u64)
+    let k: u64 = 0
+    while k < last {
+        if s.panes[p].tabs[k] == back { show = k; break }
+        k += 1u64
+    }
+    s.panes[p].active = show
+    let d = pane_doc(s, p)
+    s.panes[p].top = s.docs[d].top
+    s.panes[p].left = s.docs[d].left
+}
+
+/// Put `s.docs` in the order the panes show them, so the order outlives the split and the session
+/// saves it. Every index into `s.docs` is renumbered.
+fn order_docs(mut s: State) {
+    let n = s.docs.len()
+    let place: Vec<u64> = []
+    for _ in 0..n { place.push(NONE) }
+    let next: u64 = 0
+    let p: u64 = 0
+    while p < s.panes.len() {
+        let k: u64 = 0
+        while k < s.panes[p].tabs.len() {
+            let d = s.panes[p].tabs[k]
+            if place[d] == NONE { place[d] = next; next += 1u64 }
+            let to = place[d]
+            s.panes[p].tabs[k] = to
+            k += 1u64
+        }
+        p += 1u64
+    }
+    let i: u64 = 0
+    while i < n {
+        if place[i] == NONE { place[i] = next; next += 1u64 }
+        i += 1u64
+    }
+    let c = place[s.cur]
+    s.cur = c
+    // These name tabs by index: a pending second press starts over.
+    s.armed = 0u64
+    s.overwrite = 0u64
+    i = 0u64
+    while i < n {
+        while place[i] != i {
+            let to = place[i]
+            s.docs.swap(i, to)
+            place.swap(i, to)
+        }
+        i += 1u64
+    }
+}
+
+/// Move the held tab to where it was let go.
+fn drop_dragged(mut s: State) {
+    let g = s.grab
+    let d = s.drop
+    let_go(mut s)
+    if !g.on || d == .Nowhere { return }
+    // The tab under the pointer is another one now.
+    s.zone = .Nowhere
+    if s.panes.is_empty() { drop_from_top(mut s, g, d) } else { drop_from_pane(mut s, g, d) }
+    let c = s.cur
+    s.docs[c].preview = false
+}
+
+fn drop_from_top(mut s: State, g: TabGrab, d: Drop) {
+    let n = s.docs.len()
+    let t = g.tab
+    if t >= n { return }
+    if d is .Into(_, at) {
+        let to = std.num.min(if at > t { at - 1u64 } else { at }, n - 1u64)
+        let k = t
+        while k < to { s.docs.swap(k, k + 1u64); k += 1u64 }
+        while k > to { s.docs.swap(k, k - 1u64); k -= 1u64 }
+        s.cur = to
+        s.armed = 0u64
+        s.overwrite = 0u64
+        return
+    }
+    if d is .Side(at) {
+        let rest: Vec<u64> = []
+        let active: u64 = 0
+        let k: u64 = 0
+        while k < n {
+            if k != t {
+                if k == g.back || (g.back == t && k < t) || (g.back == t && k == t + 1u64) { active = rest.len() }
+                rest.push(k)
+            }
+            k += 1u64
+        }
+        // The only tab is shown on both sides.
+        if rest.is_empty() { rest.push(t) }
+        let o = rest[active]
+        let old = Pane { tabs: move rest, active, top: s.docs[o].top, left: s.docs[o].left }
+        let new = Pane { tabs: [t], active: 0u64, top: s.docs[t].top, left: s.docs[t].left }
+        if at == 0u64 {
+            s.panes.push(move new)
+            s.panes.push(move old)
+            s.pane = 0u64
+        } else {
+            s.panes.push(move old)
+            s.panes.push(move new)
+            s.pane = 1u64
+        }
+        s.cur = t
+        order_docs(mut s)
+    }
+}
+
+fn drop_from_pane(mut s: State, g: TabGrab, d: Drop) {
+    let src = g.pane
+    if src >= s.panes.len() || g.tab >= s.panes[src].tabs.len() { return }
+    let doc = s.panes[src].tabs[g.tab]
+    let dst = src
+    let at: u64 = 0
+    match d {
+        .Nowhere | .Side(_) => {}
+        .Into(q, k) => { dst = q; at = k }
+        .Pane(q) => { dst = q; at = NONE }
+    }
+    if dst >= s.panes.len() { return }
+    if d is .Side(k) {
+        take_from_pane(mut s, src, g.tab, g.back)
+        s.panes.push(Pane { tabs: [doc], active: 0u64 })
+        dst = std.num.min(k, s.panes.len() - 1u64)
+        let j = s.panes.len() - 1u64
+        while j > dst { s.panes.swap(j, j - 1u64); j -= 1u64 }
+        if src >= dst { src += 1u64 }
+    } else if dst == src {
+        let last = s.panes[src].tabs.len() - 1u64
+        let to = std.num.min(if at > g.tab { at - 1u64 } else { at }, last)
+        shift_item(mut s.panes[src].tabs, g.tab, to)
+        s.panes[src].active = to
+    } else {
+        take_from_pane(mut s, src, g.tab, g.back)
+        // A tab both panes had is moved rather than listed twice.
+        let k: u64 = 0
+        while k < s.panes[dst].tabs.len() && s.panes[dst].tabs[k] != doc { k += 1u64 }
+        if k == s.panes[dst].tabs.len() { s.panes[dst].tabs.push(doc) } else if at != NONE && at > k { at -= 1u64 }
+        let to = std.num.min(at, s.panes[dst].tabs.len() - 1u64)
+        shift_item(mut s.panes[dst].tabs, k, to)
+        s.panes[dst].active = to
+    }
+    s.panes[dst].top = s.docs[doc].top
+    s.panes[dst].left = s.docs[doc].left
+    if s.panes[src].tabs.is_empty() {
+        let j = src
+        while j + 1u64 < s.panes.len() { s.panes.swap(j, j + 1u64); j += 1u64 }
+        s.panes.truncate(j)
+        if dst > src { dst -= 1u64 }
+    }
+    s.pane = dst
+    s.cur = doc
+    order_docs(mut s)
+    if s.panes.len() == 1u64 { s.panes.clear(); s.pane = 0u64 }
+}

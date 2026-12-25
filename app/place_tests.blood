@@ -1,0 +1,18 @@
+namespace hema
+
+test "the window's place round trips, on a screen left of the main one too" {
+    let p = Place { left: -1800, top: -40, right: -600, bottom: 720, maximized: true, fullscreen: false }
+    assert parse_place(place_text(p)) is .Some(q) && q == p
+    let f = Place { left: 10, top: 20, right: 1210, bottom: 780, maximized: false, fullscreen: true }
+    assert parse_place(place_text(f)) is .Some(g) && g == f
+}
+
+test "a damaged window file is ignored" {
+    assert parse_place("") is .None
+    assert parse_place("10 20 300") is .None
+    assert parse_place("a b c d e f") is .None
+    // No size, inside out, and far outside any desktop.
+    assert parse_place("10 20 10 20 0 0") is .None
+    assert parse_place("900 700 100 100 0 0") is .None
+    assert parse_place("0 0 99999999999 99999999999 0 0") is .None
+}

@@ -151,27 +151,16 @@ fn split_pane(mut s: State) {
     }
     sync_active_pane(mut s)
     let ap = s.pane
-    let new_tabs: Vec<u64> = []
-    let new_doc = c
     if s.panes[ap].tabs.len() > 1u64 {
         // Move the active tab of the active pane into the new pane.
-        let act = s.panes[ap].active
-        new_doc = s.panes[ap].tabs[act]
-        let j = act
-        while j + 1u64 < s.panes[ap].tabs.len() {
-            s.panes[ap].tabs.swap(j, j + 1u64)
-            j += 1u64
-        }
-        s.panes[ap].tabs.truncate(j)
-        if s.panes[ap].active >= s.panes[ap].tabs.len() { s.panes[ap].active = s.panes[ap].tabs.len() - 1u64 }
-        new_tabs.push(new_doc)
-    } else {
-        // Find a doc not yet shown in the new pane, else share current doc.
-        let pick = if s.docs.len() > 1u64 { (c + 1u64) % s.docs.len() } else { c }
-        new_doc = pick
-        new_tabs.push(new_doc)
+        let g = TabGrab { on: true, pane: ap, tab: s.panes[ap].active, back: c }
+        let end = s.panes.len()
+        drop_from_pane(mut s, g, .Side(end))
+        return
     }
-    s.panes.push(Pane { tabs: move new_tabs, active: 0u64, top: s.docs[new_doc].top, left: s.docs[new_doc].left })
+    // Find a doc not yet shown in the new pane, else share current doc.
+    let new_doc = if s.docs.len() > 1u64 { (c + 1u64) % s.docs.len() } else { c }
+    s.panes.push(Pane { tabs: [new_doc], active: 0u64, top: s.docs[new_doc].top, left: s.docs[new_doc].left })
     s.pane = s.panes.len() - 1u64
     s.cur = new_doc
 }
@@ -196,7 +185,7 @@ fn close_pane_at(mut s: State, idx: u64) {
         j += 1u64
     }
     s.panes.truncate(j)
-    if s.pane >= s.panes.len() { s.pane = s.panes.len() - 1u64 }
+    if s.pane > idx || s.pane >= s.panes.len() { s.pane -= 1u64 }
     let d = pane_doc(s, s.pane)
     s.cur = d
     s.docs[d].top = s.panes[s.pane].top
@@ -259,6 +248,7 @@ fn move_tab_step(mut s: State, right: bool) {
             else { if a > 0u64 { a - 1u64 } else { return } }
         s.panes[p].tabs.swap(a, b)
         s.panes[p].active = b
+        order_docs(mut s)
         return
     }
     let n = s.docs.len()
@@ -281,34 +271,8 @@ fn move_tab_to_other_pane(mut s: State) {
     let dst = (src + 1u64) % s.panes.len()
     if s.panes[src].tabs.is_empty() { return }
     let act = std.num.min(s.panes[src].active, s.panes[src].tabs.len() - 1u64)
-    let doc_idx = s.panes[src].tabs[act]
-    // Remove from source pane.
-    let j = act
-    while j + 1u64 < s.panes[src].tabs.len() {
-        s.panes[src].tabs.swap(j, j + 1u64)
-        j += 1u64
-    }
-    s.panes[src].tabs.truncate(j)
-    // Add to destination pane (avoid duplicate).
-    let found = s.panes[dst].tabs.len()
-    let k: u64 = 0
-    while k < s.panes[dst].tabs.len() {
-        if s.panes[dst].tabs[k] == doc_idx { found = k; break }
-        k += 1u64
-    }
-    if found < s.panes[dst].tabs.len() {
-        s.panes[dst].active = found
-    } else {
-        s.panes[dst].tabs.push(doc_idx)
-        s.panes[dst].active = s.panes[dst].tabs.len() - 1u64
-    }
-    s.pane = dst
-    s.cur = doc_idx
-    if s.panes[src].tabs.is_empty() {
-        close_pane_at(mut s, src)
-    } else if s.panes[src].active >= s.panes[src].tabs.len() {
-        s.panes[src].active = s.panes[src].tabs.len() - 1u64
-    }
+    let g = TabGrab { on: true, pane: src, tab: act, back: s.cur }
+    drop_from_pane(mut s, g, .Pane(dst))
 }
 
 /// Adjust pane tab indices after tab `removed` is dropped from `s.docs`.
@@ -317,11 +281,14 @@ fn panes_after_drop(mut s: State, removed: u64) {
     let pk: u64 = 0
     while pk < s.panes.len() {
         let kept: Vec<u64> = []
+        let act = s.panes[pk].active
         let k: u64 = 0
         while k < s.panes[pk].tabs.len() {
             let t = s.panes[pk].tabs[k]
             if t < removed { kept.push(t) }
             else if t > removed { kept.push(t - 1u64) }
+            // A tab in front of the shown one went: the same one stays shown.
+            else if k < act { s.panes[pk].active = act - 1u64 }
             k += 1u64
         }
         s.panes[pk].tabs = move kept

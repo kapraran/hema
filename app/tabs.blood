@@ -28,6 +28,7 @@ fn close_tab(mut s: State, i: u64) {
 
 fn drop_tab(mut s: State, i: u64) {
     s.overwrite = 0u64
+    let_go(mut s)
     retire_doc_image(mut s, s.docs[i])
     if s.docs[i].path.len() > 0u64 {
         if s.closed.len() >= 32u64 {
@@ -77,9 +78,18 @@ fn unsaved_count(s: State) -> u64 {
     n
 }
 
-/// Ctrl+Q and the window's close button: unsaved tabs need a second press.
+/// How many tabs quitting would lose. The session keeps untitled ones, unless that just failed.
+fn lost_on_quit(s: State) -> u64 {
+    let keeps = s.settings.restore_session && !s.untitled_stuck
+    let n: u64 = 0
+    for d in s.docs { if unsaved(d) && !(keeps && is_untitled(d)) { n += 1u64 } }
+    n
+}
+
+/// Ctrl+Q and the window's close button: tabs that would be lost need a second press.
 fn request_quit(mut s: State) {
-    if unsaved_count(s) > 0u64 && s.armed != ARMED_QUIT { s.armed = ARMED_QUIT }
+    if s.armed != ARMED_QUIT { s.untitled_stuck = false }
+    if lost_on_quit(s) > 0u64 && s.armed != ARMED_QUIT { s.armed = ARMED_QUIT }
     else { s.request = .Quit }
 }
 

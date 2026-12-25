@@ -16,8 +16,9 @@ Zero Electron, zero LSPs, ~54 MB RAM. Named after Greek *αίμα* (*aíma*, blo
 
 ## Features
 
-- **Split panes & tabs**: up to 3 side-by-side panes, each with its own scrolling tab bar, preview tabs, tab reorder / move-to-pane, and reopen closed tab (`Ctrl+Shift+T`)
+- **Split panes & tabs**: up to 3 side-by-side panes, each with its own scrolling tab bar, preview tabs, tabs you drag to reorder, move to another pane, or drop on a side of the editor to open a new one (`Esc` cancels), and reopen closed tab (`Ctrl+Shift+T`)
 - **Single window, many files**: `hema a.txt b.txt` opens them all, and opening files from Explorer or the context menu hands them to the running Hema window instead of starting a second one
+- **Global session**: Hema reopens your last folder, its tabs and the window as you left it (size, position, maximized or `F11` fullscreen) wherever it is started from, and each folder keeps its own tabs. Untitled tabs come back with their text too, so quitting never asks about them (`ui.restoreSession`; kept in `%LOCALAPPDATA%\hema\sessions`, not in your projects)
 - **Fast navigation**: Goto Anything (`.gitignore`-aware ranked fuzzy search), Goto Symbol (`Ctrl+R`), Open Recent (`Ctrl+Shift+R`), status-bar breadcrumbs (`path › symbol`), zero-LSP Jump to Definition (`F12`, `Ctrl+click`), nav history (`Alt+Left` / `Alt+Right`), and command palette (`Ctrl+Shift+P`)
 - **Sidebar & workspace**: folder tree with per-type icons, live watch, right-click New File, New Folder, Rename, Delete to the Recycle Bin, Copy Path, and Copy Relative Path, with open tabs kept in sync
 - **Editing**: multiple cursors (`Ctrl+D`, `Alt+F3` select all, `Alt+drag` box selection), code folding with gutter arrows (braces, indentation, Markdown headings), indent guides, join lines, auto-pairs, and bracket matching

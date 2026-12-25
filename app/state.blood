@@ -131,13 +131,19 @@ pub enum Msg {
     FoldClick(u64, u64)
     /// Click inside split pane `p` (pane, line, col, shift, clicks)
     PaneClick(u64, u64, u64, bool, u32)
-    /// Click inside split pane `p`'s tab strip at local x coordinate `px`
-    PaneTabHit(u64, f32)
+    /// Click inside split pane `p`'s tab strip at local x coordinate `px`, `y` from the window's top
+    PaneTabHit(u64, f32, f32)
     /// Scroll wheel inside split pane `p`
     PaneWheel(u64, f32)
     Drag(u64, u64)
     Release
     Tab(u64)
+    /// Press on a tab of the top bar at this point of the window: selects it, and may start a drag.
+    TabPress(u64, f32, f32)
+    /// The held tab would now land somewhere else.
+    TabOver(Drop)
+    /// Stop dragging a tab and leave it where it was.
+    DragOff
     CloseTab(u64)
     /// Scroll the tabs of pane `p` by one; true moves on to later ones.
     TabWheel(u64, bool)
@@ -207,8 +213,13 @@ pub struct State {
     side_grab: bool = false
     grab_y: f32 = 0.0
     grab_top: f32 = 0.0
+    /// The tab held down with the pointer, and where it would land.
+    grab: TabGrab = TabGrab {}
+    drop: Drop = .Nowhere
     /// Unsaved work waiting for a second press: 0 nothing, tab index + 1, or `ARMED_QUIT`.
     armed: u64 = 0
+    /// Quitting could not write the untitled tabs, so it has to be asked for again.
+    untitled_stuck: bool = false
     /// Column Up and Down aim for, valid while the caret is still at `goal_at`.
     goal_col: u64 = 0
     goal_at: u64 = 18446744073709551615
@@ -255,6 +266,8 @@ pub struct State {
     request: Request = .Nothing
     /// The open folder, absolute, with forward slashes.
     root: str = ""
+    /// No folder is open: `root` only gives relative paths a start, and is not listed or watched.
+    no_folder: bool = false
     /// Parsed `.gitignore` rules for the open folder.
     ignores: Vec<IgnoreRule> = []
     /// Windows' handle for name changes in it, 0 when not watching.

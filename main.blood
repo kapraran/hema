@@ -7,6 +7,7 @@ fn window_title(s: State) -> str {
     let i = s.cur
     if s.docs[i].blank { return copy_str("Hema") }
     let mark = if s.docs[i].dirty { "• " } else { "" }
+    if s.no_folder { return "${mark}${base_name(s.docs[i].path)} — Hema" }
     "${mark}${base_name(s.docs[i].path)} — ${base_name(s.root)} — Hema"
 }
 
@@ -67,6 +68,13 @@ pub fn main() -> u8 {
         let snapshot_sig = recovery_signature(state)
         let recover_sig = snapshot_sig
         let recover_at: u64 = 0
+        let session_sig = session_signature(state)
+        // The window's place: now, at the last check, and as written to disk.
+        let place = Place {}
+        let place_seen = place
+        let place_saved = place
+        // Turns left to paint at the restored size before the window is seen.
+        let cloaked: u64 = 0
         while r.next(
             mut state,
             |s, mut sh| {
@@ -86,8 +94,19 @@ pub fn main() -> u8 {
                 inited = true
                 appear_at_once(host)
                 set_icon(host)
+                if state.settings.restore_session && load_place() is .Some(p) {
+                    put_back(host, p)
+                    place = p
+                    place_saved = p
+                    cloaked = 2u64
+                    r.wake_now()
+                }
                 state.revealed = true
+            } else if cloaked > 0u64 {
+                cloaked -= 1u64
+                if cloaked == 0u64 { cloak(Dwm.hwnd(host), false) } else { r.wake_now() }
             }
+            if inited && cloaked == 0u64 { place = place_now(Dwm.hwnd(host), place) }
             if inited && right_press(mut state, Dwm.hwnd(host)) is .Some(at) {
                 let _ = r.send(mut state, ui.app.MAIN, .RightClick(at[0u64], at[1u64]), |mut s, move msg, mut cmds| { update(mut s, move msg); perform(mut s, mut cmds, host) })
             }
@@ -119,6 +138,18 @@ pub fn main() -> u8 {
                         q += 1u64
                     }
                 }
+                // Saved as tabs change too: Windows shutting down never gets to the end of `main`.
+                let tabs_now = session_signature(state)
+                if tabs_now != session_sig {
+                    session_sig = tabs_now
+                    if state.settings.restore_session { save_session(state) }
+                }
+                // Written once the window rests, not at every step of a drag.
+                if place != place_saved && place == place_seen {
+                    place_saved = place
+                    if state.settings.restore_session { save_place(place) }
+                }
+                place_seen = place
             }
             if inited {
                 let sig = recovery_signature(state)
@@ -136,10 +167,11 @@ pub fn main() -> u8 {
                 }
             }
         }
-        // The window is closed: unsaved work was discarded on purpose, so drop the snapshot.
-        remove_recovery()
-        // Remember the tabs for next time.
-        if state.settings.restore_session { save_session(mut state) }
+        // The window is closed: unsaved changes to files were discarded on purpose, so the
+        // snapshot keeps only the untitled tabs.
+        let _ = save_untitled(state)
+        // Remember the folder, tabs, carets and the window's place for next time.
+        if state.settings.restore_session { save_session(state); save_place(place) }
         0u8
     }
 }

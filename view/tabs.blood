@@ -11,7 +11,7 @@ fn paint_top(mut v: ui.View<Msg>, s: State) {
     if lit { round_fill(mut v, 8.0, 5.0, 30.0, TAB_H - 10.0, 6.0, ink(raised(th))) }
     label_mid(mut v, GLYPH_MENU, 8.0, 5.0, 30.0, TAB_H - 10.0, ink(if lit { th.fg } else { soft(th) }), glyph(14.0))
     if open { paint_titles(mut v, s); return }
-    if s.side { label(mut v, base_name(s.root), MENU_BTN + 2.0, 0.0, SIDE_W - MENU_BTN - 12.0, TAB_H, ink(soft(th)), sans()) }
+    if s.side { label(mut v, if s.no_folder { copy_str("No folder open") } else { base_name(s.root) }, MENU_BTN + 2.0, 0.0, SIDE_W - MENU_BTN - 12.0, TAB_H, ink(soft(th)), sans()) }
     // When split into 2-3 panes, each pane renders its own tab bar.
     if s.panes.len() > 1u64 { return }
     let st = top_strip(s)
@@ -46,6 +46,8 @@ fn paint_top(mut v: ui.View<Msg>, s: State) {
         if st.first > 0u64 { fill(mut v, tabs_x(s), 6.0, 2.0, TAB_H - 12.0, ink(edge(th))) }
         paint_more(mut v, s, tabs_x(s) + st.shown.to_f32() * width, TAB_H, st.first, after, s.zone == .More)
     }
+    let mark = drop_mark(s, 0u64, st)
+    if mark >= 0.0 { round_fill(mut v, tabs_x(s) + mark - 1.0, 5.0, 3.0, TAB_H - 10.0, 1.5, ink(th.accent)) }
 }
 
 /// How many tabs are out of view before/after the current strip.
@@ -100,4 +102,6 @@ fn paint_pane_tabs(mut v: ui.View<Msg>, s: State, p: u64, wide: f32, active_pane
         let lit = s.zone is .PaneMore(zp) && zp == p
         paint_more(mut v, s, st.shown.to_f32() * tw, PANE_TAB_H, st.first, after, lit)
     }
+    let mark = drop_mark(s, p, st)
+    if mark >= 0.0 { round_fill(mut v, std.f32.min(std.f32.max(mark - 1.0, 0.0), wide - 3.0), 3.0, 3.0, PANE_TAB_H - 6.0, 1.5, ink(th.accent)) }
 }

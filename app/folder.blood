@@ -61,6 +61,7 @@ fn relist(dir: str, depth: u64, old: Vec<Node>, ignores: Vec<IgnoreRule>, mut ou
 fn refresh_tree(mut s: State) -> bool needs { std.sys.Fs } {
     // The file list for Ctrl+P is rebuilt on next use; an open list keeps the one it indexes.
     if s.mode != .Goto { s.index.clear() }
+    if s.no_folder { return false }
     let next: Vec<Node> = []
     relist(".", 0u64, s.tree, s.ignores, mut next)
     let same = next.len() == s.tree.len()
@@ -76,22 +77,29 @@ fn refresh_tree(mut s: State) -> bool needs { std.sys.Fs } {
 
 // ---- switching --------------------------------------------------------------
 
+/// The open folder's Git branch, or empty.
+fn folder_branch(s: State) -> str needs { std.sys.Fs } {
+    if s.settings.git_gutter && !s.no_folder { read_git_branch() } else { copy_str("") }
+}
+
 /// Point the sidebar, the watcher and relative paths at the current folder.
 fn show_folder(mut s: State) needs { std.sys.Fs, Win32 } {
     s.root = current_folder()
-    s.branch = if s.settings.git_gutter { read_git_branch() } else { copy_str("") }
-    load_gitignore(mut s)
+    s.branch = folder_branch(s)
+    s.ignores.clear()
     s.tree.clear()
     s.index.clear()
     s.side_top = 0.0
+    if s.no_folder { return }
+    load_gitignore(mut s)
     list_dir(".", 0u64, s.ignores, mut s.tree)
     watch_folder(mut s)
 }
 
-/// Open `dir`: saved tabs close (their folder remembers them), unsaved ones stay, and the new
-/// folder's own tabs come back.
-fn switch_folder(mut s: State, dir: str) needs { std.sys.Fs, std.sys.Clock, Win32 } {
-    save_session(mut s)
+/// Open `dir`: saved tabs close (the session remembers them for their folder), unsaved ones stay,
+/// and the new folder's own tabs come back. Tabs opened without a folder all stay.
+fn switch_folder(mut s: State, dir: str) needs { std.sys.Fs, std.sys.Env, std.sys.Clock, Win32 } {
+    save_session(s)
     let old = copy_str(s.root)
     if !enter_folder(dir) { s.note = "cannot open folder ${dir}"; return }
     // Kept tabs must still name the same files from the new folder.
@@ -104,10 +112,11 @@ fn switch_folder(mut s: State, dir: str) needs { std.sys.Fs, std.sys.Clock, Win3
         }
         k += 1u64
     }
-    close_saved(mut s, s.docs.len())
+    if !s.no_folder { close_saved(mut s, s.docs.len()) }
+    s.no_folder = false
     show_folder(mut s)
     s.side = true
-    restore_session(mut s)
+    let _ = restore_session(mut s)
     s.note = "opened folder ${s.root}"
 }
 

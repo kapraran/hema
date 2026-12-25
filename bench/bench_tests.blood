@@ -240,6 +240,37 @@ pub fn bench_open_menu(mut b: std.perf.Bencher) -> u64 {
     acc
 }
 
+/// Matching a dragged tab against the panes: what a pointer move costs when nothing changes.
+pub fn bench_drag_move(mut b: std.perf.Bencher) -> u64 {
+    let s = busy()
+    show_doc(mut s, "other.js", big_js(200u64))
+    split_pane(mut s)
+    update(mut s, .PaneTabHit(0u64, 20.0, TAB_H + 10.0))
+    let m = drop_map(s)
+    let acc: u64 = 0
+    while b.step() {
+        acc += if drop_at(m, 240.0 + (acc % 900u64).to_f32(), 300.0) == m.drop { 2u64 } else { 1u64 }
+    }
+    acc
+}
+
+/// A frame with the landing place shown, as it moves from one side to the other.
+pub fn bench_drag_frame(mut b: std.perf.Bencher) -> u64 {
+    let s = busy()
+    show_doc(mut s, "other.js", big_js(2000u64))
+    let w = ui.Scene.open<Msg>(8192, 1200.0, 760.0)
+    let sh = ui.FakeShell {}
+    update(mut s, .TabPress(0u64, 300.0, 20.0))
+    let acc: u64 = 0
+    while b.step() {
+        update(mut s, .TabOver(.Side(acc % 2u64)))
+        w.invalidate()
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+        acc += 1u64
+    }
+    acc
+}
+
 /// Switching to another tab and drawing it.
 pub fn bench_open_tab(mut b: std.perf.Bencher) -> u64 {
     let s = busy()

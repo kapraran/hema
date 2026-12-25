@@ -1,0 +1,112 @@
+namespace hema
+
+test "the session comes back from the global folder" {
+    provide { std.sys.Host } { session_round_trip()? }
+}
+
+fn session_round_trip() needs { std.sys.Env, std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, std.Malformed } {
+    let dir = std.r#test.TempDir.with_prefix("hema-session")?
+    defer std.r#test.TempDir.close(move dir) catch {
+        std.sys.IoError { .. } => {}
+    }
+    let at = slashes("${dir.path()}/sessions")
+    let root = slashes(dir.path())
+    std.sys.write_text("${root}/a.txt", "one\n")?
+    std.sys.write_text("${root}/b.txt", "two\n")?
+    assert last_folder_in(at) == ""
+
+    let s = new_state()
+    s.root = copy_str("C:/work")
+    show_doc(mut s, "${root}/a.txt", "one\n")
+    s.docs[0u64].caret = 2u64
+    show_doc(mut s, "${root}/gone.txt", "gone\n")
+    show_doc(mut s, "${root}/b.txt", "two\n")
+    s.cur = 0u64
+    save_session_in(s, at)
+    assert last_folder_in(at) == "C:/work"
+
+    // Same folder, spelled in another case; the file that is gone is skipped.
+    let back = new_state()
+    back.root = copy_str("c:/WORK")
+    assert restore_session_in(mut back, at) == NO_UNTITLED
+    assert back.docs.len() == 2u64 && back.cur == 0u64
+    assert back.docs[0u64].path == "${root}/a.txt" && back.docs[0u64].caret == 2u64
+
+    // Another folder has tabs of its own.
+    let other = new_state()
+    other.root = copy_str("C:/other")
+    let _ = restore_session_in(mut other, at)
+    assert other.docs.len() == 1u64 && other.docs[0u64].blank
+
+    // With no folder open, none is remembered, but the tabs are.
+    s.no_folder = true
+    save_session_in(s, at)
+    assert last_folder_in(at) == ""
+    let loose = new_state()
+    loose.no_folder = true
+    let _ = restore_session_in(mut loose, at)
+    assert loose.docs.len() == 2u64
+
+    // Several untitled tabs come back with their text, the same one in front.
+    press(mut s, 110u32)
+    update(mut s, .Typed("first idea"))
+    press(mut s, 110u32)
+    update(mut s, .Typed("second idea"))
+    s.cur = s.docs.len() - 2u64
+    save_session_in(s, at)
+    let next = new_state()
+    next.no_folder = true
+    let n = restore_session_in(mut next, at)
+    let kept: Vec<Recovered> = []
+    parse_recovery(snapshot_text(s, true), mut kept)
+    assert apply_recovered(mut next, kept) == 2u64
+    show_untitled(mut next, n)
+    assert next.docs.len() == 4u64 && next.docs[next.cur].text == "first idea"
+    assert next.docs[3u64].text == "second idea" && next.docs[3u64].dirty
+}
+
+test "quitting asks about changed files, not about untitled tabs the session keeps" {
+    let s = new_state()
+    press(mut s, 110u32)
+    update(mut s, .Typed("idea"))
+    update(mut s, .CloseWindow)
+    assert s.request is .Quit && s.armed == 0u64
+
+    s.request = .Nothing
+    show_doc(mut s, "a.go", "a")
+    update(mut s, .Typed("1"))
+    update(mut s, .CloseWindow)
+    assert s.armed == ARMED_QUIT && lost_on_quit(s) == 1u64 && !(s.request is .Quit)
+
+    // The snapshot a clean exit leaves has only the untitled tab.
+    let kept: Vec<Recovered> = []
+    parse_recovery(snapshot_text(s, true), mut kept)
+    assert kept.len() == 1u64 && kept[0u64].text == "idea"
+
+    // Without sessions nothing keeps it, so it is asked about as well.
+    let off = new_state()
+    off.settings.restore_session = false
+    press(mut off, 110u32)
+    update(mut off, .Typed("idea"))
+    update(mut off, .CloseWindow)
+    assert off.armed == ARMED_QUIT && !(off.request is .Quit)
+}
+
+test "the session signature follows tabs, not carets" {
+    let s = doc_of("hello")
+    let before = session_signature(s)
+    s.docs[0u64].caret = 3u64
+    assert session_signature(s) == before
+    show_doc(mut s, "b.txt", "two\n")
+    assert session_signature(s) != before
+}
+
+test "nothing is listed or indexed without a folder" {
+    provide { std.sys.Host } {
+        let s = new_state()
+        s.no_folder = true
+        assert !refresh_tree(mut s) && s.tree.is_empty()
+        index_files(mut s)
+        assert s.index.is_empty()
+    }
+}

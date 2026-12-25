@@ -39,6 +39,8 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
     let map_grab = s.map_grab
     let bar_grab = s.bar_grab
     let zone = s.zone
+    let held = s.grab.on
+    let drops = drop_map(s)
     let palette = s.mode != .Edit
     let pal_left_in = pal_x(s)
     let pal_tall = pal_h(s)
@@ -83,9 +85,15 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                         else if on_more { .Send(.TabPage(0u64)) }
                         else if !on_tab { .Take }
                         else if on_close { .Send(.CloseTab(t)) }
-                        else { .Send(.Tab(t)) }
+                        else { .Send(.TabPress(t, ev.x, ev.y)) }
                     }
+                    .Up { .. } => if held { .Send(.Release) } else { .Pass }
+                    .Cancel => if held { .Send(.DragOff) } else { .Pass }
                     .Move => {
+                        if held {
+                            let d = drop_at(drops, ev.x, ev.y)
+                            return if d != drops.drop { .Send(.TabOver(d)) } else { .Take }
+                        }
                         // Press and slide: the bar still holds the pointer.
                         if menu is .Bar(o) {
                             let to = title_at(ev.x)
@@ -205,7 +213,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                         if on_row { .Send(.Pick(row)) }
                         else if flag != NONE { .Send(.FindFlag(flag)) }
                         else if on_panel { .Take }
-                        else if on_ptab { .Send(.PaneTabHit(hit_pane, px)) }
+                        else if on_ptab { .Send(.PaneTabHit(hit_pane, px, y + TAB_H)) }
                         else if on_bar { .Send(.BarDown(hit_pane, py)) }
                         else if greet != NONE { .Send(.Run(HELLO[greet])) }
                         else if unop_hit != NONE { .Send(.UnopenedAction(unop_hit)) }
@@ -218,7 +226,11 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                         else { .Send(.Click(line, col, ev.mods.shift, clicks)) }
                     }
                     .Move => {
-                        if bar_grab { .Send(.BarDrag(py)) }
+                        if held {
+                            let d = drop_at(drops, x + drops.side, y + TAB_H)
+                            if d != drops.drop { .Send(.TabOver(d)) } else { .Take }
+                        }
+                        else if bar_grab { .Send(.BarDrag(py)) }
                         else if dragging { .Send(.Drag(line, col)) }
                         else {
                             let z: Zone = if on_row { .Row } else if flag != NONE { .Flag(flag) } else if on_panel { .Panel }
@@ -239,7 +251,8 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                         }
                     }
                     .Leave => if zone != .Nowhere { .Send(.Over(.Nowhere)) } else { .Pass }
-                    .Up { .. } | .Cancel => .Send(.Release)
+                    .Up { .. } => .Send(.Release)
+                    .Cancel => .Send(if held { .DragOff } else { .Release })
                     .Wheel { dx, dy, precise, .. } => {
                         if on_panel { if dy != 0.0 { .Send(.PalWheel(dy > 0.0)) } else { .Take } }
                         else if on_ptab { if dy != 0.0 { .Send(.TabWheel(hit_pane, dy > 0.0)) } else { .Take } }
@@ -275,6 +288,18 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
             }
         }
         v.col("status", ui.Box { h: .Fixed(STATUS_H), style: chrome }) { mut v => paint_status(mut v, s, width) }
+    }
+    let landing = drop_span(s)
+    if landing[1u64] > 0.0 {
+        // Where a dragged tab would go. Colours blend in linear light, so a little alpha shows a lot.
+        let target = v.style(ui.Style { overlay: true, blocks_input: false, bg: .Some(tint(th.accent, 0.04)), border_w: 1.0, border: .Some(tint(th.accent, 0.3)) })
+        v.row("landing", ui.Box { h: .Fixed(body_top + height) }) { mut v =>
+            v.col("gap", ui.Box { w: .Fixed(landing[0u64]) }) { mut _v => }
+            v.col("drop", ui.Box { w: .Fixed(landing[1u64]), h: .Fill }) { mut v =>
+                v.col("space", ui.Box { h: .Fixed(body_top) }) { mut _v => }
+                v.col("panel", ui.Box { h: .Fixed(height), style: target }) { mut _v => }
+            }
+        }
     }
     if palette {
         v.row("palette", ui.Box { h: .Fixed(body_top + PAL_Y + pal_tall) }) { mut v =>

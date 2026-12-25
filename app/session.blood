@@ -1,22 +1,47 @@
 namespace hema
 
-// The open tabs, remembered between runs.
+// The global session: the last open folder and each folder's tabs, remembered between runs in
+// `%LOCALAPPDATA%\hema\sessions`. Where Hema is started from doesn't matter.
 
-/// Kept in the folder Hema is run in, so its relative paths stay true.
-const SESSION: str = ".hema-session"
+/// Names the folder open last time; empty when there was none.
+const LAST_FOLDER: str = "last-folder"
+/// Where older versions kept a folder's tabs: in the folder itself. Read once, never written.
+const OLD_SESSION: str = ".hema-session"
 
-/// One line per saved tab: `*` for the current one, the caret, a tab, the path.
+/// No untitled tab was the current one.
+const NO_UNTITLED: u64 = 18446744073709551615
+
+/// One line per tab with a file: `*` for the current one, the caret, a tab, the path. The text of
+/// untitled tabs is in the snapshot (`app/recovery`); when one is current, a line `*n`, a tab and
+/// `?` says it is the n-th of them.
 fn session_text(s: State) -> str {
     let out = ""
+    let untitled: u64 = 0
     let k: u64 = 0
     while k < s.docs.len() {
         if s.docs[k].path.len() > 0u64 {
             let mark = if k == s.cur { "*" } else { "" }
             out.push("${mark}${s.docs[k].caret}\t${s.docs[k].path}\n")
+        } else if is_untitled(s.docs[k]) {
+            if k == s.cur { out = "*${untitled}\t?\n${out}" }
+            untitled += 1u64
         }
         k += 1u64
     }
     out
+}
+
+/// Make the n-th untitled tab the current one, if there is one.
+fn show_untitled(mut s: State, n: u64) {
+    let seen: u64 = 0
+    let k: u64 = 0
+    while k < s.docs.len() {
+        if is_untitled(s.docs[k]) {
+            if seen == n { s.cur = k; reveal(mut s); return }
+            seen += 1u64
+        }
+        k += 1u64
+    }
 }
 
 fn session_entries(text: str, mut out: Vec<Found>, mut current: u64) {
@@ -42,34 +67,86 @@ fn session_entries(text: str, mut out: Vec<Found>, mut current: u64) {
     }
 }
 
-fn save_session(mut s: State) needs { std.sys.Fs } {
-    let text = session_text(s)
-    // Nothing named is open: leave no file behind in a folder that had none.
-    if text.len() == 0u64 {
-        try { let _ = std.sys.Fs.read_text(SESSION)? } catch {
-            std.sys.IoError { .. } => return
-            std.Malformed { .. } => {}
-        }
+fn sessions_dir() -> str needs { std.sys.Env } { "${recovery_dir()}/sessions" }
+
+/// The file in `sessions_dir` holding the tabs of folder `root`. Windows ignores case in paths.
+@overflow(wrap) fn session_name(root: str, no_folder: bool) -> str {
+    if no_folder { return copy_str("no-folder.tabs") }
+    let h: u64 = 1469598103934665603u64
+    let i: u64 = 0
+    while i < root.len() {
+        h = (h ^ lower(root.byte(i)).to_u64()) * 1099511628211u64
+        i += 1u64
     }
-    // The window is already gone: all that is lost is which tabs to reopen.
-    let _ = write_file_atomic(SESSION, text)
+    "${h}.tabs"
 }
 
-/// Reopen last time's tabs, carets where they were. Missing files are skipped.
-fn restore_session(mut s: State) needs { std.sys.Fs, std.sys.Clock } {
+/// Changes when the folder, the tabs or the current tab do. Carets are left out: they move with
+/// every key, and are saved when the folder or the window closes.
+@overflow(wrap) fn session_signature(s: State) -> u64 {
+    let h: u64 = (1469598103934665603u64 ^ s.cur) * 1099511628211u64
+    for b in 0..s.root.len() { h = (h ^ s.root.byte(b).to_u64()) * 1099511628211u64 }
+    let k: u64 = 0
+    while k < s.docs.len() {
+        let p = s.docs[k].path
+        let i: u64 = 0
+        while i < p.len() {
+            h = (h ^ p.byte(i).to_u64()) * 1099511628211u64
+            i += 1u64
+        }
+        h = (h ^ 10u64) * 1099511628211u64
+        k += 1u64
+    }
+    h
+}
+
+fn read_or_empty(path: str) -> Option<str> needs { std.sys.Fs } {
+    try {
+        .Some(std.sys.Fs.read_text(path)?)
+    } catch {
+        std.sys.IoError { .. } => .None
+        std.Malformed { .. } => .None
+    }
+}
+
+fn save_session_in(s: State, dir: str) needs { std.sys.Fs } {
+    try {
+        std.sys.Fs.make_dir_all(dir)?
+    } catch {
+        // All that is lost is which tabs to reopen.
+        std.sys.IoError { .. } => return
+    }
+    // Atomic but not flushed to the disk: this runs while the window is in use.
+    let _ = write_recovery_file("${dir}/${session_name(s.root, s.no_folder)}", session_text(s))
+    let last = if s.no_folder { copy_str("") } else { copy_str(s.root) }
+    let _ = write_recovery_file("${dir}/${LAST_FOLDER}", last)
+}
+
+fn save_session(s: State) needs { std.sys.Fs, std.sys.Env } { save_session_in(s, sessions_dir()) }
+
+/// The folder open last time, or empty.
+fn last_folder_in(dir: str) -> str needs { std.sys.Fs } {
+    if read_or_empty("${dir}/${LAST_FOLDER}") is .Some(text) { return copy_str(text.trim()) }
+    copy_str("")
+}
+
+/// Reopen the current folder's tabs, carets where they were. Missing files are skipped. Returns
+/// which untitled tab was the current one, for `show_untitled`, or `NO_UNTITLED`.
+fn restore_session_in(mut s: State, dir: str) -> u64 needs { std.sys.Fs, std.sys.Clock } {
     let entries: Vec<Found> = []
     let current: u64 = 0
-    try {
-        let text = std.sys.Fs.read_text(SESSION)?
+    if read_or_empty("${dir}/${session_name(s.root, s.no_folder)}") is .Some(text) {
         session_entries(text, mut entries, mut current)
-    } catch {
-        std.sys.IoError { .. } => return
-        std.Malformed { .. } => return
+    } else if !s.no_folder {
+        if read_or_empty("${s.root}/${OLD_SESSION}") is .Some(old) { session_entries(old, mut entries, mut current) }
     }
-    let shown: u64 = 0
+    if entries.is_empty() { return NO_UNTITLED }
+    let untitled = if current < entries.len() && entries[current].path == "?" { entries[current].line } else { NO_UNTITLED }
+    let shown = s.cur
     let k: u64 = 0
     while k < entries.len() {
         let path = copy_str(entries[k].path)
+        if path == "?" || !entry_exists(path) { k += 1u64; continue }
         open_path(mut s, path)
         let i = s.cur
         if s.docs[i].path == path {
@@ -84,4 +161,18 @@ fn restore_session(mut s: State) needs { std.sys.Fs, std.sys.Clock } {
     }
     if shown < s.docs.len() { s.cur = shown }
     s.note = copy_str("")
+    untitled
+}
+
+fn restore_session(mut s: State) -> u64 needs { std.sys.Fs, std.sys.Env, std.sys.Clock } { restore_session_in(mut s, sessions_dir()) }
+
+/// Go back to the folder of last time. Without one (first run, or it is gone) no folder is open,
+/// and relative paths start from the user's own folder rather than wherever Hema was started.
+fn enter_last_folder(mut s: State) needs { std.sys.Fs, std.sys.Env, Win32 } {
+    if s.settings.restore_session {
+        let last = last_folder_in(sessions_dir())
+        if last.len() > 0u64 && enter_folder(last) { return }
+    }
+    s.no_folder = true
+    if std.sys.Env.var("USERPROFILE") is .Some(home) { let _ = enter_folder(home) }
 }

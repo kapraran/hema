@@ -29,7 +29,7 @@ fn paint_status(mut v: ui.View<Msg>, s: State, width: f32) {
     let n = s.cur
     if s.armed != 0u64 {
         let what = if s.armed == ARMED_QUIT {
-            "${unsaved_count(s)} unsaved — Ctrl+S saves, close again to discard"
+            "${lost_on_quit(s)} unsaved — Ctrl+S saves, close again to discard"
         } else {
             "${base_name(s.docs[s.armed - 1u64].path)} is not saved — close it again to discard, Ctrl+S saves"
         }

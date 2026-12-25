@@ -56,7 +56,7 @@ Every file is `namespace hema`; folders are only for people. `*_tests.blood` sit
 | Where | What |
 |---|---|
 | `main.blood` | `main`, the window loop, the window title |
-| `app/` | `state` (State, Msg, sizes), `update` (the only place messages change state), `keys`, `tabs` (and discard confirmation), `palette`, `scroll`, `layout` (geometry, word wrap), `settings` (`.hema.json`, applying `.editorconfig` to tabs), `files` (`load_start`; `perform`: disk, clipboard, window), `session`, `disk` (tabs follow their files), `folder` (open folder, tree), `browse` (Open/Save As picker), `menu`, `watch` (Win32: folder watch, right button, Explorer), `snap` (no fade-in, title bar colours, window icon) |
+| `app/` | `state` (State, Msg, sizes), `update` (the only place messages change state), `keys`, `tabs` (and discard confirmation), `panes`, `drag` (dragging tabs), `palette`, `scroll`, `layout` (geometry, word wrap), `settings` (`.hema.json`, applying `.editorconfig` to tabs), `files` (`load_start`; `perform`: disk, clipboard, window), `session`, `disk` (tabs follow their files), `folder` (open folder, tree), `browse` (Open/Save As picker), `menu`, `watch` (Win32: folder watch, right button, Explorer), `snap` (no fade-in, title bar colours, window icon) |
 | `editor/` | `doc` (text, line index, lex checkpoints), `edit`, `cursors`, `editorconfig` (rules, globs, found indentation, tidying on save), `find`, `symbols`, `complete` |
 | `cli/` | `cli` (headless dispatcher), `hash` (2-char base32 FNV-1a hashlines, workspace walker), `outline` (`outline`, token-budgeted `map`), `read` (batch symbol/range hashline reader), `find` (lexer-aware SIMD search), `edit` (hash-anchored atomic single/batch patches) |
 | `lang/` | `highlight` (Lang, lex_line, Go and Markdown), `scanners` (other languages) |
@@ -98,6 +98,8 @@ Every file is `namespace hema`; folders are only for people. `*_tests.blood` sit
 - Everything that opens (menus, palette, goto, find, tabs) shows in the next frame, with no transition. The `bench_open_*`
   benches time each from the key to its frame.
 - No animations and no draw timers: an idle window draws nothing. Hover sends a message only when the zone changes.
+  Dragging a tab too: `drop_at` runs on each move, but a frame is drawn only when the landing place changes, so no
+  picture of the tab follows the pointer. `order_docs` keeps `docs` in the panes' order; it renumbers every tab index.
   The loop wakes every 250 ms to `lstat` open files and poll the folder watch; a message (and so a draw) is sent
   only when something differs.
 - Longest known cost: `syntax.lex_line` is about 80 ns a byte, so a screen of 3600-byte lines takes about 6 ms.
@@ -121,7 +123,9 @@ Every file is `namespace hema`; folders are only for people. `*_tests.blood` sit
   any chord other than close/quit, and clicking elsewhere withdraw it. The window's X goes through `sh.on_close`.
 - Saves are atomic (`write_file_atomic`, temp + durable rename), never a truncating write. Dirty tabs are snapshotted
   to `%LOCALAPPDATA%/hema/recovery.dat` after a 1.5 s typing pause (`app/recovery.blood`, driven from `main`'s loop so
-  no redraw happens) and restored as dirty tabs on an unclean next launch; clean exits remove the snapshot.
+  no redraw happens) and restored as dirty tabs on the next launch. A clean exit keeps only the untitled tabs in the
+  snapshot: they are work in progress and part of the session (the user's wish), so quitting doesn't ask about them
+  (`lost_on_quit`) unless `ui.restoreSession` is off or writing them failed. Closing an untitled tab still asks.
 - Sidebar Delete goes through the Recycle Bin (`SHFileOperationW`, undo allowed); Replace in Files shows hit/file
   counts in `.ConfirmReplace` mode and only writes on the second Enter.
 - One GUI window per user session: `app/instance.blood` holds a `Local\hema-gui-<hash>` mutex and passes second-launch
@@ -139,8 +143,14 @@ Every file is `namespace hema`; folders are only for people. `*_tests.blood` sit
 - Undo takes a word at a time (`Doc.run`). Each text has an id, and a tab is unsaved when its id is not the saved one:
   use `mark_saved`, don't set `dirty`.
 - Inner drawing loops read the tab width and the text's bytes into locals first: looking them up per character cost 3%.
-- The open tabs are remembered in `.hema-session` in the folder Hema
-  is run in. To try the app without touching the user's theme, start it with another `USERPROFILE`.
+- The session is global (`app/session.blood`), as in Sublime Text: `%LOCALAPPDATA%/hema/sessions` holds `last-folder` and one
+  `.tabs` file per folder. A launch without a folder argument reopens the last one; the folder Hema is started in is
+  never used. With none to reopen, `State.no_folder` is set: `root` is the user's profile, but it is not listed, indexed
+  or watched. It is saved when the tabs change (`session_signature`) and on exit. The old per-folder `.hema-session` is
+  read only when a folder has no `.tabs` file yet.
+- The window's normal rectangle, maximized and fullscreen (F11, Blood's own) are in `sessions/window` (`app/place.blood`).
+  At launch the hidden window is cloaked, put back, painted for two turns and then uncloaked, so it never jumps.
+- To try the app without touching the user's settings or session, start it with another `USERPROFILE` and `LOCALAPPDATA`.
 - "Blood" is scheme 0 and the default.
 - A clean tab always shows the file as it is on disk. Unsaved edits are never replaced: the tab is flagged, and
   saving over someone else's change takes a second Ctrl+S.

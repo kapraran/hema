@@ -166,6 +166,7 @@ fn toggle_folder(mut s: State, row: u64) needs { std.sys.Fs } {
 
 /// Breadth-first file list for Ctrl+P.
 fn index_files(mut s: State) needs { std.sys.Fs } {
+    if s.no_folder { return }
     let dirs: Vec<str> = []
     dirs.push(copy_str("."))
     let k: u64 = 0
@@ -346,24 +347,27 @@ fn replace_files(mut s: State) needs { std.sys.Fs, std.sys.Clock } {
     s.note = "replaced ${total_hits} in ${total_files} files${bad} (${ms} ms)"
 }
 
-/// Everything the first frame shows: settings, sidebar, last tabs and the file or folder
-/// named on the command line. `main` runs it before the window opens, so no empty editor
+/// Everything the first frame shows: settings, last time's folder and tabs, and the files or
+/// folder named on the command line. `main` runs it before the window opens, so no empty editor
 /// flashes up first.
 fn load_start(mut s: State) needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, Win32 } {
     load_settings(mut s)
     load_recent(mut s)
     // Restoring the tabs clears the note, and a mistake in the settings has to be seen.
     let wrong = copy_str(s.note)
-    // A folder given first becomes the open folder before its tree is read.
+    // A folder given first becomes the open folder before its tree is read; otherwise the last
+    // one does. The folder Hema was started in says nothing: a shortcut uses the exe's own.
     let first = 0u64
     if s.start_open.len() > 0u64 {
         let p0 = copy_str(s.start_open[0u64].path)
         if p0.len() > 0u64 && is_folder(p0) && enter_folder(p0) { first = 1u64 }
     }
+    if first == 0u64 { enter_last_folder(mut s) }
     show_folder(mut s)
     record_recent_folder(mut s, s.root)
-    if s.settings.restore_session { restore_session(mut s) }
+    let untitled = if s.settings.restore_session { restore_session(mut s) } else { NO_UNTITLED }
     let recovered = restore_recovery(mut s)
+    show_untitled(mut s, untitled)
     let at = first
     while at < s.start_open.len() {
         let raw_path = copy_str(s.start_open[at].path)
@@ -449,7 +453,7 @@ fn perform(mut s: State, mut cmds: ui.Cmds<Msg>, host: u64) needs { std.sys.Fs, 
             record_recent_folder(mut s, s.root)
         }
         .Reload => { reload(mut s); s.docs[s.cur].git_loaded = false }
-        .Sync => { sync_disk(mut s); s.branch = if s.settings.git_gutter { read_git_branch() } else { copy_str("") } }
+        .Sync => { sync_disk(mut s); s.branch = folder_branch(s) }
         .Reveal => {
             let c = s.cur
             let path = copy_str(if s.target.len() > 0u64 { s.target } else { s.docs[c].path })
@@ -534,7 +538,11 @@ fn perform(mut s: State, mut cmds: ui.Cmds<Msg>, host: u64) needs { std.sys.Fs, 
                 if s.request == .ListDir { s.request = .Nothing; read_entries(mut s); refilter(mut s) }
             }
         }
-        .Quit => cmds.quit()
+        .Quit => {
+            // Written while the window can still say that it failed.
+            if save_untitled(s) || s.untitled_stuck { cmds.quit() }
+            else { s.untitled_stuck = true; s.armed = ARMED_QUIT }
+        }
     }
     flush_images(mut s, host)
     flush_mark(mut s, host)

@@ -1,7 +1,8 @@
 namespace hema
 
-// Crash recovery: unsaved tabs are written to a snapshot after a pause in typing, and brought
-// back as unsaved tabs on the next launch. A clean exit removes the snapshot.
+// Unsaved tabs are written to a snapshot after a pause in typing, and brought back as unsaved
+// tabs on the next launch. A clean exit keeps only the untitled ones in it: they are part of the
+// session, with nowhere else to live.
 
 const RECOVERY_MAGIC: str = "hema-recovery 1\n"
 /// How long typing must rest before the snapshot is written.
@@ -32,14 +33,19 @@ fn recovery_path(s: State, d: Doc) -> str {
     full_path(s.root, d.path)
 }
 
+/// An unsaved tab that was never given a file.
+fn is_untitled(d: Doc) -> bool { d.dirty && d.path.len() == 0u64 }
+
 /// The snapshot text for every dirty tab, or just the magic when nothing is unsaved.
-fn recovery_text(s: State) -> str {
+fn recovery_text(s: State) -> str { snapshot_text(s, false) }
+
+fn snapshot_text(s: State, untitled_only: bool) -> str {
     let out = std.text.with_capacity(1024u64)
     out.push(RECOVERY_MAGIC)
     let k: u64 = 0
     while k < s.docs.len() {
         let d = s.docs[k]
-        if d.dirty && d.unopened.len() == 0u64 && !is_img_doc(d) {
+        if d.dirty && d.unopened.len() == 0u64 && !is_img_doc(d) && (!untitled_only || is_untitled(d)) {
             let whole = recovery_path(s, d)
             out.push("R ${d.caret} ${whole.len()} ${d.text.len()}\n")
             out.push(whole)
@@ -117,12 +123,20 @@ fn remove_recovery_file(path: str) needs { std.sys.Fs } {
     try { std.sys.Fs.remove(path)? } catch { std.sys.IoError { .. } => {} }
 }
 
-/// Remove the snapshot. Called once nothing is unsaved and on a clean exit.
+/// Remove the snapshot. Called once nothing is unsaved.
 fn remove_recovery() needs { std.sys.Fs, std.sys.Env } { remove_recovery_file(recovery_file()) }
 
 /// Write the snapshot atomically. False when it could not be written.
-fn save_recovery(s: State) -> bool needs { std.sys.Fs, std.sys.Env } {
-    let text = recovery_text(s)
+fn save_recovery(s: State) -> bool needs { std.sys.Fs, std.sys.Env } { store_snapshot(recovery_text(s)) }
+
+/// What a clean exit leaves behind: the untitled tabs, or nothing when sessions are off.
+/// False when they could not be written.
+fn save_untitled(s: State) -> bool needs { std.sys.Fs, std.sys.Env } {
+    if !s.settings.restore_session { remove_recovery(); return true }
+    store_snapshot(snapshot_text(s, true))
+}
+
+fn store_snapshot(text: str) -> bool needs { std.sys.Fs, std.sys.Env } {
     let path = recovery_file()
     if text.len() == RECOVERY_MAGIC.len() {
         remove_recovery_file(path)
@@ -206,10 +220,14 @@ fn apply_recovered(mut s: State, entries: Vec<Recovered>) -> u64 needs { std.sys
     count
 }
 
-/// Bring back last run's unsaved tabs, if it did not exit cleanly. Returns how many came back.
+/// Bring back last run's untitled tabs, and after an unclean exit the unsaved files too.
+/// Returns how many of those files there were: untitled tabs coming back is nothing to report.
 fn restore_recovery(mut s: State) -> u64 needs { std.sys.Fs, std.sys.Env } {
     let entries: Vec<Recovered> = []
     read_recovery_file(recovery_file(), mut entries)
     if entries.is_empty() { return 0u64 }
-    apply_recovered(mut s, entries)
+    let _ = apply_recovered(mut s, entries)
+    let named: u64 = 0
+    for e in entries { if e.path.len() > 0u64 { named += 1u64 } }
+    named
 }

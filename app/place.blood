@@ -1,0 +1,129 @@
+namespace hema
+
+// Where the window is and whether it is maximized or fullscreen, remembered between runs with
+// the rest of the global session.
+
+/// The window's normal rectangle, which maximizing and fullscreen leave alone. Windows' own
+/// numbers (`WINDOWPLACEMENT`), so they go back the way they came.
+@derive(Copy, Eq) struct Place {
+    left: i32 = 0
+    top: i32 = 0
+    right: i32 = 0
+    bottom: i32 = 0
+    maximized: bool = false
+    fullscreen: bool = false
+}
+
+const PLACE_FILE: str = "window"
+/// Smaller than this, or larger than any desktop, is a damaged file.
+const PLACE_MIN: i32 = 160
+const PLACE_MAX: i32 = 32000
+
+const SW_SHOWNORMAL: i32 = 1
+const SW_SHOWMINIMIZED: i32 = 2
+const SW_SHOWMAXIMIZED: i32 = 3
+/// Minimized, and will be maximized when restored.
+const WPF_RESTORETOMAXIMIZED: i32 = 2
+const GWL_STYLE: i32 = -16
+/// Blood takes the title bar away for fullscreen (F11), which is the only sign of it.
+const WS_CAPTION: i64 = 0xC00000
+const DWMWA_CLOAK: u32 = 13
+
+fn place_ok(p: Place) -> bool {
+    let near = p.left > -PLACE_MAX && p.top > -PLACE_MAX && p.right < PLACE_MAX && p.bottom < PLACE_MAX
+    near && p.right > p.left && p.bottom > p.top && p.right - p.left >= PLACE_MIN && p.bottom - p.top >= PLACE_MIN
+}
+
+fn place_text(p: Place) -> str {
+    let max = if p.maximized { 1u64 } else { 0u64 }
+    let full = if p.fullscreen { 1u64 } else { 0u64 }
+    "${p.left} ${p.top} ${p.right} ${p.bottom} ${max} ${full}\n"
+}
+
+/// `None` unless `text` is six numbers that make a usable window.
+fn parse_place(text: str) -> Option<Place> {
+    let n: [i32; 6] = [0i32; 6]
+    let count: u64 = 0
+    let i: u64 = 0
+    while i < text.len() && count < 6u64 {
+        let minus = text.byte(i) == '-'
+        if minus { i += 1u64 }
+        let start = i
+        let v: i32 = 0
+        while i < text.len() && text.byte(i) >= '0' && text.byte(i) <= '9' && v < 100000i32 {
+            v = v * 10i32 + (text.byte(i) - 48u8).to_i32()
+            i += 1u64
+        }
+        if i == start { return .None }
+        n[count] = if minus { 0i32 - v } else { v }
+        count += 1u64
+        while i < text.len() && (text.byte(i) == ' ' || text.byte(i) == 10u8 || text.byte(i) == 13u8) { i += 1u64 }
+    }
+    if count < 6u64 { return .None }
+    let p = Place {
+        left: n[0u64], top: n[1u64], right: n[2u64], bottom: n[3u64]
+        maximized: n[4u64] == 1i32, fullscreen: n[5u64] == 1i32
+    }
+    if place_ok(p) { .Some(p) } else { .None }
+}
+
+fn load_place() -> Option<Place> needs { std.sys.Fs, std.sys.Env } {
+    if read_or_empty("${sessions_dir()}/${PLACE_FILE}") is .Some(text) { return parse_place(text) }
+    .None
+}
+
+fn save_place(p: Place) needs { std.sys.Fs, std.sys.Env } {
+    if !place_ok(p) { return }
+    let dir = sessions_dir()
+    try {
+        std.sys.Fs.make_dir_all(dir)?
+    } catch {
+        // The window opens where Windows likes next time.
+        std.sys.IoError { .. } => return
+    }
+    let _ = write_recovery_file("${dir}/${PLACE_FILE}", place_text(p))
+}
+
+/// Where `window` is now. `last` when it is gone. In fullscreen Windows no longer knows the
+/// normal rectangle, so that part of `last` is kept.
+fn place_now(window: u64, last: Place) -> Place needs { Win32 } {
+    if window == 0u64 { return last }
+    let style = Win32.window_long(window, GWL_STYLE)
+    if style == 0i64 { return last }
+    if (style & WS_CAPTION) == 0i64 {
+        return Place { left: last.left, top: last.top, right: last.right, bottom: last.bottom, maximized: last.maximized, fullscreen: true }
+    }
+    // length, flags, showCmd, minimized x y, maximized x y, normal rectangle.
+    let w: [i32; 11] = [0i32; 11]
+    w[0u64] = 44i32
+    if Win32.get_placement(window, mut w[..]) == 0i32 { return last }
+    let big = w[2u64] == SW_SHOWMAXIMIZED || (w[2u64] == SW_SHOWMINIMIZED && (w[1u64] & WPF_RESTORETOMAXIMIZED) != 0i32)
+    Place { left: w[7u64], top: w[8u64], right: w[9u64], bottom: w[10u64], maximized: big, fullscreen: false }
+}
+
+/// Hide `window` from the screen while Windows treats it as shown, or let it be seen.
+fn cloak(window: u64, on: bool) needs { Dwm } {
+    let v: [u8; 4] = [if on { 1u8 } else { 0u8 }, 0u8, 0u8, 0u8]
+    let _ = Dwm.set_attribute(window, DWMWA_CLOAK, v[..])
+}
+
+/// Put the still hidden window where it was. It is left cloaked: a window can only be maximized
+/// by showing it, and it has to be painted at its new size before it is seen.
+fn put_back(host: u64, p: Place) needs { Dwm, Win32, ui.WindowHost } {
+    let window = Dwm.hwnd(host)
+    if window == 0u64 { return }
+    cloak(window, true)
+    let w: [i32; 11] = [-1i32; 11]
+    w[0u64] = 44i32
+    w[1u64] = 0i32
+    w[2u64] = if p.maximized { SW_SHOWMAXIMIZED } else { SW_SHOWNORMAL }
+    w[7u64] = p.left
+    w[8u64] = p.top
+    w[9u64] = p.right
+    w[10u64] = p.bottom
+    // Windows moves it back onto a screen if its monitor is gone. The second call sets the size
+    // again: arriving on a monitor with another scale changes it.
+    let _ = Win32.set_placement(window, w[..])
+    let _ = Win32.set_placement(window, w[..])
+    if p.fullscreen { let _ = ui.WindowHost.toggle_fullscreen(host) }
+}

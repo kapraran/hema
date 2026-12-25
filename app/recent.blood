@@ -102,7 +102,7 @@ fn record_recent_file(mut s: State, named: str) needs { std.sys.Fs, std.sys.Env 
 }
 
 fn record_recent_folder(mut s: State, named: str) needs { std.sys.Fs, std.sys.Env } {
-    if named.len() == 0u64 { return }
+    if named.len() == 0u64 || s.no_folder { return }
     let full = slashes(full_path(s.root, named))
     if !s.recent_folders.is_empty() && same_path_ci(s.recent_folders[0u64], full) { return }
     push_recent(mut s.recent_folders, full, RECENT_MAX_FOLDERS)
