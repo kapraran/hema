@@ -8,6 +8,7 @@ const ALARM_RED: u32 = 0xa8001d
 /// Faces installed by `add_fonts`.
 const FACE_ICON: u8 = 16
 const FACE_MONO_BOLD: u8 = 17
+const FACE_SANS_BOLD: u8 = 18
 
 // Segoe MDL2 Assets, which both Windows 10 and 11 have.
 const GLYPH_MENU: str = "\u{E700}"

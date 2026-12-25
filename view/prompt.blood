@@ -103,6 +103,15 @@ fn invitation(m: Mode) -> str {
 
 /// The word on the right of the box.
 fn verdict(s: State) -> str {
+    if is_find_mode(s.mode) && s.zone is .Flag(fk) {
+        return match fk {
+            0u64 => copy_str("Match case")
+            1u64 => copy_str("Whole word")
+            2u64 => copy_str("Regex")
+            3u64 => copy_str("In selection")
+            _ => copy_str("")
+        }
+    }
     if s.mode == .SearchReplaceWith {
         return if s.found.is_empty() { copy_str("No matches") } else { "${s.found.len()} hits · Enter replaces" }
     }
@@ -148,8 +157,10 @@ fn paint_prompt(mut v: ui.View<Msg>, s: State) {
         else if s.mode == .ReplaceWith || s.mode == .SearchReplaceWith { "${short(s.needle)}  →  " }
         else { copy_str("") }
     if lead.len() > 0u64 {
-        label(mut v, lead, x, 0.0, wide - 36.0, PAL_BOX, ink(dimmed(th)), big)
-        x += v.measure_text(lead, big)
+        let lead_max = std.f32.max(wide * 0.48, 80.0)
+        let lead_w = std.f32.min(v.measure_text(lead, big), lead_max)
+        label(mut v, lead, x, 0.0, lead_w, PAL_BOX, ink(dimmed(th)), big)
+        x += lead_w + 4.0
     }
     let word = verdict(s)
     let word_w = v.measure_text(word, sans())

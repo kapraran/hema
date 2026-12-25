@@ -14,7 +14,7 @@ const TAB_W: f32 = 180.0
 /// Tabs never get narrower than this: the ones that do not fit are scrolled to instead.
 const TAB_MIN: f32 = 110.0
 /// The count of hidden tabs, at the end of a strip that does not fit.
-const TAB_MORE: f32 = 40.0
+const TAB_MORE: f32 = 56.0
 const LINE_H: f32 = 20.0
 const SIDE_ROW: f32 = 26.0
 /// Room above the first sidebar row.
@@ -77,7 +77,12 @@ const ARMED_QUIT: u64 = 18446744073709551615
     Tab(u64)
     /// The count of tabs out of view.
     More
+    /// A tab or overflow button inside a split pane.
+    PaneTab(u64, u64)
+    PaneMore(u64)
     Side(u64)
+    /// The sidebar's scroll bar strip.
+    SideBar
     /// The menu button.
     Title(u64)
     /// A toggle in the find box.
@@ -130,6 +135,8 @@ pub enum Msg {
     TabPage(u64)
     Side(u64, u32)
     SideWheel(f32)
+    SideBarDown(f32)
+    SideBarDrag(f32)
     /// pointer y in the minimap, first line the minimap shows
     MapDown(f32, u64)
     MapDrag(f32)
@@ -185,6 +192,7 @@ pub struct State {
     dragging: bool = false
     map_grab: bool = false
     bar_grab: bool = false
+    side_grab: bool = false
     grab_y: f32 = 0.0
     grab_top: f32 = 0.0
     /// Unsaved work waiting for a second press: 0 nothing, tab index + 1, or `ARMED_QUIT`.

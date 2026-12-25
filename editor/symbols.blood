@@ -76,15 +76,23 @@ fn declares(t: str, a: u64, end: u64) -> bool {
 
 fn scan_symbols(d: Doc, mut out: Vec<Found>) {
     let tb: [u8] = d.text
+    let tlen = tb.len()
     let nlines = d.lines.len()
     let md = d.lang == .Markdown
     let l: u64 = 0
     while l < nlines && out.len() < 5000u64 {
         let a = d.lines[l]
-        let end = shown_end(d, l)
+        let raw_end = if l + 1u64 < nlines { d.lines[l + 1u64] - 1u64 } else { tlen }
+        let end = std.num.min(raw_end, a + LINE_CAP)
+        if end > a && tb[end - 1u64] == 13u8 { end -= 1u64 }
         let i = a
         while i < end && (tb[i] == 9u8 || tb[i] == 32u8) { i += 1u64 }
-        let hit = if md { i == a && i < end && tb[i] == '#' } else { i < end && declares(d.text, i, end) }
+        if i >= end { l += 1u64; continue }
+        let c = tb[i]
+        let hit = if md { i == a && c == '#' } else {
+            // Fast 1st-byte reject skips non-declaration lines without calling `declares`.
+            (c == 'f' || c == 'p' || c == 'c' || c == 't' || c == 's' || c == 'e' || c == 'i' || c == 'd' || c == 'm' || c == 'r' || c == 'n' || c == 'a' || c == 'l') && declares(d.text, i, end)
+        }
         if hit {
             let b = std.num.min(end, i + 80u64)
             while b > i && b < end && is_cont(tb[b]) { b -= 1u64 }
@@ -98,20 +106,29 @@ fn scan_symbols(d: Doc, mut out: Vec<Found>) {
 fn enclosing_sym_near(d: Doc, caret_line: u64) -> str {
     if d.lines.is_empty() { return copy_str("") }
     let tb: [u8] = d.text
+    let tlen = tb.len()
+    let nlines = d.lines.len()
     let md = d.lang == .Markdown
-    let start = std.num.min(caret_line, d.lines.len() - 1u64)
+    let start = std.num.min(caret_line, nlines - 1u64)
     let lo = if start > 200u64 { start - 200u64 } else { 0u64 }
     let l = start
     loop {
         let a = d.lines[l]
-        let end = shown_end(d, l)
+        let raw_end = if l + 1u64 < nlines { d.lines[l + 1u64] - 1u64 } else { tlen }
+        let end = std.num.min(raw_end, a + LINE_CAP)
+        if end > a && tb[end - 1u64] == 13u8 { end -= 1u64 }
         let i = a
         while i < end && (tb[i] == 9u8 || tb[i] == 32u8) { i += 1u64 }
-        let hit = if md { i == a && i < end && tb[i] == '#' } else { i < end && declares(d.text, i, end) }
-        if hit {
-            let b = std.num.min(end, i + 80u64)
-            while b > i && b < end && is_cont(tb[b]) { b -= 1u64 }
-            return sym_full_name(d.text[i..b], md)
+        if i < end {
+            let c = tb[i]
+            let hit = if md { i == a && c == '#' } else {
+                (c == 'f' || c == 'p' || c == 'c' || c == 't' || c == 's' || c == 'e' || c == 'i' || c == 'd' || c == 'm' || c == 'r' || c == 'n' || c == 'a' || c == 'l') && declares(d.text, i, end)
+            }
+            if hit {
+                let b = std.num.min(end, i + 80u64)
+                while b > i && b < end && is_cont(tb[b]) { b -= 1u64 }
+                return sym_full_name(d.text[i..b], md)
+            }
         }
         if l <= lo { break }
         l -= 1u64

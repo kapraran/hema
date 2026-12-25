@@ -38,7 +38,7 @@ fn pane_strip(s: State, p: u64) -> Strip {
 }
 
 fn side_w(s: State) -> f32 { if s.side { SIDE_W } else { 0.0 } }
-fn map_w(s: State) -> f32 { if s.map { MAP_W } else { 0.0 } }
+fn map_w(s: State) -> f32 { if s.map && pane_count(s) <= 1u64 { MAP_W } else { 0.0 } }
 fn line_h(s: State) -> f32 { std.f32.round(s.size * s.settings.line_height) }
 
 fn digits(n: u64) -> u64 {

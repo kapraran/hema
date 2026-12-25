@@ -211,6 +211,12 @@ fn paint_side(mut v: ui.View<Msg>, s: State, height: f32) {
     let quiet = ink(faint(th))
     let guide = ink(seam(th))
     fill(mut v, SIDE_W - 1.0, 0.0, 1.0, height, guide)
+    let dirty_any = false
+    let dcheck: u64 = 0
+    while dcheck < s.docs.len() {
+        if s.docs[dcheck].dirty { dirty_any = true; break }
+        dcheck += 1u64
+    }
     let k = (s.side_top / SIDE_ROW).to_u64()
     let i = s.cur
     while k < s.tree.len() {
@@ -240,12 +246,24 @@ fn paint_side(mut v: ui.View<Msg>, s: State, height: f32) {
             let wide = v.measure_text(s.tree[k].name[0u64..cut], sans())
             label(mut v, s.tree[k].name[0u64..cut], x + 31.0, y, room, SIDE_ROW, ink_name, sans())
             if cut < n && wide < room { label(mut v, s.tree[k].name[cut..n], x + 31.0 + wide, y, room - wide, SIDE_ROW, quiet, sans()) }
+            // Mark unsaved open files in the sidebar (skipped completely when all tabs are clean).
+            if dirty_any {
+                let di: u64 = 0
+                while di < s.docs.len() {
+                    if s.docs[di].dirty && s.docs[di].path == s.tree[k].path {
+                        round_fill(mut v, SIDE_W - 18.0, y + SIDE_ROW / 2.0 - 3.0, 6.0, 6.0, 3.0, ink(th.accent))
+                        break
+                    }
+                    di += 1u64
+                }
+            }
         }
         k += 1u64
     }
     let most = side_most(s)
     if most > 0.0 {
         let tall = std.f32.max(height * height / (most + height), 28.0)
-        round_fill(mut v, SIDE_W - 6.0, (height - tall) * std.f32.min(s.side_top / most, 1.0), 3.0, tall, 1.5, ink(edge(th)))
+        let lit = s.side_grab || s.zone == .SideBar
+        round_fill(mut v, SIDE_W - (if lit { 7.0 } else { 6.0 }), (height - tall) * std.f32.min(s.side_top / most, 1.0), if lit { 5.0 } else { 3.0 }, tall, 2.0, ink(if lit { faint(th) } else { edge(th) }))
     }
 }

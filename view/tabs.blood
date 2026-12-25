@@ -22,8 +22,12 @@ fn paint_top(mut v: ui.View<Msg>, s: State) {
         let on = k == s.cur
         let hover = s.zone is .Tab(t) && t == k
         if on || hover { round_fill(mut v, x + 2.0, 5.0, width - 4.0, TAB_H - 10.0, 7.0, ink(if on { raised(th) } else { hovered(th) })) }
-        let label_col = if s.docs[k].preview { if on { dimmed(th) } else { faint(th) } } else if on { th.fg } else { soft(th) }
+        if on { fill(mut v, x + 10.0, 0.0, width - 20.0, 2.0, ink(th.accent)) }
+        let label_col = if on || hover { th.fg } else { soft(th) }
         label(mut v, base_name(s.docs[k].path), x + 14.0, 0.0, width - 44.0, TAB_H, ink(label_col), sans())
+        if s.docs[k].preview && on {
+            fill(mut v, x + 14.0, TAB_H - 7.0, width - 46.0, 1.0, ink(faint(th)))
+        }
         if s.docs[k].dirty && !hover {
             round_fill(mut v, x + width - 21.0, TAB_H / 2.0 - 3.5, 7.0, 7.0, 3.5, ink(th.accent))
         } else if on || hover {
@@ -31,14 +35,22 @@ fn paint_top(mut v: ui.View<Msg>, s: State) {
         }
         k += 1u64
     }
-    if st.more { paint_more(mut v, s, tabs_x(s) + st.shown.to_f32() * width, TAB_H, s.docs.len() - st.shown, s.zone == .More) }
+    if st.more {
+        let after = if st.first + st.shown < s.docs.len() { s.docs.len() - (st.first + st.shown) } else { 0u64 }
+        if st.first > 0u64 { fill(mut v, tabs_x(s), 6.0, 2.0, TAB_H - 12.0, ink(edge(th))) }
+        paint_more(mut v, s, tabs_x(s) + st.shown.to_f32() * width, TAB_H, st.first, after, s.zone == .More)
+    }
 }
 
-/// How many tabs are out of view, at the end of a bar.
-fn paint_more(mut v: ui.View<Msg>, s: State, x: f32, tall: f32, count: u64, lit: bool) {
+/// How many tabs are out of view before/after the current strip.
+fn paint_more(mut v: ui.View<Msg>, s: State, x: f32, tall: f32, before: u64, after: u64, lit: bool) {
     let th = theme(s.theme)
+    let text = if before > 0u64 && after > 0u64 { "‹${before} +${after}" }
+        else if before > 0u64 { "‹${before}" }
+        else { "+${after}›" }
     if lit { round_fill(mut v, x + 2.0, 5.0, TAB_MORE - 6.0, tall - 10.0, 6.0, ink(hovered(th))) }
-    label_mid(mut v, "+${count}", x, 0.0, TAB_MORE - 2.0, tall, ink(if lit { th.fg } else { dimmed(th) }), sans())
+    else if before > 0u64 && after == 0u64 { round_fill(mut v, x + 2.0, 5.0, TAB_MORE - 6.0, tall - 10.0, 6.0, ink(seam(th))) }
+    label_mid(mut v, text, x, 0.0, TAB_MORE - 2.0, tall, ink(if lit { th.fg } else { dimmed(th) }), sans())
 }
 
 /// Tab bar for one split pane (`p`), showing only the tabs belonging to that pane.
@@ -55,21 +67,27 @@ fn paint_pane_tabs(mut v: ui.View<Msg>, s: State, p: u64, wide: f32, active_pane
         if d >= s.docs.len() { k += 1u64; continue }
         let x = (k - st.first).to_f32() * tw
         let on = k == act
-        if on {
-            round_fill(mut v, x + 2.0, 3.0, tw - 4.0, PANE_TAB_H - 6.0, 6.0, ink(if active_pane { raised(th) } else { hovered(th) }))
-            if active_pane { fill(mut v, x + 6.0, 0.0, tw - 12.0, 2.0, ink(th.accent)) }
+        let hover = s.zone is .PaneTab(zp, zt) && zp == p && zt == k
+        if on || hover {
+            round_fill(mut v, x + 2.0, 3.0, tw - 4.0, PANE_TAB_H - 6.0, 6.0, ink(if on && active_pane { raised(th) } else { hovered(th) }))
+            if on && active_pane { fill(mut v, x + 6.0, 0.0, tw - 12.0, 2.0, ink(th.accent)) }
         }
-        let label_col = if s.docs[d].preview { if on && active_pane { dimmed(th) } else { faint(th) } }
-            else if on && active_pane { th.fg }
-            else if on { soft(th) }
-            else { dimmed(th) }
+        let label_col = if on && active_pane { th.fg } else if on { soft(th) } else if hover { th.fg } else { dimmed(th) }
         label(mut v, base_name(s.docs[d].path), x + 10.0, 0.0, std.f32.max(tw - 34.0, 12.0), PANE_TAB_H, ink(label_col), sans())
-        if s.docs[d].dirty {
+        if s.docs[d].preview && on {
+            fill(mut v, x + 10.0, PANE_TAB_H - 5.0, std.f32.max(tw - 38.0, 12.0), 1.0, ink(faint(th)))
+        }
+        if s.docs[d].dirty && !hover {
             round_fill(mut v, x + tw - 18.0, PANE_TAB_H / 2.0 - 3.5, 7.0, 7.0, 3.5, ink(th.accent))
-        } else if on {
-            label_mid(mut v, GLYPH_CLOSE, x + tw - 24.0, 0.0, 18.0, PANE_TAB_H, ink(faint(th)), glyph(8.5))
+        } else if on || hover {
+            label_mid(mut v, GLYPH_CLOSE, x + tw - 24.0, 0.0, 18.0, PANE_TAB_H, ink(if hover { th.fg } else { faint(th) }), glyph(8.5))
         }
         k += 1u64
     }
-    if st.more { paint_more(mut v, s, st.shown.to_f32() * tw, PANE_TAB_H, s.panes[p].tabs.len() - st.shown, false) }
+    if st.more {
+        let after = if st.first + st.shown < s.panes[p].tabs.len() { s.panes[p].tabs.len() - (st.first + st.shown) } else { 0u64 }
+        if st.first > 0u64 { fill(mut v, 0.0, 5.0, 2.0, PANE_TAB_H - 10.0, ink(edge(th))) }
+        let lit = s.zone is .PaneMore(zp) && zp == p
+        paint_more(mut v, s, st.shown.to_f32() * tw, PANE_TAB_H, st.first, after, lit)
+    }
 }

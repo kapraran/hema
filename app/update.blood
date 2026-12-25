@@ -6,8 +6,8 @@ namespace hema
 fn cursor_for(z: Zone) -> ui.PointerCursor {
     match z {
         .Code => ui.PointerCursor.Text
-        .Tab(_) | .More | .Side(_) | .Row | .Title(_) | .Flag(_) | .Hello(_) | .Unopened(_) => ui.PointerCursor.Pointer
-        .Nowhere | .Map | .Panel => ui.PointerCursor.Default
+        .Tab(_) | .More | .PaneTab(_, _) | .PaneMore(_) | .Side(_) | .Row | .Title(_) | .Flag(_) | .Hello(_) | .Unopened(_) => ui.PointerCursor.Pointer
+        .Nowhere | .Map | .Panel | .SideBar => ui.PointerCursor.Default
     }
 }
 
@@ -143,7 +143,7 @@ pub fn update(mut s: State, move msg: Msg) {
                 let t = st.first + slot
                 if slot >= st.shown { if st.more { turn_tabs(mut s, p, .Page) } }
                 else if t < s.panes[p].tabs.len() {
-                    if px - slot.to_f32() * tw > tw - 26.0 { close_pane_tab(mut s, p, t) }
+                    if px - slot.to_f32() * tw > tw - 28.0 { close_pane_tab(mut s, p, t) }
                     else { select_pane_tab(mut s, p, t) }
                 }
             }
@@ -169,7 +169,7 @@ pub fn update(mut s: State, move msg: Msg) {
             }
             reveal(mut s)
         }
-        .Release => { s.dragging = false; s.box_drag = false; s.map_grab = false; s.bar_grab = false; tidy_cursors(mut s.docs[i]) }
+        .Release => { s.dragging = false; s.box_drag = false; s.map_grab = false; s.bar_grab = false; s.side_grab = false; tidy_cursors(mut s.docs[i]) }
         .Tab(t) => {
             s.refocus = true
             if t < s.docs.len() {
@@ -199,6 +199,31 @@ pub fn update(mut s: State, move msg: Msg) {
             let most = side_most(s)
             let y = std.f32.min(std.f32.max(s.side_top + dy, 0.0), most)
             s.side_top = y
+        }
+        .SideBarDown(y) => {
+            let most = side_most(s)
+            if most > 0.0 {
+                let h = body_h(s)
+                let tall = std.f32.max(h * h / (most + h), 28.0)
+                let thumb_y = (h - tall) * std.f32.min(s.side_top / most, 1.0)
+                if y < thumb_y || y >= thumb_y + tall {
+                    let to = (y - tall / 2.0) * most / std.f32.max(h - tall, 1.0)
+                    s.side_top = std.f32.min(std.f32.max(to, 0.0), most)
+                }
+                s.side_grab = true
+                s.grab_y = y
+                let top = s.side_top
+                s.grab_top = top
+            }
+        }
+        .SideBarDrag(y) => {
+            let most = side_most(s)
+            if most > 0.0 {
+                let h = body_h(s)
+                let tall = std.f32.max(h * h / (most + h), 28.0)
+                let to = s.grab_top + (y - s.grab_y) * most / std.f32.max(h - tall, 1.0)
+                s.side_top = std.f32.min(std.f32.max(to, 0.0), most)
+            }
         }
         .MapDown(y, first) => {
             // Outside the viewport box, jump there first; inside it, just grab.

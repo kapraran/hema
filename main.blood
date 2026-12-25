@@ -17,6 +17,7 @@ const CHECK_NS: u64 = 200000000
 fn add_fonts(mut r: ui.app.Runner<ui.app.Main, Msg>) needs { ui.WindowHost } {
     r.font(FACE_ICON, "Segoe MDL2 Assets")
     r.font(FACE_MONO_BOLD, "Cascadia Mono", 2u8)
+    r.font(FACE_SANS_BOLD, "Segoe UI", 2u8)
 }
 
 pub fn main() -> u8 {
