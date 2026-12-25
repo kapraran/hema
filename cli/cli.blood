@@ -1,0 +1,37 @@
+namespace aima
+
+// Headless CLI dispatcher. Runs before GPU/window initialization so CLI calls finish in
+// milliseconds with zero D3D12 overhead.
+
+fn is_cli_cmd(arg: str) -> bool {
+    arg == "outline" || arg == "map" || arg == "read" || arg == "find" || arg == "edit"
+        || arg == "help" || arg == "--help" || arg == "-h"
+}
+
+fn cli_help() -> u8 needs { std.sys.Stdio } {
+    let out = std.bytes.Bytes.with_capacity(1024u64)
+    out.push_str("aima / aimac — ultrafast editor & agent CLI\n\n")
+    out.push_str("Commands:\n")
+    out.push_str("  outline <file>...                       Symbol signatures and line ranges\n")
+    out.push_str("  map [dir] [--budget N]                  Token-budgeted repo symbol map\n")
+    out.push_str("  read <file[:lo-hi|@sym|#hdg]>...        Batch hashline reader\n")
+    out.push_str("       [--raw] [--no-comments] [--max-line N]\n")
+    out.push_str("  find <query> [path...]                  Lexer-aware SIMD search\n")
+    out.push_str("       [--code] [--defs] [--no-comments] [--no-strings] [--exact] [--limit N]\n")
+    out.push_str("  edit <file> (--replace|--after|--before|--delete L:HH[..L:HH] | --sym NAME)\n")
+    out.push_str("       [--text STR | --stdin] [--dry-run]\n")
+    out.push_str("  edit --batch [--dry-run]                Atomic multi-file patch from stdin\n")
+    cli_write(out)
+    0u8
+}
+
+fn cli_run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    if args.is_empty() { return cli_help() }
+    let cmd = args[0u64]
+    if cmd == "outline" { cli_outline(args) }
+    else if cmd == "map" { cli_map(args) }
+    else if cmd == "read" { cli_read(args) }
+    else if cmd == "find" { cli_find(args) }
+    else if cmd == "edit" { cli_edit(args) }
+    else { cli_help() }
+}

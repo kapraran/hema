@@ -1,0 +1,331 @@
+namespace aima
+
+// Structural outlines and token-budgeted repo maps (`aima outline`, `aima map`).
+// Reuses `declares` and computes inclusive symbol line ranges in one fast pass.
+
+pub struct SymSpan {
+    pub line: u64
+    pub end_line: u64
+    pub name: str
+    pub sig: str
+}
+
+/// Extract the primary identifier from a declaration line (or heading text for Markdown).
+fn sym_name_of(line: str, is_md: bool) -> str {
+    let tb: [u8] = line
+    let n = line.len()
+    if is_md {
+        let i: u64 = 0
+        while i < n && tb[i] == '#' { i += 1u64 }
+        while i < n && (tb[i] == 32u8 || tb[i] == 9u8) { i += 1u64 }
+        let e = n
+        while e > i && (tb[e - 1u64] == 32u8 || tb[e - 1u64] == 9u8 || tb[e - 1u64] == '#') { e -= 1u64 }
+        return copy_str(line[i..e])
+    }
+    // Skip modifiers + declaration keyword.
+    let i: u64 = 0
+    while i < n {
+        let before = i
+        while i < n && (tb[i] == 32u8 || tb[i] == 9u8) { i += 1u64 }
+        let start = i
+        while i < n && is_word(tb[i]) { i += 1u64 }
+        if i == start { break }
+        let w = line[start..i]
+        let is_kw = w == "pub" || w == "priv" || w == "pure" || w == "public" || w == "private"
+            || w == "protected" || w == "export" || w == "default" || w == "async"
+            || w == "abstract" || w == "static" || w == "final" || w == "local"
+            || w == "fn" || w == "func" || w == "function" || w == "def" || w == "class"
+            || w == "struct" || w == "enum" || w == "interface" || w == "type" || w == "trait"
+            || w == "impl" || w == "effect" || w == "module" || w == "namespace" || w == "test"
+            || w == "const"
+        if !is_kw {
+            // Go method receiver: `func (r *Repo) Name(` -> skip `(...)`
+            return copy_str(w)
+        }
+        // Check for Go receiver `(x T)` right after `func`.
+        let k = i
+        while k < n && (tb[k] == 32u8 || tb[k] == 9u8) { k += 1u64 }
+        if k < n && tb[k] == '(' {
+            while k < n && tb[k] != ')' { k += 1u64 }
+            if k < n { i = k + 1u64 }
+        }
+        if i == before { break }
+    }
+    // Handle `fn Type.method(...)` where `.method` follows `Type`.
+    copy_str(line[0u64..std.num.min(n, 40u64)])
+}
+
+/// Extract full symbol name including dotted receiver like `Lang.from_name`.
+fn sym_full_name(line: str, is_md: bool) -> str {
+    if is_md { return sym_name_of(line, true) }
+    let tb: [u8] = line
+    let n = line.len()
+    let i: u64 = 0
+    while i < n {
+        while i < n && (tb[i] == 32u8 || tb[i] == 9u8) { i += 1u64 }
+        let start = i
+        while i < n && (is_word(tb[i]) || tb[i] == '.') { i += 1u64 }
+        if i == start { break }
+        let w = line[start..i]
+        let is_kw = w == "pub" || w == "priv" || w == "pure" || w == "public" || w == "private"
+            || w == "protected" || w == "export" || w == "default" || w == "async"
+            || w == "abstract" || w == "static" || w == "final" || w == "local"
+            || w == "fn" || w == "func" || w == "function" || w == "def" || w == "class"
+            || w == "struct" || w == "enum" || w == "interface" || w == "type" || w == "trait"
+            || w == "impl" || w == "effect" || w == "module" || w == "namespace" || w == "test"
+            || w == "const"
+        if !is_kw { return copy_str(w) }
+        let k = i
+        while k < n && (tb[k] == 32u8 || tb[k] == 9u8) { k += 1u64 }
+        if k < n && tb[k] == '(' {
+            while k < n && tb[k] != ')' { k += 1u64 }
+            if k < n { i = k + 1u64 }
+        }
+    }
+    sym_name_of(line, false)
+}
+
+/// Count net `{` minus `}` on `t[a..b]`, skipping quoted strings and `//` comments.
+fn brace_delta(t: str, a: u64, b: u64, mut saw_open: bool) -> i64 {
+    let tb: [u8] = t
+    let d: i64 = 0
+    let i = a
+    let quote: u8 = 0u8
+    while i < b {
+        let c = tb[i]
+        if quote != 0u8 {
+            if c == '\\' { i += 2u64; continue }
+            if c == quote { quote = 0u8 }
+            i += 1u64
+            continue
+        }
+        if c == '/' && i + 1u64 < b && tb[i + 1u64] == '/' { break }
+        if c == '"' || c == '\'' || c == '`' { quote = c; i += 1u64; continue }
+        if c == '{' { d += 1i64; saw_open = true }
+        else if c == '}' { d -= 1i64 }
+        i += 1u64
+    }
+    d
+}
+
+/// Leading whitespace count (tabs = 4 spaces) on line `l`.
+fn lead_width(d: Doc, l: u64) -> u64 {
+    let tb: [u8] = d.text
+    let i = d.lines[l]
+    let e = line_end(d, l)
+    let w: u64 = 0
+    while i < e {
+        if tb[i] == 32u8 { w += 1u64 }
+        else if tb[i] == 9u8 { w += 4u64 }
+        else { break }
+        i += 1u64
+    }
+    w
+}
+
+/// Compute the inclusive ending line (0-based) of a symbol declared on line `start_l`.
+fn sym_end_line(d: Doc, start_l: u64) -> u64 {
+    let nlines = d.lines.len()
+    if start_l + 1u64 >= nlines { return start_l }
+    let tb: [u8] = d.text
+    if d.lang == .Markdown {
+        // Heading level = leading `#` count. Ends before next heading with level <= mine.
+        let a = d.lines[start_l]
+        let e = line_end(d, start_l)
+        let lvl: u64 = 0
+        while a + lvl < e && tb[a + lvl] == '#' { lvl += 1u64 }
+        let l = start_l + 1u64
+        while l < nlines {
+            let la = d.lines[l]
+            let le = line_end(d, l)
+            if la < le && tb[la] == '#' {
+                let k: u64 = 0
+                while la + k < le && tb[la + k] == '#' { k += 1u64 }
+                if k > 0u64 && k <= lvl && (la + k == le || tb[la + k] == 32u8 || tb[la + k] == 9u8) {
+                    return l - 1u64
+                }
+            }
+            l += 1u64
+        }
+        let last = nlines - 1u64
+        if last > start_l && d.lines[last] == d.text.len() { last -= 1u64 }
+        return last
+    }
+    if d.lang == .Python || d.lang == .Ruby || d.lang == .Lua {
+        let base_w = lead_width(d, start_l)
+        let last = start_l
+        let l = start_l + 1u64
+        while l < nlines {
+            let la = d.lines[l]
+            let le = line_end(d, l)
+            let p = la
+            while p < le && (tb[p] == 32u8 || tb[p] == 9u8) { p += 1u64 }
+            if p < le {
+                if lead_width(d, l) <= base_w { break }
+                last = l
+            }
+            l += 1u64
+        }
+        return last
+    }
+    // Brace-delimited languages: look for `{` on start_l or start_l + 1, then track depth.
+    let saw_open = false
+    let depth = brace_delta(d.text, d.lines[start_l], line_end(d, start_l), mut saw_open)
+    if saw_open && depth <= 0i64 { return start_l }
+    if !saw_open {
+        let next_a = d.lines[start_l + 1u64]
+        let next_e = line_end(d, start_l + 1u64)
+        let p = next_a
+        while p < next_e && (tb[p] == 32u8 || tb[p] == 9u8) { p += 1u64 }
+        if p >= next_e || tb[p] != '{' { return start_l }
+    }
+    let l = start_l + 1u64
+    let cap = std.num.min(nlines, start_l + 2000u64)
+    while l < cap {
+        depth += brace_delta(d.text, d.lines[l], line_end(d, l), mut saw_open)
+        if saw_open && depth <= 0i64 { return l }
+        l += 1u64
+    }
+    start_l
+}
+
+/// Scan a document for symbols with inclusive line ranges.
+fn scan_sym_spans(d: Doc, mut out: Vec<SymSpan>) {
+    let tb: [u8] = d.text
+    let nlines = d.lines.len()
+    let md = d.lang == .Markdown
+    let l: u64 = 0
+    while l < nlines && out.len() < 5000u64 {
+        let a = d.lines[l]
+        let end = shown_end(d, l)
+        let i = a
+        while i < end && (tb[i] == 9u8 || tb[i] == 32u8) { i += 1u64 }
+        let hit = if md { i == a && i < end && tb[i] == '#' } else { i < end && declares(d.text, i, end) }
+        if hit {
+            let b = std.num.min(end, i + 100u64)
+            while b > i && b < end && is_cont(tb[b]) { b -= 1u64 }
+            // Trim trailing `{` and spaces from the signature for cleaner, shorter tokens.
+            let sig_b = b
+            while sig_b > i && (tb[sig_b - 1u64] == 32u8 || tb[sig_b - 1u64] == 9u8 || tb[sig_b - 1u64] == '{') {
+                sig_b -= 1u64
+            }
+            if sig_b == i { sig_b = b }
+            let sig = copy_str(d.text[i..sig_b])
+            let name = sym_full_name(sig, md)
+            let end_l = sym_end_line(d, l)
+            out.push(SymSpan { line: l, end_line: end_l, name: move name, sig: move sig })
+        }
+        l += 1u64
+    }
+}
+
+/// Find the enclosing symbol name for 0-based line `l`, or `""` if top-level.
+fn enclosing_symbol(syms: Vec<SymSpan>, l: u64) -> str {
+    let best = ""
+    let best_span: u64 = 0xFFFFFFFFu64
+    for s in syms {
+        if l >= s.line && l <= s.end_line {
+            let span = s.end_line - s.line
+            if span <= best_span {
+                best_span = span
+                best = copy_str(s.name)
+            }
+        }
+    }
+    best
+}
+
+/// Format outline of one document into `out`.
+fn format_outline(path: str, d: Doc, mut out: std.bytes.Bytes) {
+    let syms: Vec<SymSpan> = []
+    scan_sym_spans(d, mut syms)
+    out.push_str(path)
+    out.push_str(" (")
+    out.push_u64(d.lines.len())
+    out.push_str("L)\n")
+    for s in syms {
+        out.push_str("  ")
+        out.push_str(s.sig)
+        out.push_str(" [L")
+        out.push_u64(s.line + 1u64)
+        if s.end_line > s.line {
+            out.push_byte('-')
+            out.push_u64(s.end_line + 1u64)
+        }
+        out.push_str("]\n")
+    }
+}
+
+/// `aima outline <file>...`
+fn cli_outline(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    if args.len() < 2u64 {
+        std.sys.Stdio.eprintln("usage: aima outline <file>...")
+        return 2u8
+    }
+    let out = std.bytes.Bytes.with_capacity(4096u64)
+    let k: u64 = 1
+    let ok = true
+    while k < args.len() {
+        let path = args[k]
+        if cli_read_file(path) is .Some(text) {
+            let d = new_doc(path, move text)
+            format_outline(path, d, mut out)
+        } else {
+            std.sys.Stdio.eprintln("outline: cannot read ${path}")
+            ok = false
+        }
+        k += 1u64
+    }
+    cli_write(out)
+    if ok { 0u8 } else { 1u8 }
+}
+
+/// `aima map [dir] [--budget N]` (budget in approximate tokens; 1 token ~= 4 bytes).
+fn cli_map(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    let root = copy_str(".")
+    let budget_tokens: u64 = 2000
+    let k: u64 = 1
+    while k < args.len() {
+        let a = args[k]
+        if a == "--budget" && k + 1u64 < args.len() {
+            k += 1u64
+            if parse_u64_opt(args[k]) is .Some(n) { budget_tokens = n }
+        } else if !a.starts_with("-") {
+            root = copy_str(a)
+        }
+        k += 1u64
+    }
+    let byte_cap = budget_tokens * 4u64
+    let files: Vec<str> = []
+    cli_collect_files(root, 4000u64, mut files)
+    let out = std.bytes.Bytes.with_capacity(std.num.min(byte_cap + 256u64, 65536u64))
+    let shown: u64 = 0
+    let idx: u64 = 0
+    while idx < files.len() {
+        if byte_cap > 0u64 && out.len() >= byte_cap {
+            out.push_str("... (+")
+            out.push_u64(files.len() - idx)
+            out.push_str(" more files; raise --budget)\n")
+            break
+        }
+        let path = files[idx]
+        if cli_read_file(path) is .Some(text) {
+            let d = new_doc(path, move text)
+            let before = out.len()
+            format_outline(path, d, mut out)
+            // If this single file pushed us far over budget and we already showed others, trim.
+            if byte_cap > 0u64 && shown > 0u64 && out.len() > byte_cap + 512u64 {
+                // Keep header only for remaining files would still exceed; stop cleanly.
+                let _ = before
+                out.push_str("... (+")
+                out.push_u64(files.len() - idx - 1u64)
+                out.push_str(" more files; raise --budget)\n")
+                break
+            }
+            shown += 1u64
+        }
+        idx += 1u64
+    }
+    cli_write(out)
+    0u8
+}

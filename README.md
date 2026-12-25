@@ -21,13 +21,47 @@ A stupidly fast, native text editor for Windows, written in [Blood](https://gith
 
 ## Speed
 
-Medians from `blood bench` on one desktop PC, with a 60,000-line JavaScript file. Disk and GPU time are not included.
+Medians from `blood bench` (`-O3`) on one desktop PC, tested on a **5 MB (60,000-line) JavaScript file** and a **5,000-file workspace**. Disk and GPU time are not included. A 144 Hz frame budget is **6.9 ms**.
 
-| | |
-|---|---|
-| Index the file | 2.3 ms |
-| Lay out a frame while scrolling | 0.35 ms |
-| Search all of it for text that isn't there | 0.06 ms |
+### Editor
+
+| Benchmark | Median | Notes |
+|---|---|---|
+| SIMD search across 5 MB (miss) | **57 µs** | ~87 GB/s effective scan |
+| Full frame (Markdown + tabs + 60-row sidebar) | **57 µs** | |
+| Scroll frame on 5 MB file | **0.17 ms** | 40× under 144 Hz budget |
+| Open command palette / find / goto / menu / tab | **0.18 ms** | key press to full frame |
+| Fuzzy-filter 5,000 files in Goto Anything + draw | **0.26 ms** | |
+| Frame on minified JS (3,600-byte lines) | **0.41 ms** | |
+| Scan & open Goto Symbol on 60,000 lines | **0.63 ms** | |
+| Type + backspace in the middle of 5 MB file | **1.20 ms** | |
+| Open & line-index 5 MB (60,000 lines) | **2.33 ms** | |
+
+### Headless Agent CLI (`aimac.exe`)
+
+| Benchmark | Median | Notes |
+|---|---|---|
+| Emit 200 hash-anchored lines (`read`) | **17 µs** | 2-char FNV-1a line hashes |
+| SIMD search across 5 MB, no match (`find`) | **57 µs** | zero lexing on non-matching files |
+| Outline 60,000 lines with symbol ranges (`outline`) | **1.78 ms** | brace / indent / Markdown spans |
+| Lexer-filtered `--code` hit on line 59,999 (`find --code`) | **5.12 ms** | skips comments & strings, adds enclosing symbol |
+
+## Agent CLI (`aimac.exe`)
+
+`build.ps1` produces both `aima.exe` (GUI) and `aimac.exe` (console, headless, zero GPU init) from the same engine, built for fast, token-efficient agent workflows:
+
+```powershell
+aimac map --budget 800
+aimac outline editor/doc.blood
+aimac read editor/doc.blood@new_doc README.md#Speed
+aimac find "scan_from" --code --limit 20
+aimac edit file.blood --replace 42:k0..45:8r --text "    return 0"
+```
+
+- `outline` & `map` — symbol signatures with `[Lstart-Lend]` ranges; `map --budget N` caps output to an approximate token budget
+- `read` — batch symbol/range slices (`file:lo-hi`, `file@sym`, `file#heading`) with `L:HH|` hashlines, `--no-comments`, and minified-line clamping
+- `find` — lexer-aware SIMD search (`--code`, `--defs`, `--no-comments`, `--no-strings`) grouped by file and enclosing symbol
+- `edit` — hash-anchored single edits or `--batch` atomic multi-file patches from stdin; validates every hash before touching disk and applies `.editorconfig` rules on save
 
 ## Build
 
@@ -38,7 +72,8 @@ Windows SDK. `blood` and LLVM's `bin` folder must be on your `PATH`.
 git clone https://github.com/kapraran/aima
 cd aima
 .\build.ps1
-.\aima.exe [file]
+.\aima.exe [file]   # GUI editor
+.\aimac.exe help    # headless CLI
 ```
 
 ## Shortcuts

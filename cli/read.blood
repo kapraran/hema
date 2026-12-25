@@ -1,0 +1,192 @@
+namespace aima
+
+// Batch symbol/range hashline reader (`aima read`).
+// Specs: `file`, `file:40-90`, `file:40`, `file@SymbolName`, `file#Heading`.
+
+@derive(Copy) pub struct ReadOpts {
+    pub raw: bool = false
+    pub no_comments: bool = false
+    pub max_line: u64 = 400
+}
+
+/// Split `spec` into `(path, selector_kind, selector)`:
+/// kind: 0 = whole file, 1 = line range (`:`), 2 = symbol (`@`), 3 = heading (`#`).
+/// Handles Windows drive letters like `C:\foo\bar.blood:10-20`.
+fn parse_read_spec(spec: str) -> [str; 3] {
+    let n = spec.len()
+    let start: u64 = if n > 2u64 && spec.byte(1u64) == ':' { 2u64 } else { 0u64 }
+    let i = n
+    while i > start {
+        i -= 1u64
+        let c = spec.byte(i)
+        if c == '/' || c == '\\' { break }
+        if c == ':' { return [copy_str(spec[0u64..i]), copy_str(":"), copy_str(spec[i + 1u64..n])] }
+        if c == '@' { return [copy_str(spec[0u64..i]), copy_str("@"), copy_str(spec[i + 1u64..n])] }
+        if c == '#' { return [copy_str(spec[0u64..i]), copy_str("#"), copy_str(spec[i + 1u64..n])] }
+    }
+    [copy_str(spec), copy_str(""), copy_str("")]
+}
+
+/// Parse `10-20`, `10:20`, or `10` into 0-based inclusive `[lo, hi]`.
+fn parse_line_range(sel: str, total: u64) -> Option<[u64; 2]> {
+    if total == 0u64 { return .None }
+    let sep: u64 = sel.len()
+    let i: u64 = 0
+    while i < sel.len() {
+        let c = sel.byte(i)
+        if c == '-' || c == ':' { sep = i; break }
+        i += 1u64
+    }
+    if sep == sel.len() {
+        if parse_u64_opt(sel) is .Some(one) && one >= 1u64 {
+            let l = std.num.min(one - 1u64, total - 1u64)
+            return .Some([l, l])
+        }
+        return .None
+    }
+    let a = parse_u64_opt(sel[0u64..sep])
+    let b = parse_u64_opt(sel[sep + 1u64..sel.len()])
+    match a {
+        .Some(lo1) => match b {
+            .Some(hi1) => {
+                if lo1 == 0u64 || hi1 < lo1 { return .None }
+                let lo = std.num.min(lo1 - 1u64, total - 1u64)
+                let hi = std.num.min(hi1 - 1u64, total - 1u64)
+                .Some([lo, hi])
+            }
+            .None => .None
+        }
+        .None => .None
+    }
+}
+
+/// Find a symbol by exact name (case-sensitive first, then case-insensitive / substring fallback).
+fn resolve_symbol_range(d: Doc, query: str) -> Option<[u64; 2]> {
+    let syms: Vec<SymSpan> = []
+    scan_sym_spans(d, mut syms)
+    for s in syms {
+        if s.name == query { return .Some([s.line, s.end_line]) }
+    }
+    let qlow = lowered(query)
+    for s in syms {
+        if lowered(s.name) == qlow { return .Some([s.line, s.end_line]) }
+    }
+    for s in syms {
+        if lowered(s.name).contains(qlow) { return .Some([s.line, s.end_line]) }
+    }
+    .None
+}
+
+/// True if `line` (non-empty) consists exclusively of comments according to `spans`.
+fn is_comment_only_line(line: str, spans: Vec<TokSpan>) -> bool {
+    let tb: [u8] = line
+    let n = line.len()
+    let i: u64 = 0
+    while i < n && (tb[i] == 32u8 || tb[i] == 9u8) { i += 1u64 }
+    if i >= n { return false }
+    if spans.is_empty() { return false }
+    for sp in spans {
+        if !(sp.tone is .Comment) { return false }
+    }
+    spans[0u64].start <= i && spans[spans.len() - 1u64].end >= n
+}
+
+/// Render lines `[lo, hi]` (0-based inclusive) of `d` into `out`.
+fn format_read_slice(path: str, d: Doc, lo: u64, hi: u64, opts: ReadOpts, mut out: std.bytes.Bytes) {
+    out.push_str("=== ")
+    out.push_str(path)
+    out.push_byte(':')
+    out.push_u64(lo + 1u64)
+    out.push_byte('-')
+    out.push_u64(hi + 1u64)
+    out.push_str(" (")
+    out.push_u64(hi - lo + 1u64)
+    out.push_str("L) ===\n")
+
+    let st = LexState.start(d.lang)
+    let spans: Vec<TokSpan> = []
+    let raw: Vec<syntax.Span> = []
+    if opts.no_comments && lo > 0u64 {
+        let l: u64 = 0
+        while l < lo {
+            lex_line(mut st, d.lang, d.text[d.lines[l]..shown_end(d, l)], mut spans, mut raw)
+            l += 1u64
+        }
+    }
+    let l = lo
+    while l <= hi {
+        let a = d.lines[l]
+        let b = line_end(d, l)
+        if opts.no_comments {
+            lex_line(mut st, d.lang, d.text[a..shown_end(d, l)], mut spans, mut raw)
+            if is_comment_only_line(d.text[a..shown_end(d, l)], spans) {
+                l += 1u64
+                continue
+            }
+        }
+        if !opts.raw {
+            out.push_u64(l + 1u64)
+            out.push_byte(':')
+            push_line_hash(mut out, d.text, a, b)
+            out.push_byte('|')
+        }
+        push_clamped(mut out, d.text, a, b, opts.max_line)
+        out.push_byte('\n')
+        l += 1u64
+    }
+}
+
+/// `aima read <spec>... [--raw] [--no-comments] [--max-line N]`
+fn cli_read(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    let opts = ReadOpts {}
+    let specs: Vec<str> = []
+    let k: u64 = 1
+    while k < args.len() {
+        let a = args[k]
+        if a == "--raw" { opts.raw = true }
+        else if a == "--no-comments" { opts.no_comments = true }
+        else if a == "--max-line" && k + 1u64 < args.len() {
+            k += 1u64
+            if parse_u64_opt(args[k]) is .Some(n) { opts.max_line = n }
+        } else {
+            specs.push(copy_str(a))
+        }
+        k += 1u64
+    }
+    if specs.is_empty() {
+        std.sys.Stdio.eprintln("usage: aima read <file[:lo-hi|@sym|#heading]>... [--raw] [--no-comments] [--max-line N]")
+        return 2u8
+    }
+    let out = std.bytes.Bytes.with_capacity(8192u64)
+    let ok = true
+    for spec in specs {
+        let parts = parse_read_spec(spec)
+        let path = parts[0u64]
+        let kind = parts[1u64]
+        let sel = parts[2u64]
+        if cli_read_file(path) is .Some(text) {
+            let d = new_doc(path, move text)
+            let total = d.lines.len()
+            if total == 0u64 { continue }
+            let range: Option<[u64; 2]> = if kind == "" {
+                .Some([0u64, total - 1u64])
+            } else if kind == ":" {
+                parse_line_range(sel, total)
+            } else {
+                resolve_symbol_range(d, sel)
+            }
+            match range {
+                .Some(r) => format_read_slice(path, d, r[0u64], r[1u64], opts, mut out)
+                .None => {
+                    std.sys.Stdio.eprintln("read: selector '${kind}${sel}' not found in ${path}")
+                    ok = false
+                }
+            }
+        } else {
+            std.sys.Stdio.eprintln("read: cannot read ${path}")
+            ok = false
+        }
+    }
+    cli_write(out)
+    if ok { 0u8 } else { 1u8 }
+}

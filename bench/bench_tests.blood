@@ -209,3 +209,51 @@ pub fn bench_open_tab(mut b: std.perf.Bencher) -> u64 {
     }
     acc
 }
+
+// ---- agentic CLI benchmarks -------------------------------------------------
+
+pub fn bench_cli_outline_5mb(mut b: std.perf.Bencher) -> u64 {
+    let d = new_doc("big.js", big_js(60000u64))
+    let syms: Vec<SymSpan> = []
+    let acc: u64 = 0
+    while b.step() {
+        syms.clear()
+        scan_sym_spans(d, mut syms)
+        acc += syms.len()
+    }
+    acc
+}
+
+pub fn bench_cli_read_hashlines(mut b: std.perf.Bencher) -> u64 {
+    let d = new_doc("big.js", big_js(2000u64))
+    let out = std.bytes.Bytes.with_capacity(65536u64)
+    let acc: u64 = 0
+    while b.step() {
+        out.clear()
+        format_read_slice("big.js", d, 100u64, 299u64, ReadOpts {}, mut out)
+        acc += out.len()
+    }
+    acc
+}
+
+pub fn bench_cli_find_code_5mb(mut b: std.perf.Bencher) -> u64 {
+    let text = big_js(60000u64)
+    let out = std.bytes.Bytes.with_capacity(4096u64)
+    let acc: u64 = 0
+    while b.step() {
+        out.clear()
+        acc += find_in_text("big.js", text, "id = 59999", FindOpts { no_comments: true, no_strings: true }, 50u64, mut out)
+    }
+    acc
+}
+
+pub fn bench_cli_find_miss_5mb(mut b: std.perf.Bencher) -> u64 {
+    let text = big_js(60000u64)
+    let out = std.bytes.Bytes.with_capacity(256u64)
+    let acc: u64 = 0
+    while b.step() {
+        out.clear()
+        acc += find_in_text("big.js", text, "zzzznothing", FindOpts { no_comments: true, no_strings: true }, 50u64, mut out)
+    }
+    acc
+}

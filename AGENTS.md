@@ -40,8 +40,9 @@ blood test
 blood lint
 blood bench                                   # frame, open, edit, find and lexer costs
 blood bench --save before.bench               # then later: blood bench --compare before.bench
-.\build.ps1                                   # release aima.exe, no console window
+.\build.ps1                                   # release aima.exe (GUI) + aimac.exe (CLI)
 .\aima.exe [file]
+.\aimac.exe <outline|map|read|find|edit> ...
 ```
 
 `build.ps1` fails with "native link failed ... errno 13" while `aima.exe` is running: close the window first, or
@@ -56,8 +57,10 @@ Every file is `namespace aima`; folders are only for people. `*_tests.blood` sit
 | `main.blood` | `main`, the window loop, the window title |
 | `app/` | `state` (State, Msg, sizes), `update` (the only place messages change state), `keys`, `tabs` (and discard confirmation), `palette`, `scroll`, `layout` (geometry, word wrap), `settings` (`.aima.json`, applying `.editorconfig` to tabs), `files` (`load_start`; `perform`: disk, clipboard, window), `session`, `disk` (tabs follow their files), `folder` (open folder, tree), `browse` (Open/Save As picker), `menu`, `watch` (Win32: folder watch, right button, Explorer), `snap` (no fade-in, title bar colours, window icon) |
 | `editor/` | `doc` (text, line index, lex checkpoints), `edit`, `cursors`, `editorconfig` (rules, globs, found indentation, tidying on save), `find`, `symbols`, `complete` |
+| `cli/` | `cli` (headless dispatcher), `hash` (2-char base32 FNV-1a hashlines, workspace walker), `outline` (`outline`, token-budgeted `map`), `read` (batch symbol/range hashline reader), `find` (lexer-aware SIMD search), `edit` (hash-anchored atomic single/batch patches) |
 | `lang/` | `highlight` (Lang, lex_line, Go and Markdown), `scanners` (other languages) |
 | `view/` | `draw` (layout and input), `paint` (primitives), `code` (editor and welcome), `tabs` (the top bar), `menu`, `sidebar`, `minimap`, `status`, `prompt`, `theme` (schemes and derived tones) |
+| `docs/` | `index.html` — public project website (keep updated when user-facing features, CLI commands, or benchmarks change) |
 | `assets/` | `aima.ico`, and `make-icon.ps1` which draws it; `build.ps1` puts it in the exe |
 | `bench/` | `bench_tests` |
 
@@ -139,6 +142,10 @@ Every file is `namespace aima`; folders are only for people. `*_tests.blood` sit
 Always use [Conventional Commits 1.0.0](https://www.conventionalcommits.org/en/v1.0.0/): `type(optional scope): summary`,
 for example `feat: add split view` or `fix(find): keep the caret in place`.
 
+## Website & README
+
+Keep [docs/index.html](docs/index.html) and [README.md](README.md) in sync whenever user-facing features, CLI commands, or benchmark numbers change meaningfully. Match the site's minimal, lowercase, no-fluff style.
+
 ## Finish gate
 
-`blood check` + `blood lint` + `blood test` + `blood bench` + `.\build.ps1`.
+`blood check` + `blood lint` + `blood test` + `blood bench` + `.\build.ps1` (and update `docs/index.html` + `README.md` when user-facing features or benchmarks change).

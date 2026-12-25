@@ -1,0 +1,168 @@
+namespace aima
+
+// Tests for Aima's agentic CLI: hashlines, outline/map, batch read, lexer-aware find, atomic edit.
+
+test "line hash is stable and detects content changes" {
+    let d1 = new_doc("a.blood", "fn alpha() {\n    return 1\n}\n")
+    let d2 = new_doc("a.blood", "fn alpha() {\r\n    return 1\r\n}\r\n")
+    let h0 = line_hash_str(d1, 0u64)
+    let h1 = line_hash_str(d1, 1u64)
+    assert h0.len() == 2u64
+    assert h1.len() == 2u64
+    assert line_hash_matches(d1, 0u64, h0)
+    // CRLF vs LF produces the exact same line hash.
+    assert line_hash_matches(d2, 0u64, h0)
+    assert line_hash_matches(d2, 1u64, h1)
+    assert !line_hash_matches(d1, 0u64, h1)
+}
+
+test "outline computes brace, indentation, and markdown symbol ranges" {
+    let code = "fn first() {\n    let x = 1\n}\n\npub fn second(a: u64) {\n    if a > 0 {\n        return\n    }\n}\n"
+    let d = new_doc("mod.blood", copy_str(code))
+    let syms: Vec<SymSpan> = []
+    scan_sym_spans(d, mut syms)
+    assert syms.len() == 2u64
+    assert syms[0u64].name == "first"
+    assert syms[0u64].line == 0u64
+    assert syms[0u64].end_line == 2u64
+    assert syms[1u64].name == "second"
+    assert syms[1u64].line == 4u64
+    assert syms[1u64].end_line == 8u64
+
+    let md = "# Top\nintro\n## Sub\ndetail\nmore\n# Next\nend\n"
+    let dm = new_doc("readme.md", copy_str(md))
+    let msyms: Vec<SymSpan> = []
+    scan_sym_spans(dm, mut msyms)
+    assert msyms.len() == 3u64
+    assert msyms[0u64].name == "Top"
+    assert msyms[0u64].end_line == 4u64
+    assert msyms[1u64].name == "Sub"
+    assert msyms[1u64].end_line == 4u64
+    assert msyms[2u64].name == "Next"
+    assert msyms[2u64].end_line == 6u64
+
+    let py = "def foo():\n    x = 1\n    return x\n\ndef bar():\n    pass\n"
+    let dp = new_doc("app.py", copy_str(py))
+    let psyms: Vec<SymSpan> = []
+    scan_sym_spans(dp, mut psyms)
+    assert psyms.len() == 2u64
+    assert psyms[0u64].name == "foo"
+    assert psyms[0u64].end_line == 2u64
+    assert psyms[1u64].name == "bar"
+    assert psyms[1u64].end_line == 5u64
+}
+
+test "read spec parser handles ranges, symbols, headings, and Windows drive paths" {
+    let p1 = parse_read_spec("C:\\dev\\foo.blood:10-20")
+    assert p1[0u64] == "C:\\dev\\foo.blood"
+    assert p1[1u64] == ":"
+    assert p1[2u64] == "10-20"
+
+    let p2 = parse_read_spec("editor/doc.blood@new_doc")
+    assert p2[0u64] == "editor/doc.blood"
+    assert p2[1u64] == "@"
+    assert p2[2u64] == "new_doc"
+
+    let p3 = parse_read_spec("README.md#Install")
+    assert p3[0u64] == "README.md"
+    assert p3[1u64] == "#"
+    assert p3[2u64] == "Install"
+
+    let p4 = parse_read_spec("C:\\dev\\plain.blood")
+    assert p4[0u64] == "C:\\dev\\plain.blood"
+    assert p4[1u64] == ""
+}
+
+test "read formats hashlines, strips comments, and clamps minified lines" {
+    let src = "// comment line\nfn work() {\n    let a = 1\n}\n"
+    let d = new_doc("work.blood", copy_str(src))
+    let out = std.bytes.Bytes.with_capacity(256u64)
+    format_read_slice("work.blood", d, 0u64, 3u64, ReadOpts { no_comments: true }, mut out)
+    let rendered = try { out.to_str()? } catch { std.Malformed { .. } => copy_str("") }
+    assert !rendered.contains("// comment line")
+    assert rendered.contains("2:")
+    assert rendered.contains("|fn work() {")
+
+    // Minified line clamping.
+    let long = ""
+    for _ in 0..80u64 { long.push("abcdefghij") }
+    let dl = new_doc("min.js", move long)
+    let out2 = std.bytes.Bytes.with_capacity(256u64)
+    format_read_slice("min.js", dl, 0u64, 0u64, ReadOpts { max_line: 100u64 }, mut out2)
+    let r2 = try { out2.to_str()? } catch { std.Malformed { .. } => copy_str("") }
+    assert r2.contains("... [+700B]")
+}
+
+test "lexer-aware find skips comments and strings when --code is set" {
+    let src = "fn demo() {\n    // target in comment\n    let s = \"target in string\"\n    let target = 42\n}\n"
+    let out = std.bytes.Bytes.with_capacity(256u64)
+    let n = find_in_text("demo.go", src, "target", FindOpts { no_comments: true, no_strings: true }, 50u64, mut out)
+    let rendered = try { out.to_str()? } catch { std.Malformed { .. } => copy_str("") }
+    assert n == 1u64
+    assert rendered.contains("[demo] 4:")
+    assert rendered.contains("let target = 42")
+    assert !rendered.contains("comment")
+    assert !rendered.contains("string")
+}
+
+test "hash-anchored edit applies multi-hunk bottom-to-top and rejects stale hashes" {
+    let src = "line one\nline two\nline three\nline four\n"
+    let d = new_doc("t.txt", copy_str(src))
+    let h1 = line_hash_str(d, 0u64)
+    let h2 = line_hash_str(d, 1u64)
+    let h4 = line_hash_str(d, 3u64)
+
+    let resolved: Vec<ResolvedEdit> = []
+    let hunks: Vec<EditHunk> = [
+        EditHunk { op: .Replace, a: EditAnchor { line: 0u64, hash: copy_str(h1) }, b: EditAnchor { line: 1u64, hash: copy_str(h2) }, sym: copy_str(""), body: copy_str("REPLACED") }
+        EditHunk { op: .After, a: EditAnchor { line: 3u64, hash: copy_str(h4) }, b: EditAnchor { line: 3u64, hash: copy_str(h4) }, sym: copy_str(""), body: copy_str("line five") }
+    ]
+    for h in hunks {
+        assert resolve_hunk("t.txt", d, h, mut resolved) is .None
+    }
+    let updated = apply_resolved(d.text, resolved)
+    assert updated is .Some("REPLACED\nline three\nline four\nline five\n")
+
+    // Stale hash must be rejected with actual hash in error.
+    let bad_resolved: Vec<ResolvedEdit> = []
+    let bad = EditHunk { op: .Delete, a: EditAnchor { line: 0u64, hash: copy_str("zz") }, b: EditAnchor { line: 0u64, hash: copy_str("zz") }, sym: copy_str(""), body: copy_str("") }
+    let err = resolve_hunk("t.txt", d, bad, mut bad_resolved)
+    assert err is .Some(_)
+}
+
+test "batch edit is atomic across files on hash mismatch" {
+    provide { std.sys.Host } {
+        try {
+            let dir = std.r#test.TempDir.with_prefix("aima-cli-edit")?
+            let f1 = "${dir.path()}/one.txt"
+            let f2 = "${dir.path()}/two.txt"
+            std.sys.write_text(f1, "alpha\nbeta\n")?
+            std.sys.write_text(f2, "gamma\ndelta\n")?
+
+            let d1 = new_doc(f1, "alpha\nbeta\n")
+            let d2 = new_doc(f2, "gamma\ndelta\n")
+            let h1 = line_hash_str(d1, 0u64)
+            let h2 = line_hash_str(d2, 1u64)
+
+            // Failing batch (f1 valid, f2 has wrong hash): NEITHER file may change.
+            let bad_script = "=== ${f1}\n@replace 1:${h1}\nALPHA\n@end\n=== ${f2}\n@delete 2:zz\n"
+            let bad_patches: Vec<FilePatch> = []
+            assert parse_batch_script(bad_script, mut bad_patches) is .None
+            assert execute_patches(bad_patches, false) == 1u8
+            assert std.sys.Fs.read_text(f1)? == "alpha\nbeta\n"
+            assert std.sys.Fs.read_text(f2)? == "gamma\ndelta\n"
+
+            // Valid batch: BOTH files update cleanly.
+            let good_script = "=== ${f1}\n@replace 1:${h1}\nALPHA\n@end\n=== ${f2}\n@delete 2:${h2}\n"
+            let good_patches: Vec<FilePatch> = []
+            assert parse_batch_script(good_script, mut good_patches) is .None
+            assert execute_patches(good_patches, false) == 0u8
+            assert std.sys.Fs.read_text(f1)? == "ALPHA\nbeta\n"
+            assert std.sys.Fs.read_text(f2)? == "gamma\n"
+            dir.close()?
+        } catch {
+            std.sys.IoError { .. } => assert false
+            std.Malformed { .. } => assert false
+        }
+    }
+}

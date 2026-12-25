@@ -1,0 +1,155 @@
+namespace aima
+
+// Fast 2-character content hashes for lines (hashlines) and shared CLI byte-buffer helpers.
+// Uses FNV-1a folded to 10 bits -> 2 base32 chars (1024 buckets, zero division).
+
+const HASH_ALPHABET: str = "0123456789abcdefghjkmnpqrstvwxyz"
+
+/// 10-bit hash of a line's bytes (excluding line endings), packed into `[0, 1024)`.
+fn line_hash_bits(t: str, a: u64, b: u64) -> u64 {
+    let bytes: [u8] = t
+    let h: u64 = 2166136261u64
+    let i = a
+    while i < b {
+        h = (h ^ bytes[i].to_u64()) * 16777619u64
+        h = h & 0xFFFFFFFFu64
+        i += 1u64
+    }
+    (h ^ (h >> 10u64) ^ (h >> 20u64)) & 1023u64
+}
+
+/// Push the 2-char line hash for `t[a..b]` into `out`.
+fn push_line_hash(mut out: std.bytes.Bytes, t: str, a: u64, b: u64) {
+    let bits = line_hash_bits(t, a, b)
+    out.push_byte(HASH_ALPHABET.byte((bits >> 5u64) & 31u64))
+    out.push_byte(HASH_ALPHABET.byte(bits & 31u64))
+}
+
+/// 2-char hash string for line `l` of `d`.
+fn line_hash_str(d: Doc, l: u64) -> str {
+    let b = std.bytes.Bytes.with_capacity(2u64)
+    push_line_hash(mut b, d.text, d.lines[l], line_end(d, l))
+    try { b.to_str()? } catch { std.Malformed { .. } => copy_str("00") }
+}
+
+/// Check if a 2-char hash tag matches line `l` of `d`.
+fn line_hash_matches(d: Doc, l: u64, tag: str) -> bool {
+    if tag.len() != 2u64 { return false }
+    let bits = line_hash_bits(d.text, d.lines[l], line_end(d, l))
+    let c0 = HASH_ALPHABET.byte((bits >> 5u64) & 31u64)
+    let c1 = HASH_ALPHABET.byte(bits & 31u64)
+    lower(tag.byte(0u64)) == c0 && lower(tag.byte(1u64)) == c1
+}
+
+/// Push `t[a..b]`, clamping to `cap` bytes on a UTF-8 boundary with a compact suffix if truncated.
+fn push_clamped(mut out: std.bytes.Bytes, t: str, a: u64, b: u64, cap: u64) {
+    if cap == 0u64 || b - a <= cap {
+        out.push_str(t[a..b])
+        return
+    }
+    let cut = a + cap
+    while cut > a && is_cont(t.byte(cut)) { cut -= 1u64 }
+    out.push_str(t[a..cut])
+    out.push_str(" ... [+")
+    out.push_u64(b - cut)
+    out.push_str("B]")
+}
+
+/// Push a window around `hit` on line `[a, b)`, keeping output <= `cap` bytes.
+fn push_clamped_around(mut out: std.bytes.Bytes, t: str, a: u64, b: u64, hit: u64, cap: u64) {
+    if cap == 0u64 || b - a <= cap {
+        out.push_str(t[a..b])
+        return
+    }
+    let half = cap / 2u64
+    let lo = if hit > a + half { hit - half } else { a }
+    while lo < b && is_cont(t.byte(lo)) { lo += 1u64 }
+    let hi = std.num.min(b, lo + cap)
+    while hi > lo && hi < b && is_cont(t.byte(hi)) { hi -= 1u64 }
+    if lo > a { out.push_str("...") }
+    out.push_str(t[lo..hi])
+    if hi < b {
+        out.push_str("... [+")
+        out.push_u64(b - hi)
+        out.push_str("B]")
+    }
+}
+
+/// Parse an unsigned integer; returns `.None` on invalid input.
+fn parse_u64_opt(s: str) -> Option<u64> {
+    if s.len() == 0u64 { return .None }
+    try { .Some(std.num.parse_u64(s)?) } catch {
+        std.Malformed { .. } => .None
+        std.Overflow { .. } => .None
+    }
+}
+
+/// Write bytes to stdout, ignoring broken-pipe errors cleanly.
+fn cli_write(b: std.bytes.Bytes) needs { std.sys.Stdio } {
+    if b.is_empty() { return }
+    try { std.sys.Stdio.write_out(b.view_of())? } catch { std.sys.IoError { .. } => {} }
+}
+
+/// Read all of stdin into a UTF-8 string.
+fn cli_read_stdin() -> Option<str> needs { std.sys.Stdio } {
+    let b = std.bytes.Bytes.with_capacity(4096u64)
+    try {
+        while std.sys.Stdio.read_in(mut b)? > 0u64 {}
+        .Some(b.to_str()?)
+    } catch {
+        std.sys.IoError { .. } => .None
+        std.Malformed { .. } => .None
+    }
+}
+
+/// Read a text file up to `MAX_FILE` bytes; returns `.None` on error or oversize.
+fn cli_read_file(path: str) -> Option<str> needs { std.sys.Fs } {
+    try {
+        let st = std.sys.Fs.lstat(path)?
+        if st.len > MAX_FILE { return .None }
+        .Some(std.sys.Fs.read_text(path)?)
+    } catch {
+        std.sys.IoError { .. } => .None
+        std.Malformed { .. } => .None
+    }
+}
+
+/// Collect text files under `root` (or `[root]` if `root` is a single file), skipping ignored
+/// directories and binary/image extensions. Deterministic breadth-first order.
+fn cli_collect_files(root: str, cap: u64, mut out: Vec<str>) needs { std.sys.Fs } {
+    if !is_folder(root) {
+        if !is_binary(root) && !is_image(root) { out.push(copy_str(root)) }
+        return
+    }
+    let dirs: Vec<str> = []
+    dirs.push(copy_str(root))
+    let k: u64 = 0
+    while k < dirs.len() && k < 2000u64 && out.len() < cap {
+        let dir = copy_str(dirs[k])
+        try {
+            let entries = std.sys.Fs.list(dir)?
+            let files: Vec<str> = []
+            let subdirs: Vec<str> = []
+            for e in entries {
+                if cli_skipped(e.name) { continue }
+                let p = if dir == "." { copy_str(e.name) } else { "${dir}/${e.name}" }
+                if e.kind is std.sys.FileKind.Dir { subdirs.push(move p) }
+                else if !is_binary(p) && !is_image(p) { files.push(move p) }
+            }
+            files.sort()
+            subdirs.sort()
+            for f in files {
+                if out.len() >= cap { break }
+                out.push(copy_str(f))
+            }
+            for sd in subdirs { dirs.push(copy_str(sd)) }
+        } catch {
+            std.sys.IoError { .. } => {}
+        }
+        k += 1u64
+    }
+}
+
+fn cli_skipped(name: str) -> bool {
+    skipped(name) || name == "dist" || name == "build" || name == "out" || name == ".next" || name == "__pycache__" || name == ".venv" || name == "venv" || name == ".idea" || name == ".vscode"
+}

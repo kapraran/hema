@@ -1,0 +1,194 @@
+namespace aima
+
+// Lexer-aware SIMD search (`aima find`).
+// Non-matching files cost zero lexing (pure SIMD `scan_from`); only files with hits are lexed
+// when `--code`, `--no-comments`, or `--no-strings` is active.
+
+@derive(Copy) pub struct FindOpts {
+    pub no_comments: bool = false
+    pub no_strings: bool = false
+    pub defs_only: bool = false
+    pub force_exact: bool = false
+    pub limit: u64 = 200
+    pub max_line: u64 = 240
+}
+
+/// Find the token tone covering byte offset `col` inside `spans`, or `.Plain`.
+fn tone_at(spans: Vec<TokSpan>, col: u64) -> Tok {
+    for sp in spans {
+        if col >= sp.start && col < sp.end { return sp.tone }
+        if sp.start > col { break }
+    }
+    .Plain
+}
+
+/// True when `text` has no multi-line comment or raw/triple-quoted string openers for `lang`,
+/// so any single line can be lexed directly from `LexState.start(lang)` without lexing lines 0..l.
+fn has_multiline_state(text: str, l: Lang) -> bool {
+    let n = text.len()
+    match l {
+        .Markdown => true
+        .Python => std.bytes.find(text, 0u64, n, "\"\"\"") < n || std.bytes.find(text, 0u64, n, "'''") < n
+        .Go => std.bytes.find(text, 0u64, n, "/*") < n || std.bytes.find_byte(text, 0u64, n, 96u8) < n
+        .Js | .Ts | .Jsx | .Tsx => std.bytes.find(text, 0u64, n, "/*") < n || std.bytes.find_byte(text, 0u64, n, 96u8) < n
+        .Markup => std.bytes.find(text, 0u64, n, "<!--") < n
+        .Shell | .Config => false
+        .Plain => false
+        _ => std.bytes.find(text, 0u64, n, "/*") < n
+    }
+}
+
+/// Search one file `text` and append compact grouped hits to `out`.
+/// Returns how many hits were emitted.
+fn find_in_text(path: str, text: str, q: str, opts: FindOpts, remaining: u64, mut out: std.bytes.Bytes) -> u64 {
+    let n = text.len()
+    let qn = q.len()
+    if qn == 0u64 || qn > n || remaining == 0u64 { return 0u64 }
+
+    let exact = opts.force_exact || exact_case(q)
+    let k = pivot(q)
+
+    // Fast path: check for a first SIMD hit before building any Doc or symbol table.
+    let first = scan_from(text, 0u64, n, q, exact, k)
+    if first >= n { return 0u64 }
+
+    let d = new_doc(path, copy_str(text))
+    let syms: Vec<SymSpan> = []
+    scan_sym_spans(d, mut syms)
+
+    let need_lex = opts.no_comments || opts.no_strings
+    let stateful = need_lex && has_multiline_state(d.text, d.lang)
+    let st = LexState.start(d.lang)
+    let lexed_to: u64 = 0
+    let spans: Vec<TokSpan> = []
+    let raw: Vec<syntax.Span> = []
+
+    let header_written = false
+    let emitted: u64 = 0
+    let last_line: u64 = 0xFFFFFFFFu64
+    let pos = first
+    while pos < n && emitted < remaining {
+        let l = line_of(d, pos)
+        let a = d.lines[l]
+        let b = line_end(d, l)
+        let next_search = if b < n { b + 1u64 } else { n }
+
+        if l != last_line {
+            let keep = true
+            if opts.defs_only {
+                let tb: [u8] = d.text
+                let p = a
+                while p < b && (tb[p] == 32u8 || tb[p] == 9u8) { p += 1u64 }
+                keep = if d.lang == .Markdown { p == a && p < b && tb[p] == '#' } else { p < b && declares(d.text, p, b) }
+            }
+            if keep && need_lex {
+                if stateful {
+                    // Advance lexer state monotonically up to line `l`.
+                    while lexed_to <= l {
+                        let la = d.lines[lexed_to]
+                        let lb = shown_end(d, lexed_to)
+                        lex_line(mut st, d.lang, d.text[la..lb], mut spans, mut raw)
+                        lexed_to += 1u64
+                    }
+                } else {
+                    // No multi-line comments/strings in file: lex only line `l` directly.
+                    let line_st = LexState.start(d.lang)
+                    lex_line(mut line_st, d.lang, d.text[a..shown_end(d, l)], mut spans, mut raw)
+                }
+                // Check every match on this line; keep line if any match passes token filter.
+                let hit = pos
+                let any_ok = false
+                while hit < b {
+                    let col = hit - a
+                    let t = tone_at(spans, col)
+                    let bad = (opts.no_comments && (t is .Comment)) || (opts.no_strings && (t is .StringLit))
+                    if !bad { any_ok = true; break }
+                    hit = scan_from(d.text, hit + qn, b, q, exact, k)
+                }
+                keep = any_ok
+            }
+            if keep {
+                if !header_written {
+                    out.push_str(path)
+                    out.push_byte('\n')
+                    header_written = true
+                }
+                let enc = enclosing_symbol(syms, l)
+                out.push_str("  ")
+                if enc.len() > 0u64 {
+                    out.push_byte('[')
+                    out.push_str(enc)
+                    out.push_str("] ")
+                }
+                out.push_u64(l + 1u64)
+                out.push_byte(':')
+                push_line_hash(mut out, d.text, a, b)
+                out.push_byte('|')
+                let lead = a
+                let tb: [u8] = d.text
+                while lead < b && (tb[lead] == 32u8 || tb[lead] == 9u8) { lead += 1u64 }
+                push_clamped_around(mut out, d.text, lead, b, pos, opts.max_line)
+                out.push_byte('\n')
+                emitted += 1u64
+                last_line = l
+            }
+        }
+        pos = scan_from(d.text, next_search, n, q, exact, k)
+    }
+    emitted
+}
+
+/// `aima find <query> [path...] [--code] [--defs] [--no-comments] [--no-strings] [--exact] [--limit N]`
+fn cli_find(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    let opts = FindOpts {}
+    let pos_args: Vec<str> = []
+    let k: u64 = 1
+    while k < args.len() {
+        let a = args[k]
+        if a == "--code" { opts.no_comments = true; opts.no_strings = true }
+        else if a == "--no-comments" { opts.no_comments = true }
+        else if a == "--no-strings" { opts.no_strings = true }
+        else if a == "--defs" { opts.defs_only = true }
+        else if a == "--exact" { opts.force_exact = true }
+        else if a == "--limit" && k + 1u64 < args.len() {
+            k += 1u64
+            if parse_u64_opt(args[k]) is .Some(n) { opts.limit = n }
+        } else if a == "--max-line" && k + 1u64 < args.len() {
+            k += 1u64
+            if parse_u64_opt(args[k]) is .Some(n) { opts.max_line = n }
+        } else {
+            pos_args.push(copy_str(a))
+        }
+        k += 1u64
+    }
+    if pos_args.is_empty() {
+        std.sys.Stdio.eprintln("usage: aima find <query> [path...] [--code] [--defs] [--no-comments] [--no-strings] [--exact] [--limit N]")
+        return 2u8
+    }
+    let query = copy_str(pos_args[0u64])
+    let files: Vec<str> = []
+    if pos_args.len() == 1u64 {
+        cli_collect_files(".", 4000u64, mut files)
+    } else {
+        let i: u64 = 1
+        while i < pos_args.len() {
+            cli_collect_files(pos_args[i], 4000u64, mut files)
+            i += 1u64
+        }
+    }
+    let out = std.bytes.Bytes.with_capacity(8192u64)
+    let total: u64 = 0
+    for f in files {
+        if total >= opts.limit { break }
+        if cli_read_file(f) is .Some(text) {
+            total += find_in_text(f, text, query, opts, opts.limit - total, mut out)
+        }
+    }
+    if total >= opts.limit {
+        out.push_str("... (limit ")
+        out.push_u64(opts.limit)
+        out.push_str(" reached; raise --limit)\n")
+    }
+    cli_write(out)
+    0u8
+}

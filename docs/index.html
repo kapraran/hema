@@ -40,8 +40,10 @@ h1 { margin: 0 0 28px; font: 400 64px/1 "Anton", Impact, sans-serif; color: var(
 section { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 16px 32px; padding-top: 72px }
 h2 { margin: 0; font: 500 20px/1.25 "OpenMono Cond", "OpenMono", monospace; text-transform: uppercase; letter-spacing: .04em; color: #f2f2f2 }
 dl { margin: 0; display: grid; grid-template-columns: 11ch minmax(0, 1fr); gap: 8px 16px }
-dt { font-weight: 700; white-space: nowrap }
+dt { font-weight: 700; white-space: nowrap; font-variant-numeric: tabular-nums; color: #fff }
 dd { margin: 0; color: var(--dim) }
+.subhead { margin: 24px 0 10px; font: 500 13px/1.2 "OpenMono Cond", "OpenMono", monospace; text-transform: uppercase; letter-spacing: .08em; color: var(--red-text) }
+.subhead:first-child { margin-top: 0 }
 ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 8px; color: var(--dim) }
 pre { margin: 0 0 16px; padding: 18px 21px; overflow-x: auto; background: #131211; border: 1px solid var(--line); font: inherit }
 code { font: inherit }
@@ -68,20 +70,34 @@ footer { padding-top: 88px; padding-bottom: 48px; color: var(--dim) }
     <p>a <span class="stamp">stupidly fast</span> text editor for Windows.<br>
     native, and written entirely in <a href="https://blood-lang.org">Blood</a>.</p>
     <p class="note">early version. keep backups of anything you care about.</p>
-    <p class="links"><a href="https://github.com/kapraran/aima">GitHub</a><a href="#build">Build it</a></p>
+    <p class="links"><a href="https://github.com/kapraran/aima">GitHub</a><a href="#cli">CLI</a><a href="#build">Build it</a></p>
   </header>
 
   <img class="shot" src="aima.png" width="1486" height="933" alt="Aima editing a Blood source file, with the folder tree on the left and a minimap on the right">
 
-  <section>
+  <section id="speed">
     <h2>Really fast</h2>
     <div>
+      <p class="subhead">Editor — 5 MB (60,000-line) JS file, 5,000-file folder</p>
       <dl>
-        <dt>2.3 ms</dt><dd>to index a 60,000-line JavaScript file</dd>
-        <dt>0.35 ms</dt><dd>to lay out a frame while scrolling it</dd>
-        <dt>0.06 ms</dt><dd>to search all of it for text that isn't there</dd>
+        <dt>57 µs</dt><dd>SIMD search across all 5 MB (miss)</dd>
+        <dt>57 µs</dt><dd>full frame with Markdown, tabs and 60-row sidebar</dd>
+        <dt>0.17 ms</dt><dd>scroll frame — 40× under a 144 Hz budget (6.9 ms)</dd>
+        <dt>0.18 ms</dt><dd>open command palette, find, goto, menu or switch tab</dd>
+        <dt>0.26 ms</dt><dd>fuzzy-filter 5,000 files in goto anything + draw</dd>
+        <dt>0.41 ms</dt><dd>frame on a minified JS bundle (3,600-byte lines)</dd>
+        <dt>0.63 ms</dt><dd>scan and open goto symbol on 60,000 lines</dd>
+        <dt>1.20 ms</dt><dd>type and backspace in the middle of a 5 MB file</dd>
+        <dt>2.33 ms</dt><dd>open and line-index all 60,000 lines</dd>
       </dl>
-      <p class="small">medians from <code>blood bench</code> on one desktop PC. disk and GPU time not included.</p>
+      <p class="subhead">Headless CLI — zero GPU init</p>
+      <dl>
+        <dt>17 µs</dt><dd>emit 200 hash-anchored lines (<code>aimac read</code>)</dd>
+        <dt>57 µs</dt><dd>SIMD scan across 5 MB with no match (<code>aimac find</code>)</dd>
+        <dt>1.78 ms</dt><dd>outline 60,000 lines with symbol ranges (<code>aimac outline</code>)</dd>
+        <dt>5.12 ms</dt><dd>lexer-filtered <code>--code</code> hit on line 59,999 + enclosing symbol</dd>
+      </dl>
+      <p class="small">medians from <code>blood bench</code> (-O3) on one desktop PC. disk and GPU time not included.</p>
     </div>
   </section>
 
@@ -92,9 +108,27 @@ footer { padding-top: 88px; padding-bottom: 48px; color: var(--dim) }
       <li>multiple cursors, find and replace, find in files</li>
       <li>folder tree, tabs and minimap</li>
       <li>highlighting for JS, Go, Markdown and many more</li>
-      <li>16 colour schemes</li>
+      <li>16 colour schemes, settings and <code>.editorconfig</code></li>
       <li>open files follow changes on disk</li>
     </ul>
+  </section>
+
+  <section id="cli">
+    <h2>CLI for agents</h2>
+    <div>
+      <p style="color:var(--dim);margin-bottom:16px">the same engine runs headless as <code>aimac.exe</code> with no GPU startup, built for fast, token-efficient reads, searches and atomic edits.</p>
+<pre><code>aimac map --budget 800
+aimac outline editor/doc.blood
+aimac read editor/doc.blood@new_doc README.md#Speed
+aimac find "scan_from" --code --limit 20
+aimac edit file.blood --replace 42:k0..45:8r --text "    return 0"</code></pre>
+      <ul>
+        <li><code>outline</code> &amp; <code>map</code> — symbol signatures with line ranges, capped to a token budget</li>
+        <li><code>read</code> — batch symbol/range slices with 2-char line hashes, optional <code>--no-comments</code> and minified-line clamping</li>
+        <li><code>find</code> — lexer-aware SIMD search (<code>--code</code>, <code>--defs</code>) grouped by enclosing symbol</li>
+        <li><code>edit</code> — hash-anchored single or <code>--batch</code> atomic multi-file patches; rejects stale hashes before touching disk</li>
+      </ul>
+    </div>
   </section>
 
   <section id="build">
@@ -103,7 +137,8 @@ footer { padding-top: 88px; padding-bottom: 48px; color: var(--dim) }
 <pre><code>git clone https://github.com/kapraran/aima
 cd aima
 .\build.ps1
-.\aima.exe</code></pre>
+.\aima.exe      # GUI editor
+.\aimac.exe     # headless CLI</code></pre>
       <p class="note" style="margin:0">needs <a href="https://github.com/anomalyco/blood">Blood</a>, LLVM and the Visual Studio Build Tools.</p>
     </div>
   </section>

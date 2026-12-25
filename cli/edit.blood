@@ -1,0 +1,484 @@
+namespace aima
+
+// Atomic hash-anchored editing (`aima edit`).
+// Validates every line hash and range across all target files in memory BEFORE writing anything.
+// Applies hunks bottom-to-top per file, preserves EOL style, and tidies per `.editorconfig`.
+
+@derive(Copy, Eq) pub enum EditOp { Replace, After, Before, Delete, Sym }
+
+pub struct EditAnchor {
+    pub line: u64 // 0-based
+    pub hash: str // 2-char hash, or "" for symbol ops
+}
+
+fn clone_anchor(a: EditAnchor) -> EditAnchor {
+    EditAnchor { line: a.line, hash: copy_str(a.hash) }
+}
+
+pub struct EditHunk {
+    pub op: EditOp
+    pub a: EditAnchor
+    pub b: EditAnchor
+    pub sym: str
+    pub body: str
+}
+
+pub struct FilePatch {
+    pub path: str
+    pub hunks: Vec<EditHunk> = []
+}
+
+/// Parse `42:k4` into a 0-based `EditAnchor`.
+fn parse_anchor(s: str) -> Option<EditAnchor> {
+    let t = s.trim()
+    let colon: u64 = t.len()
+    let i: u64 = 0
+    while i < t.len() {
+        if t.byte(i) == ':' { colon = i; break }
+        i += 1u64
+    }
+    if colon == t.len() { return .None }
+    let h = t[colon + 1u64..t.len()]
+    if h.len() != 2u64 { return .None }
+    if parse_u64_opt(t[0u64..colon]) is .Some(n) && n >= 1u64 {
+        return .Some(EditAnchor { line: n - 1u64, hash: copy_str(h) })
+    }
+    .None
+}
+
+/// Parse `42:k4..48:9m` or single `42:k4` into `[a, b]`.
+fn parse_anchor_range(s: str) -> Option<[EditAnchor; 2]> {
+    let t = s.trim()
+    let i: u64 = 0
+    while i + 1u64 < t.len() {
+        if t.byte(i) == '.' && t.byte(i + 1u64) == '.' {
+            if parse_anchor(t[0u64..i]) is .Some(a) {
+                if parse_anchor(t[i + 2u64..t.len()]) is .Some(b) {
+                    if b.line >= a.line { return .Some([move a, move b]) }
+                }
+            }
+            return .None
+        }
+        i += 1u64
+    }
+    if parse_anchor(t) is .Some(a) {
+        let b = EditAnchor { line: a.line, hash: copy_str(a.hash) }
+        return .Some([move a, move b])
+    }
+    .None
+}
+
+/// Byte span `[start, end)` of inclusive 0-based line range `[lo, hi]` including trailing newline
+/// of `hi` when present.
+fn line_range_bytes(d: Doc, lo: u64, hi: u64) -> [u64; 2] {
+    let start = d.lines[lo]
+    let end = if hi + 1u64 < d.lines.len() { d.lines[hi + 1u64] } else { d.text.len() }
+    [start, end]
+}
+
+/// Normalize newlines in `body` to `sep`, ensuring a trailing `sep` when `need_nl` is true.
+fn normalize_body(body: str, sep: str, need_nl: bool) -> str {
+    let out = std.text.with_capacity(body.len() + 4u64)
+    let n = body.len()
+    let i: u64 = 0
+    while i < n {
+        let nl = std.bytes.find_byte(body, i, n, 10u8)
+        let ended = nl < n
+        let e = if ended && nl > i && body.byte(nl - 1u64) == 13u8 { nl - 1u64 } else { nl }
+        out.push(body[i..e])
+        if ended { out.push(sep) }
+        i = if ended { nl + 1u64 } else { n }
+    }
+    if need_nl && out.len() > 0u64 && !out.ends_with("\n") { out.push(sep) }
+    out
+}
+
+/// Validate a hunk against `d`, returning a concrete byte replacement `[start, end, added_lines, removed_lines]`
+/// or an error message string.
+pub struct ResolvedEdit {
+    pub start: u64
+    pub end: u64
+    pub ins: str
+    pub added: u64
+    pub removed: u64
+}
+
+fn count_lines_in(s: str) -> u64 {
+    if s.len() == 0u64 { return 0u64 }
+    let n: u64 = 0
+    let i: u64 = 0
+    while i < s.len() {
+        let nl = std.bytes.find_byte(s, i, s.len(), 10u8)
+        n += 1u64
+        if nl >= s.len() { break }
+        i = nl + 1u64
+    }
+    n
+}
+
+fn check_anchor(path: str, d: Doc, a: EditAnchor) -> Option<str> {
+    if a.line >= d.lines.len() {
+        return .Some("${path}: line ${a.line + 1u64} out of range (file has ${d.lines.len()} lines)")
+    }
+    if !line_hash_matches(d, a.line, a.hash) {
+        let actual = line_hash_str(d, a.line)
+        let la = d.lines[a.line]
+        let lb = std.num.min(line_end(d, a.line), la + 80u64)
+        return .Some("${path}: hash mismatch at line ${a.line + 1u64} (got ${a.hash}, actual ${actual}|${d.text[la..lb]})")
+    }
+    .None
+}
+
+fn resolve_hunk(path: str, d: Doc, h: EditHunk, mut out: Vec<ResolvedEdit>) -> Option<str> {
+    let sep = eol(d)
+    match h.op {
+        .Replace => {
+            if check_anchor(path, d, h.a) is .Some(e) { return .Some(e) }
+            if h.b.line != h.a.line {
+                if check_anchor(path, d, h.b) is .Some(e) { return .Some(e) }
+            }
+            let span = line_range_bytes(d, h.a.line, h.b.line)
+            let had_nl = span[1u64] > span[0u64] && d.text.byte(span[1u64] - 1u64) == 10u8
+            let ins = normalize_body(h.body, sep, had_nl)
+            let added = count_lines_in(ins)
+            out.push(ResolvedEdit { start: span[0u64], end: span[1u64], ins: move ins, added, removed: h.b.line - h.a.line + 1u64 })
+            .None
+        }
+        .Delete => {
+            if check_anchor(path, d, h.a) is .Some(e) { return .Some(e) }
+            if h.b.line != h.a.line {
+                if check_anchor(path, d, h.b) is .Some(e) { return .Some(e) }
+            }
+            let span = line_range_bytes(d, h.a.line, h.b.line)
+            out.push(ResolvedEdit { start: span[0u64], end: span[1u64], ins: copy_str(""), added: 0u64, removed: h.b.line - h.a.line + 1u64 })
+            .None
+        }
+        .After => {
+            if check_anchor(path, d, h.a) is .Some(e) { return .Some(e) }
+            let span = line_range_bytes(d, h.a.line, h.a.line)
+            let had_nl = span[1u64] > span[0u64] && d.text.byte(span[1u64] - 1u64) == 10u8
+            let ins = if had_nl {
+                normalize_body(h.body, sep, true)
+            } else {
+                let s = copy_str(sep)
+                s.push(normalize_body(h.body, sep, false))
+                s
+            }
+            let added = count_lines_in(h.body)
+            out.push(ResolvedEdit { start: span[1u64], end: span[1u64], ins: move ins, added, removed: 0u64 })
+            .None
+        }
+        .Before => {
+            if check_anchor(path, d, h.a) is .Some(e) { return .Some(e) }
+            let start = d.lines[h.a.line]
+            let ins = normalize_body(h.body, sep, true)
+            let added = count_lines_in(ins)
+            out.push(ResolvedEdit { start, end: start, ins: move ins, added, removed: 0u64 })
+            .None
+        }
+        .Sym => {
+            match resolve_symbol_range(d, h.sym) {
+                .Some(r) => {
+                    let span = line_range_bytes(d, r[0u64], r[1u64])
+                    let had_nl = span[1u64] > span[0u64] && d.text.byte(span[1u64] - 1u64) == 10u8
+                    let ins = normalize_body(h.body, sep, had_nl)
+                    let added = count_lines_in(ins)
+                    out.push(ResolvedEdit { start: span[0u64], end: span[1u64], ins: move ins, added, removed: r[1u64] - r[0u64] + 1u64 })
+                    .None
+                }
+                .None => .Some("${path}: symbol '${h.sym}' not found")
+            }
+        }
+    }
+}
+
+/// Apply all resolved edits to `text` in descending byte order (rejecting overlaps).
+/// Returns `.Some(new_text)` on success, or `.None` if edits overlap.
+fn apply_resolved(text: str, edits: Vec<ResolvedEdit>) -> Option<str> {
+    // Simple insertion sort by `start` descending (hunk count per file is small).
+    let order: Vec<u64> = []
+    let i: u64 = 0
+    while i < edits.len() { order.push(i); i += 1u64 }
+    let a: u64 = 1
+    while a < order.len() {
+        let key = order[a]
+        let b = a
+        while b > 0u64 && (edits[order[b - 1u64]].start < edits[key].start
+            || (edits[order[b - 1u64]].start == edits[key].start && edits[order[b - 1u64]].end < edits[key].end)) {
+            order[b] = order[b - 1u64]
+            b -= 1u64
+        }
+        order[b] = key
+        a += 1u64
+    }
+    // Check for overlapping ranges (in descending order, prev.start must be >= cur.end).
+    let k: u64 = 1
+    while k < order.len() {
+        let prev = edits[order[k - 1u64]]
+        let cur = edits[order[k]]
+        if cur.end > prev.start { return .None }
+        k += 1u64
+    }
+    // Single-pass assembly from left to right using reverse of `order`.
+    let out = std.text.with_capacity(text.len() + 256u64)
+    let cursor: u64 = 0
+    let m = order.len()
+    while m > 0u64 {
+        m -= 1u64
+        let e = edits[order[m]]
+        out.push(text[cursor..e.start])
+        out.push(e.ins)
+        cursor = e.end
+    }
+    out.push(text[cursor..text.len()])
+    .Some(move out)
+}
+
+/// Parse a batch edit script from stdin:
+///   === path/to/file.blood
+///   @replace 42:k4..45:9m
+///   new lines...
+///   @end
+///   @after 10:a1
+///   inserted line
+///   @end
+///   @delete 20:b2..22:c3
+fn parse_batch_script(script: str, mut patches: Vec<FilePatch>) -> Option<str> {
+    let lines = script.lines()
+    let i: u64 = 0
+    let cur_idx: u64 = 0xFFFFFFFFu64
+    while i < lines.len() {
+        let raw = lines[i]
+        let line = if raw.ends_with("\r") { raw[0u64..raw.len() - 1u64] } else { raw }
+        if line.len() == 0u64 { i += 1u64; continue }
+        if line.starts_with("=== ") {
+            let p = line[4u64..line.len()].trim()
+            if p.len() == 0u64 { return .Some("batch line ${i + 1u64}: empty file path") }
+            patches.push(FilePatch { path: copy_str(p) })
+            cur_idx = patches.len() - 1u64
+            i += 1u64
+            continue
+        }
+        if cur_idx == 0xFFFFFFFFu64 {
+            return .Some("batch line ${i + 1u64}: expected '=== <path>' before directive")
+        }
+        if line.starts_with("@delete ") {
+            let arg = line[8u64..line.len()].trim()
+            if parse_anchor_range(arg) is .Some(r) {
+                patches[cur_idx].hunks.push(EditHunk { op: .Delete, a: clone_anchor(r[0u64]), b: clone_anchor(r[1u64]), sym: copy_str(""), body: copy_str("") })
+                i += 1u64
+                continue
+            }
+            return .Some("batch line ${i + 1u64}: invalid @delete range '${arg}'")
+        }
+        let op: Option<EditOp> = if line.starts_with("@replace ") { .Some(.Replace) }
+            else if line.starts_with("@after ") { .Some(.After) }
+            else if line.starts_with("@before ") { .Some(.Before) }
+            else if line.starts_with("@sym ") { .Some(.Sym) }
+            else { .None }
+        match op {
+            .Some(kind) => {
+                let prefix_len: u64 = match kind {
+                    .Replace => 9u64
+                    .After => 7u64
+                    .Before => 8u64
+                    .Sym => 5u64
+                    .Delete => 8u64
+                }
+                let arg = line[prefix_len..line.len()].trim()
+                let a = EditAnchor { line: 0u64, hash: copy_str("") }
+                let b = EditAnchor { line: 0u64, hash: copy_str("") }
+                let sym = copy_str("")
+                if kind is .Sym {
+                    sym = copy_str(arg)
+                } else if kind is .Replace {
+                    if parse_anchor_range(arg) is .Some(r) { a = clone_anchor(r[0u64]); b = clone_anchor(r[1u64]) }
+                    else { return .Some("batch line ${i + 1u64}: invalid @replace range '${arg}'") }
+                } else {
+                    if parse_anchor(arg) is .Some(anc) { a = clone_anchor(anc) }
+                    else { return .Some("batch line ${i + 1u64}: invalid anchor '${arg}'") }
+                }
+                // Collect body lines until `@end`.
+                i += 1u64
+                let body = std.text.with_capacity(256u64)
+                let closed = false
+                let first_body = true
+                while i < lines.len() {
+                    let bl = if lines[i].ends_with("\r") { lines[i][0u64..lines[i].len() - 1u64] } else { lines[i] }
+                    if bl == "@end" { closed = true; i += 1u64; break }
+                    if !first_body { body.push("\n") }
+                    body.push(bl)
+                    first_body = false
+                    i += 1u64
+                }
+                if !closed { return .Some("batch: unterminated directive (missing @end)") }
+                patches[cur_idx].hunks.push(EditHunk { op: kind, a: move a, b: move b, sym: move sym, body: move body })
+            }
+            .None => return .Some("batch line ${i + 1u64}: unknown directive '${line}'")
+        }
+    }
+    .None
+}
+
+/// Validate all patches in memory, then write all updated files atomically.
+fn execute_patches(patches: Vec<FilePatch>, dry_run: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    if patches.is_empty() {
+        std.sys.Stdio.eprintln("edit: no edits provided")
+        return 2u8
+    }
+    let root = current_folder()
+    let staged_paths: Vec<str> = []
+    let staged_texts: Vec<str> = []
+    let total_added: u64 = 0
+    let total_removed: u64 = 0
+
+    for patch in patches {
+        if patch.hunks.is_empty() { continue }
+        let text = match cli_read_file(patch.path) {
+            .Some(t) => t
+            .None => {
+                std.sys.Stdio.eprintln("edit: cannot read ${patch.path}")
+                return 1u8
+            }
+        }
+        let d = new_doc(patch.path, move text)
+        let resolved: Vec<ResolvedEdit> = []
+        for h in patch.hunks {
+            if resolve_hunk(patch.path, d, h, mut resolved) is .Some(err) {
+                std.sys.Stdio.eprintln("edit: ${err}")
+                return 1u8
+            }
+        }
+        for r in resolved {
+            total_added += r.added
+            total_removed += r.removed
+        }
+        let updated = match apply_resolved(d.text, resolved) {
+            .Some(t) => t
+            .None => {
+                std.sys.Stdio.eprintln("edit: overlapping edits in ${patch.path}")
+                return 1u8
+            }
+        }
+        // Apply `.editorconfig` rules on save, matching Aima's GUI editor behavior.
+        let abs = slashes(full_path(root, patch.path))
+        let rules = rules_for(abs)
+        let final_text = if rules.trim || rules.last_newline || rules.ending != .Keep {
+            tidied(updated, rules)
+        } else {
+            updated
+        }
+        staged_paths.push(copy_str(patch.path))
+        staged_texts.push(move final_text)
+    }
+
+    if !dry_run {
+        let k: u64 = 0
+        while k < staged_paths.len() {
+            try {
+                std.sys.write_text(staged_paths[k], staged_texts[k])?
+            } catch {
+                std.sys.IoError { .. } => {
+                    std.sys.Stdio.eprintln("edit: write failed for ${staged_paths[k]}")
+                    return 1u8
+                }
+            }
+            k += 1u64
+        }
+    }
+
+    let out = std.bytes.Bytes.with_capacity(64u64)
+    out.push_str(if dry_run { "dry-run ok: " } else { "ok: " })
+    out.push_u64(staged_paths.len())
+    out.push_str(if staged_paths.len() == 1u64 { " file (+" } else { " files (+" })
+    out.push_u64(total_added)
+    out.push_str(" -")
+    out.push_u64(total_removed)
+    out.push_str(")\n")
+    cli_write(out)
+    0u8
+}
+
+/// `aima edit --batch [--dry-run]`
+/// `aima edit <file> (--replace L:H[..L:H] | --after L:H | --before L:H | --delete L:H[..L:H] | --sym NAME) [--text STR | --stdin] [--dry-run]`
+fn cli_edit(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    let batch = false
+    let dry_run = false
+    let path = copy_str("")
+    let op: Option<EditOp> = .None
+    let target = copy_str("")
+    let text = copy_str("")
+    let use_stdin = false
+
+    let k: u64 = 1
+    while k < args.len() {
+        let a = args[k]
+        if a == "--batch" { batch = true }
+        else if a == "--dry-run" { dry_run = true }
+        else if a == "--stdin" { use_stdin = true }
+        else if a == "--replace" && k + 1u64 < args.len() { k += 1u64; op = .Some(.Replace); target = copy_str(args[k]) }
+        else if a == "--after" && k + 1u64 < args.len() { k += 1u64; op = .Some(.After); target = copy_str(args[k]) }
+        else if a == "--before" && k + 1u64 < args.len() { k += 1u64; op = .Some(.Before); target = copy_str(args[k]) }
+        else if a == "--delete" && k + 1u64 < args.len() { k += 1u64; op = .Some(.Delete); target = copy_str(args[k]) }
+        else if a == "--sym" && k + 1u64 < args.len() { k += 1u64; op = .Some(.Sym); target = copy_str(args[k]) }
+        else if a == "--text" && k + 1u64 < args.len() { k += 1u64; text = copy_str(args[k]) }
+        else if !a.starts_with("-") && path.len() == 0u64 { path = copy_str(a) }
+        k += 1u64
+    }
+
+    let patches: Vec<FilePatch> = []
+    if batch {
+        let script = match cli_read_stdin() {
+            .Some(s) => s
+            .None => {
+                std.sys.Stdio.eprintln("edit: failed to read batch script from stdin")
+                return 2u8
+            }
+        }
+        if parse_batch_script(script, mut patches) is .Some(err) {
+            std.sys.Stdio.eprintln("edit: ${err}")
+            return 2u8
+        }
+        return execute_patches(patches, dry_run)
+    }
+
+    if path.len() == 0u64 || op is .None {
+        std.sys.Stdio.eprintln("usage: aima edit --batch [--dry-run]")
+        std.sys.Stdio.eprintln("   or: aima edit <file> (--replace L:H[..L:H] | --after L:H | --before L:H | --delete L:H[..L:H] | --sym NAME) [--text STR | --stdin] [--dry-run]")
+        return 2u8
+    }
+
+    if use_stdin {
+        match cli_read_stdin() {
+            .Some(s) => { text = move s }
+            .None => {
+                std.sys.Stdio.eprintln("edit: failed to read stdin")
+                return 2u8
+            }
+        }
+    }
+
+    let kind: EditOp = match op { .Some(v) => v, .None => .Replace }
+    let a = EditAnchor { line: 0u64, hash: copy_str("") }
+    let b = EditAnchor { line: 0u64, hash: copy_str("") }
+    let sym = copy_str("")
+    if kind is .Sym {
+        sym = copy_str(target)
+    } else if (kind is .Replace) || (kind is .Delete) {
+        if parse_anchor_range(target) is .Some(r) { a = clone_anchor(r[0u64]); b = clone_anchor(r[1u64]) }
+        else {
+            std.sys.Stdio.eprintln("edit: invalid anchor range '${target}' (expected L:HH or L:HH..L:HH)")
+            return 2u8
+        }
+    } else {
+        if parse_anchor(target) is .Some(anc) { a = clone_anchor(anc) }
+        else {
+            std.sys.Stdio.eprintln("edit: invalid anchor '${target}' (expected L:HH)")
+            return 2u8
+        }
+    }
+    let patch = FilePatch { path: copy_str(path) }
+    patch.hunks.push(EditHunk { op: kind, a: move a, b: move b, sym: move sym, body: move text })
+    patches.push(move patch)
+    execute_patches(patches, dry_run)
+}
