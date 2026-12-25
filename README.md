@@ -14,19 +14,19 @@ Zero Electron, zero LSPs, ~54 MB RAM. Named after Greek *αίμα* (*aíma*, blo
 
 ## Features
 
-- **Split panes & tabs**: up to 3 side-by-side panes, all their tabs in one bar that is the title bar too, preview tabs, tabs you drag to reorder, move to another pane, or drop on a side of the editor to open a new one (`Esc` cancels), and reopen closed tab (`Ctrl+Shift+T`)
-- **Single window, many files**: `hema a.txt b.txt` opens them all, and opening files from Explorer or the context menu hands them to the running Hema window instead of starting a second one. Files dropped on the window open in the pane under them, and a folder becomes the open folder
-- **Global session**: Hema reopens your last folder, its tabs, split panes and the window as you left it (size, position, maximized or `F11` fullscreen) wherever it is started from, and each folder keeps its own tabs. Untitled tabs come back with their text too, so quitting never asks about them (`ui.restoreSession`; kept in `%LOCALAPPDATA%\hema\sessions`, not in your projects)
-- **Fast navigation**: Goto Anything (`.gitignore`-aware ranked fuzzy search over a folder's first 4,000 files), Goto Symbol (`Ctrl+R`), Open Recent (`Ctrl+Shift+R`), status-bar breadcrumbs (`path › symbol`), zero-LSP Jump to Definition (`F12`, `Ctrl+click`), nav history (`Alt+Left` / `Alt+Right`), and command palette (`Ctrl+Shift+P`)
-- **Sidebar & workspace**: resizable folder tree with per-type icons (double-click its edge to reset the width), recent folders one click away under the folder's name, live watch, right-click New File, New Folder, Rename, Delete to the Recycle Bin, Copy Path, and Copy Relative Path, with open tabs kept in sync
-- **Editing**: multiple cursors (`Ctrl+D`, `Alt+F3` select all, `Alt+drag` box selection), code folding with gutter arrows (braces, indentation, Markdown headings), indent guides, join lines, auto-pairs, and bracket matching. Click the indentation, line ending or language in the status bar to change it for that tab, untitled ones included; the session remembers it
-- **Search & replace**: regex (`Alt+R`), whole word (`Alt+W`), exact case (`Alt+C`), in-selection (`Alt+L`), find in files, and replace in files (`Ctrl+Shift+H`, confirmed with match and file counts before writing)
-- **Git**: current branch in the status bar, live diff gutter markers (added / modified / deleted), and hunk navigation (`Alt+F5`)
-- **30+ languages, no LSP**: Blood, Rust, Go, JS/TS/JSX/TSX, Python, C/C++, Java, C#, Swift, Kotlin, Zig, Dart, PHP, Ruby, Lua, Shell, PowerShell, Batch, SQL, GraphQL, Protobuf, HTML/XML/SVG/Vue/Svelte/Astro, CSS/SCSS/Less, JSON/JSONC, YAML/TOML/INI, Markdown, Diff, Dockerfile, Makefile, CMake, and Terraform/HCL
-- **Terminal tabs**: `` Ctrl+` `` opens PowerShell in the open folder as a tab like any other. Each shell runs on its own thread, so a flood of output does not hold up typing or switching tabs. Closing the tab ends the shell and what it started
-- **Built-in viewers**: Markdown preview that wraps to the pane and shows the pictures in your project (`Ctrl+Shift+M`; nothing is fetched from the web), CSV/TSV table with a pinned header, images (PNG, JPEG, GIF, WebP, BMP, QOI, PPM) with zoom and live reload, and a hex view of a binary file's first 256 KB
-- **Safe file handling**: atomic saves (temp file + rename), crash recovery that brings back unsaved tabs after an unclean exit, open files follow changes on disk without ever overwriting unsaved edits, and binary, oversized (>64 MB), or unreadable files open a clean placeholder tab with Open / Open With / Reveal in Explorer actions
-- **Look & config**: 16 colour schemes, minimap with caret & match markers, `.editorconfig` support, and JSONC settings (`%USERPROFILE%\.hema.json`) that auto-persist live toggles
+- **Split panes**: up to 3 side-by-side panes. Tabs sit in the shared top bar, which is the title bar. Preview tabs, drag to reorder or split, and reopen closed tabs.
+- **One window**: CLI, Explorer and dropped files go to the running window; a dropped folder becomes the open folder.
+- **Session**: reopens your last folder, tabs (untitled included), panes and window. Each folder keeps its own tabs.
+- **Navigation**: Goto Anything, Goto Symbol, Open Recent, breadcrumbs, zero-LSP Jump to Definition, nav history and command palette.
+- **Sidebar**: resizable folder tree, live watch, recent folders, new file/folder, rename, delete to Recycle Bin, copy path.
+- **Editing**: multiple cursors, box selection, code folding, indent guides, join lines, auto-pairs, bracket matching. Language, indentation and line ending from the status bar.
+- **Search**: regex, whole word, case and in-selection; find and replace in files, with counts before writing.
+- **Git**: branch in the status bar, diff gutter markers (added / modified / deleted) and hunk navigation.
+- **Languages**: 30+, no LSP. Blood, Rust, Go, JS/TS/JSX/TSX, Python, C/C++, Java, C#, Swift, Kotlin, Zig, Dart, PHP, Ruby, Lua, Shell, PowerShell, Batch, SQL, GraphQL, Protobuf, HTML/XML/SVG/Vue/Svelte/Astro, CSS/SCSS/Less, JSON/JSONC, YAML/TOML/INI, Markdown, Diff, Dockerfile, Makefile, CMake, Terraform/HCL.
+- **Terminal**: `` Ctrl+` `` opens your shell in the open folder as a tab, on its own thread. `terminal.shell` picks pwsh, Windows PowerShell, cmd or a command line.
+- **Viewers**: Markdown preview with images from the project (no web fetch, width via `ui.markdownWidth`), CSV/TSV table, images with zoom and optional upscale, hex view.
+- **Files**: atomic saves, crash recovery, live reload on disk changes, placeholders for binary or oversized files (`files.maxSizeMb`).
+- **Config**: 16 colour schemes, minimap, `.editorconfig`, JSONC settings in `%USERPROFILE%\.hema.json`.
 
 ## Agent CLI (`hema`)
 
@@ -174,6 +174,9 @@ Run **Preferences: Settings** from the command palette to edit `%USERPROFILE%\.h
   "ui.gitGutter": true,
   "ui.previewTabs": true,
   "ui.restoreSession": true,
+  "ui.restoreWindow": true,
+  "ui.markdownWidth": 860,        // 0 fills the pane
+  "ui.imageUpscale": false,
 
   "editor.fontSize": 13,
   "editor.lineHeight": 1.54,
@@ -184,11 +187,22 @@ Run **Preferences: Settings** from the command palette to edit `%USERPROFILE%\.h
   "editor.matchBrackets": true,
   "editor.trimWhitespace": false,
   "editor.finalNewline": false,
-  "editor.scrollSpeed": 3
+  "editor.scrollSpeed": 3,
+
+  "files.maxSizeMb": 64,
+  "files.maxIndexedFiles": 4000,
+  "git.maxFileSizeKb": 512,
+
+  "search.caseSensitive": false,
+  "search.wholeWord": false,
+  "search.regex": false,
+
+  "terminal.shell": "auto",       // "auto" | "pwsh" | "powershell" | "cmd" | any command line
+  "terminal.scrollback": 10000
 }
 ```
 
-What you pick in the status bar wins for that tab. Otherwise indentation follows `.editorconfig` first (`indent_style`, `indent_size`, `tab_width`, `end_of_line`, `trim_trailing_whitespace`, `insert_final_newline`), then `editor.indent` (`"auto"` detects from the file, falling back to `editor.indentSize` spaces).
+What you pick in the status bar wins for that tab. Otherwise indentation follows `.editorconfig` first (`indent_style`, `indent_size`, `tab_width`, `end_of_line`, `trim_trailing_whitespace`, `insert_final_newline`), then `editor.indent` (`"auto"` detects from the file, falling back to `editor.indentSize` spaces). `search.*` seeds Find's toggles at launch; changing them later in the find box does not rewrite the file. `terminal.shell` and `terminal.scrollback` apply to new terminal tabs.
 
 ## Development
 

@@ -17,6 +17,9 @@ pub struct Settings {
     pub git_gutter: bool = true
     pub preview_tabs: bool = true
     pub restore_session: bool = true
+    pub restore_window: bool = true
+    pub markdown_width: f32 = 860.0
+    pub image_upscale: bool = false
 
     pub font_size: f32 = 13.0
     pub line_height: f32 = 1.54
@@ -28,6 +31,14 @@ pub struct Settings {
     pub trim_whitespace: bool = false
     pub final_newline: bool = false
     pub scroll_speed: f32 = 3.0
+    pub max_file_mb: u64 = 64
+    pub max_indexed_files: u64 = 4000
+    pub git_max_kb: u64 = 512
+    pub find_case: bool = false
+    pub find_word: bool = false
+    pub find_regex: bool = false
+    pub terminal_shell: str = "auto"
+    pub terminal_scrollback: u64 = 10000
 }
 
 const DIRTY_THEME: u64 = 1
@@ -143,6 +154,9 @@ fn read_settings(text: str, mut out: Settings) -> str {
         set.git_gutter = c.bool_or("ui.gitGutter", true)?
         set.preview_tabs = c.bool_or("ui.previewTabs", true)?
         set.restore_session = c.bool_or("ui.restoreSession", true)?
+        set.restore_window = c.bool_or("ui.restoreWindow", true)?
+        set.markdown_width = std.num.clamp(c.f64_or("ui.markdownWidth", 860.0)?, 0.0, 4000.0).to_f32()
+        set.image_upscale = c.bool_or("ui.imageUpscale", false)?
 
         set.font_size = std.num.clamp(c.f64_or("editor.fontSize", 13.0)?, 8.0, 40.0).to_f32()
         set.line_height = std.num.clamp(c.f64_or("editor.lineHeight", 1.54)?, 1.0, 2.5).to_f32()
@@ -164,6 +178,14 @@ fn read_settings(text: str, mut out: Settings) -> str {
         set.trim_whitespace = c.bool_or("editor.trimWhitespace", false)?
         set.final_newline = c.bool_or("editor.finalNewline", false)?
         set.scroll_speed = std.num.clamp(c.f64_or("editor.scrollSpeed", 3.0)?, 0.5, 10.0).to_f32()
+        set.max_file_mb = std.num.clamp(c.u64_or("files.maxSizeMb", 64u64)?, 1u64, 2048u64)
+        set.max_indexed_files = std.num.clamp(c.u64_or("files.maxIndexedFiles", 4000u64)?, 100u64, 200000u64)
+        set.git_max_kb = std.num.clamp(c.u64_or("git.maxFileSizeKb", 512u64)?, 16u64, 81920u64)
+        set.find_case = c.bool_or("search.caseSensitive", false)?
+        set.find_word = c.bool_or("search.wholeWord", false)?
+        set.find_regex = c.bool_or("search.regex", false)?
+        set.terminal_shell = c.str_or("terminal.shell", "auto")?
+        set.terminal_scrollback = std.num.clamp(c.u64_or("terminal.scrollback", 10000u64)?, 100u64, 1000000u64)
         out = move set
         copy_str("")
     } catch {
@@ -206,7 +228,16 @@ fn use_settings(mut s: State, move set: Settings) {
     let new_wrap = set.word_wrap
     let new_side = set.sidebar
     let new_map = set.minimap
+    let new_case = set.find_case
+    let new_word = set.find_word
+    let new_regex = set.find_regex
+    let find_changed = new_case != s.settings.find_case || new_word != s.settings.find_word || new_regex != s.settings.find_regex
     s.settings = move set
+    if find_changed {
+        s.find_case = new_case
+        s.find_word = new_word
+        s.find_regex = new_regex
+    }
     if font_changed { set_size(mut s, new_font) }
     else if lh_changed && old_lh > 0.0 {
         let ratio = line_h(s) / old_lh
@@ -316,6 +347,25 @@ fn load_settings(mut s: State) needs { std.sys.Fs, std.sys.Env } {
 
 // ---- writing ----------------------------------------------------------------
 
+/// `text` as a JSON string literal.
+fn json_quote(text: str) -> str {
+    let out = std.text.with_capacity(text.len() + 2u64)
+    out.push("\"")
+    let i: u64 = 0
+    while i < text.len() {
+        let c = text.byte(i)
+        if c == '"' { out.push("\\\"") }
+        else if c == '\\' { out.push("\\\\") }
+        else if c == 10u8 { out.push("\\n") }
+        else if c == 13u8 { out.push("\\r") }
+        else if c == 9u8 { out.push("\\t") }
+        else { out.push(text[i..i + 1u64]) }
+        i += 1u64
+    }
+    out.push("\"")
+    out
+}
+
 /// A settings file to start from, with every setting as it is now.
 fn settings_text(s: State) -> str {
     "{
@@ -330,6 +380,10 @@ fn settings_text(s: State) -> str {
   \"ui.gitGutter\": ${s.settings.git_gutter},
   \"ui.previewTabs\": ${s.settings.preview_tabs},
   \"ui.restoreSession\": ${s.settings.restore_session},
+  \"ui.restoreWindow\": ${s.settings.restore_window},
+  // 0 fills the pane.
+  \"ui.markdownWidth\": ${fmt_f32(s.settings.markdown_width)},
+  \"ui.imageUpscale\": ${s.settings.image_upscale},
 
   \"editor.fontSize\": ${fmt_f32(s.size)},
   \"editor.lineHeight\": ${fmt_f32(s.settings.line_height)},
@@ -342,7 +396,20 @@ fn settings_text(s: State) -> str {
   \"editor.matchBrackets\": ${s.settings.match_brackets},
   \"editor.trimWhitespace\": ${s.settings.trim_whitespace},
   \"editor.finalNewline\": ${s.settings.final_newline},
-  \"editor.scrollSpeed\": ${fmt_f32(s.settings.scroll_speed)}
+  \"editor.scrollSpeed\": ${fmt_f32(s.settings.scroll_speed)},
+
+  \"files.maxSizeMb\": ${s.settings.max_file_mb},
+  \"files.maxIndexedFiles\": ${s.settings.max_indexed_files},
+  \"git.maxFileSizeKb\": ${s.settings.git_max_kb},
+
+  \"search.caseSensitive\": ${s.settings.find_case},
+  \"search.wholeWord\": ${s.settings.find_word},
+  \"search.regex\": ${s.settings.find_regex},
+
+  // \"auto\" picks PowerShell 7 if installed, else Windows PowerShell. Also: \"pwsh\",
+  // \"powershell\", \"cmd\", or any command line such as \"C:\\\\Tools\\\\sh.exe -l\".
+  \"terminal.shell\": ${json_quote(s.settings.terminal_shell)},
+  \"terminal.scrollback\": ${s.settings.terminal_scrollback}
 }
 "
 }

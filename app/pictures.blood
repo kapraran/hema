@@ -49,7 +49,7 @@ fn look_at_shot(mut s: State, d: u64, k: u64, decode: bool) -> bool needs { std.
     s.docs[d].shots[k].known = true
     s.docs[d].shots[k].w = 0u32
     s.docs[d].shots[k].h = 0u32
-    if s.docs[d].shots[k].stamp.len > 0u64 && s.docs[d].shots[k].stamp.len <= MAX_FILE {
+    if s.docs[d].shots[k].stamp.len > 0u64 && s.docs[d].shots[k].stamp.len <= max_file_bytes(s) {
         try {
             let bytes = std.sys.Fs.read(path)?
             if image.probe(bytes.view_of(), image.Caps.default()) is .Some(hdr) {

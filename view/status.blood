@@ -80,7 +80,7 @@ fn paint_status(mut v: ui.View<Msg>, s: State, width: f32, marks: [f32; 4]) {
         return
     }
     if is_img_doc(s.docs[n]) {
-        let scale = image_scale(s.docs[n], pane_w(s), code_h(s))
+        let scale = image_scale(s.docs[n], pane_w(s), code_h(s), s.settings.image_upscale)
         let pct = std.f32.round(scale * 100.0).to_u64()
         let left_info = "${s.docs[n].img_w} × ${s.docs[n].img_h}     ${image_format_name(s.docs[n].img_fmt)}     ${format_bytes(s.docs[n].size_bytes)}     ${s.note}"
         label(mut v, left_info, 16.0, 0.0, std.f32.max(width - 240.0, 60.0), STATUS_H, color, sans())

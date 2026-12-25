@@ -373,7 +373,7 @@ fn paint_welcome(mut v: ui.View<Msg>, s: State, wide: f32) {
 /// Shown when a tab holds a decoded raster image.
 fn paint_image_pane(mut v: ui.View<Msg>, s: State, n: u64, wide: f32, tall: f32) {
     let th = theme(s.theme)
-    let scale = image_scale(s.docs[n], wide, tall)
+    let scale = image_scale(s.docs[n], wide, tall, s.settings.image_upscale)
     let dw = std.f32.max(std.f32.round(s.docs[n].img_w.to_f32() * scale), 1.0)
     let dh = std.f32.max(std.f32.round(s.docs[n].img_h.to_f32() * scale), 1.0)
     let ox = std.f32.max(std.f32.round((wide - dw) * 0.5), 0.0)

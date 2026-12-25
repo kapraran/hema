@@ -102,15 +102,45 @@ fn con_write(input: u64, bytes: [u8]) needs { Con } {
     }
 }
 
-/// The user's shell by its full path: PowerShell 7 when it is installed, else Windows' own. A bare
-/// name would be looked for in the open folder first.
-fn shell_path() -> str needs { std.sys.Env, std.sys.Fs } {
+/// PowerShell 7's full path when it is installed, or empty. A bare name would be looked for in
+/// the open folder first, so paths are always full.
+fn pwsh_path() -> str needs { std.sys.Env, std.sys.Fs } {
     if std.sys.Env.var("ProgramFiles") is .Some(p) {
         let seven = "${p}\\PowerShell\\7\\pwsh.exe"
         if stamp_of(seven) != (Stamp {}) { return seven }
     }
+    copy_str("")
+}
+
+fn powershell_path() -> str needs { std.sys.Env } {
     let root = std.sys.Env.var("SystemRoot") ?? "C:\\Windows"
     "${root}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"
+}
+
+fn cmd_path() -> str needs { std.sys.Env } {
+    let root = std.sys.Env.var("SystemRoot") ?? "C:\\Windows"
+    "${root}\\System32\\cmd.exe"
+}
+
+/// The user's shell by its full path: PowerShell 7 when it is installed, else Windows' own.
+fn shell_path() -> str needs { std.sys.Env, std.sys.Fs } {
+    let seven = pwsh_path()
+    if seven.len() > 0u64 { seven } else { powershell_path() }
+}
+
+/// The command line for a terminal tab from `terminal.shell`: a preset or any command line.
+fn terminal_command(shell: str) -> str needs { std.sys.Env, std.sys.Fs } {
+    let pick = shell.trim()
+    let lo = lowered(pick)
+    if lo.len() == 0u64 || lo == "auto" { return "\"${shell_path()}\" -NoLogo" }
+    if lo == "pwsh" || lo == "pwsh.exe" {
+        let seven = pwsh_path()
+        if seven.len() > 0u64 { return "\"${seven}\" -NoLogo" }
+        return "\"${powershell_path()}\" -NoLogo"
+    }
+    if lo == "powershell" || lo == "powershell.exe" { return "\"${powershell_path()}\" -NoLogo" }
+    if lo == "cmd" || lo == "cmd.exe" { return "\"${cmd_path()}\" /d /k" }
+    copy_str(pick)
 }
 
 /// Start command line `line` in folder `dir` behind a console of `rows` by `cols` that prints into

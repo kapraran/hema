@@ -13,6 +13,16 @@ fn screen_text(c: TermCore) -> str {
     out
 }
 
+test "terminal shell setting picks presets or a command line" {
+    provide { std.sys.Host } {
+        let cmd = terminal_command("cmd")
+        assert(cmd.contains("cmd.exe") && cmd.contains("/d /k"))
+        assert(terminal_command("auto").contains("-NoLogo"))
+        assert(terminal_command("").contains("-NoLogo"))
+        assert(terminal_command("C:\\Tools\\sh.exe -l") == "C:\\Tools\\sh.exe -l")
+    }
+}
+
 test "a shell's output comes through the pipe, and stopping it ends its thread" {
     provide { std.sys.Host, Con, std.tasks.PoolTasks } {
         let shared = test_core(24u64, 80u64)

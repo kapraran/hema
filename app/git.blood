@@ -8,9 +8,6 @@ const GIT_ADDED: u8 = 1
 const GIT_MODIFIED: u8 = 2
 const GIT_DELETED: u8 = 3
 
-/// Max file size for storing HEAD baseline lines (512 KB).
-const GIT_MAX_BYTES: u64 = 524288
-
 /// Read the current git branch name (or short detached SHA) directly from `.git/HEAD`.
 fn read_git_branch() -> str needs { std.sys.Fs } {
     try {
@@ -49,11 +46,11 @@ fn hash_line_64(t: str, a: u64, b: u64) -> u64 {
 }
 
 /// Populate `d.git_head` from a HEAD file's text and compute initial gutter marks.
-fn set_git_head_text(mut d: Doc, head_text: str) {
+fn set_git_head_text(mut d: Doc, head_text: str, max_bytes: u64) {
     d.git_head.clear()
     d.git_loaded = true
     let n = head_text.len()
-    if n == 0u64 || n > GIT_MAX_BYTES {
+    if n == 0u64 || n > max_bytes {
         d.git_marks.clear()
         return
     }
@@ -68,9 +65,9 @@ fn set_git_head_text(mut d: Doc, head_text: str) {
 }
 
 /// Load `HEAD:<d.path>` once via `git show` (zero console flash on Windows, 300 ms timeout).
-fn load_git_head(mut d: Doc) needs { std.sys.Process } {
+fn load_git_head(mut d: Doc, max_bytes: u64) needs { std.sys.Process } {
     d.git_loaded = true
-    if d.blank || d.path.len() == 0u64 || is_absolute(d.path) || d.text.len() > GIT_MAX_BYTES { return }
+    if d.blank || d.path.len() == 0u64 || is_absolute(d.path) || d.text.len() > max_bytes { return }
     let spec = "HEAD:${d.path}"
     let cmd = std.sys.command("git")
     std.sys.arg(mut cmd, "show")
@@ -82,7 +79,7 @@ fn load_git_head(mut d: Doc) needs { std.sys.Process } {
         let outs = std.sys.run_batch(cmds, 1u64)?
         if !outs.is_empty() && !outs[0u64].timed_out {
             if outs[0u64].status is std.sys.Exit.Code { code } && code == 0u8 {
-                set_git_head_text(mut d, outs[0u64].stdout)
+                set_git_head_text(mut d, outs[0u64].stdout, max_bytes)
             }
         }
     } catch {

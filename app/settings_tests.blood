@@ -108,6 +108,54 @@ test "settings are put to use, and an unrelated change keeps a zoom" {
     assert theme_name(s.theme) == "One Light" && s.note.contains("No Such")
 }
 
+test "view, search, file and terminal settings parse, clamp and apply" {
+    let json = "{
+  \"ui.restoreWindow\": false,
+  \"ui.sidebarWidth\": 320,
+  \"ui.markdownWidth\": 0,
+  \"ui.imageUpscale\": true,
+  \"files.maxSizeMb\": 256,
+  \"files.maxIndexedFiles\": 9000,
+  \"git.maxFileSizeKb\": 2048,
+  \"search.caseSensitive\": true,
+  \"search.wholeWord\": true,
+  \"search.regex\": true,
+  \"terminal.shell\": \"cmd /k\",
+  \"terminal.scrollback\": 500
+}"
+    let set = Settings {}
+    assert read_settings(json, mut set) == ""
+    assert !set.restore_window && set.side_wide == 320.0 && set.markdown_width == 0.0 && set.image_upscale
+    assert set.max_file_mb == 256u64 && set.max_indexed_files == 9000u64 && set.git_max_kb == 2048u64
+    assert set.find_case && set.find_word && set.find_regex
+    assert set.terminal_shell == "cmd /k" && set.terminal_scrollback == 500u64
+    let low = Settings {}
+    assert read_settings("{\"ui.markdownWidth\": -5, \"files.maxSizeMb\": 0, \"terminal.scrollback\": 5}", mut low) == ""
+    assert low.markdown_width == 0.0 && low.max_file_mb == 1u64 && low.terminal_scrollback == 100u64
+    let s = new_state()
+    use_settings(mut s, Settings { find_case: true, find_regex: true })
+    assert s.find_case && s.find_regex && !s.find_word
+    s.find_case = false
+    use_settings(mut s, Settings { find_case: true, find_regex: true })
+    assert !s.find_case
+}
+
+test "sidebar width setting drives layout" {
+    let s = new_state()
+    s.side = true
+    s.map = false
+    s.side_wide = 300.0
+    assert side_w(s) == 300.0 && code_w(s) == s.w - 300.0
+}
+
+test "settings text quotes terminal shell paths" {
+    let s = new_state()
+    s.settings.terminal_shell = "C:\\Tools\\a \"b\" sh.exe -l"
+    let set = Settings {}
+    assert read_settings(settings_text(s), mut set) == ""
+    assert set.terminal_shell == "C:\\Tools\\a \"b\" sh.exe -l"
+}
+
 test "unopenable files open as read-only placeholder tabs" {
     let s = new_state()
     open_unopened(mut s, "photo.png", false, "Binary or non-UTF-8 file cannot be displayed as text", 2048u64, Stamp {})

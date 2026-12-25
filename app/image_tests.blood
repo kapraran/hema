@@ -65,9 +65,10 @@ test "load_image_bytes rejects malformed image data" {
 }
 
 test "image tab zoom, read-only guard, and GPU texture retirement" {
-    // Small image does not upscale past 100%; large image scales down to fit.
-    assert(image_fit_scale(64u32, 64u32, 800.0, 600.0) == 1.0)
-    let big = image_fit_scale(4000u32, 2000u32, 848.0, 648.0)
+    // Small image does not upscale past 100% unless asked; large image scales down to fit.
+    assert(image_fit_scale(64u32, 64u32, 800.0, 600.0, false) == 1.0)
+    assert(image_fit_scale(64u32, 64u32, 800.0, 600.0, true) > 1.0)
+    let big = image_fit_scale(4000u32, 2000u32, 848.0, 648.0, false)
     assert(big > 0.19 && big < 0.21)
 
     let s = new_state()

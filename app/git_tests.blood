@@ -4,7 +4,7 @@ test "git diff marks added, modified, and deleted lines accurately" {
     let head = "line 1\nline 2\nline 3\nline 4\n"
     let cur = "line 1\nline 2 edited\nline 3\ninserted\nline 4\n"
     let d = new_doc("a.blood", copy_str(cur))
-    set_git_head_text(mut d, head)
+    set_git_head_text(mut d, head, 524288u64)
     assert(d.git_marks.len() == d.lines.len())
     assert(d.git_marks[0u64] == GIT_CLEAN)
     assert(d.git_marks[1u64] == GIT_MODIFIED)
@@ -17,7 +17,7 @@ test "git diff marks pure deletion on preceding line" {
     let head = "a\nb\nc\n"
     let cur = "a\nc\n"
     let d = new_doc("a.blood", copy_str(cur))
-    set_git_head_text(mut d, head)
+    set_git_head_text(mut d, head, 524288u64)
     assert(d.git_marks[0u64] == GIT_DELETED)
     assert(d.git_marks[1u64] == GIT_CLEAN)
 }

@@ -2,9 +2,9 @@ namespace hema
 
 // Disk, clipboard and window requests.
 
-const MAX_FILE: u64 = 67108864
 const MAX_HEX_READ: u64 = 16777216
-const MAX_INDEX: u64 = 4000
+
+fn max_file_bytes(s: State) -> u64 { s.settings.max_file_mb * 1048576u64 }
 
 /// Load up to `HEX_CAP` raw bytes into the active tab for virtualized hex peek.
 fn load_hex_bytes(mut s: State) needs { std.sys.Fs } {
@@ -83,8 +83,10 @@ fn open_path_mode(mut s: State, named: str, preview: bool) needs { std.sys.Fs, s
         let st = std.sys.Fs.lstat(path)?
         st_len = st.len
         st_stamp = Stamp { len: st.len, ns: st.modified.ns }
-        if st.len > MAX_FILE {
-            open_unopened(mut s, path, preview, "File is over 64 MB (${format_bytes(st.len)}) and cannot be opened in Hema", st.len, st_stamp)
+        let cap = max_file_bytes(s)
+        if st.len > cap {
+            let over_mb = s.settings.max_file_mb
+            open_unopened(mut s, path, preview, "File is over ${over_mb} MB (${format_bytes(st.len)}) and cannot be opened in Hema", st.len, st_stamp)
             return
         }
         if is_raster_image(path) {
@@ -92,8 +94,9 @@ fn open_path_mode(mut s: State, named: str, preview: bool) needs { std.sys.Fs, s
             return
         }
         let text = std.sys.Fs.read_text(path)?
-        if text.len() > MAX_FILE {
-            open_unopened(mut s, path, preview, "File is over 64 MB (${format_bytes(text.len())}) and cannot be opened in Hema", text.len(), st_stamp)
+        if text.len() > cap {
+            let over_mb = s.settings.max_file_mb
+            open_unopened(mut s, path, preview, "File is over ${over_mb} MB (${format_bytes(text.len())}) and cannot be opened in Hema", text.len(), st_stamp)
         } else if has_nul_bytes(text) {
             open_unopened(mut s, path, preview, "Binary file cannot be displayed as text", st.len, st_stamp)
         } else {
@@ -169,14 +172,15 @@ fn index_files(mut s: State) needs { std.sys.Fs } {
     if s.no_folder { return }
     let dirs: Vec<str> = []
     dirs.push(copy_str("."))
+    let cap = s.settings.max_indexed_files
     let k: u64 = 0
-    while k < dirs.len() && k < 400u64 && s.index.len() < MAX_INDEX {
+    while k < dirs.len() && k < 400u64 && s.index.len() < cap {
         let dir = copy_str(dirs[k])
         let found: Vec<Node> = []
         list_dir(dir, 0u64, s.ignores, mut found)
         for n in found {
             if n.dir { dirs.push(copy_str(n.path)) }
-            else if s.index.len() < MAX_INDEX { s.index.push(copy_str(n.path)) }
+            else if s.index.len() < cap { s.index.push(copy_str(n.path)) }
         }
         k += 1u64
     }
@@ -407,7 +411,8 @@ fn load_start(mut s: State) needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.
     let lh = line_h(s)
     if !is_readonly_doc(s.docs[c]) {
         ensure_ckpts(mut s.docs[c], lh)
-        if s.settings.git_gutter && s.branch.len() > 0u64 && !s.docs[c].blank && !s.docs[c].git_loaded { load_git_head(mut s.docs[c]) }
+        let git_cap = s.settings.git_max_kb * 1024u64
+        if s.settings.git_gutter && s.branch.len() > 0u64 && !s.docs[c].blank && !s.docs[c].git_loaded { load_git_head(mut s.docs[c], git_cap) }
     }
 }
 
@@ -561,6 +566,7 @@ fn perform(mut s: State, mut cmds: ui.Cmds<Msg>, host: u64) needs { std.sys.Fs, 
     let lh = line_h(s)
     if !is_readonly_doc(s.docs[c]) {
         ensure_ckpts(mut s.docs[c], lh)
-        if s.settings.git_gutter && s.branch.len() > 0u64 && !s.docs[c].blank && !s.docs[c].git_loaded { load_git_head(mut s.docs[c]) }
+        let git_cap = s.settings.git_max_kb * 1024u64
+        if s.settings.git_gutter && s.branch.len() > 0u64 && !s.docs[c].blank && !s.docs[c].git_loaded { load_git_head(mut s.docs[c], git_cap) }
     }
 }

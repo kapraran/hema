@@ -4,6 +4,7 @@ namespace hema
 // Uses FNV-1a folded to 10 bits -> 2 base32 chars (1024 buckets, zero division).
 
 const HASH_ALPHABET: str = "0123456789abcdefghjkmnpqrstvwxyz"
+const CLI_MAX_FILE: u64 = 67108864
 
 /// 10-bit hash of a line's bytes (excluding line endings), packed into `[0, 1024)`.
 fn line_hash_bits(t: str, a: u64, b: u64) -> u64 {
@@ -102,11 +103,11 @@ fn cli_read_stdin() -> Option<str> needs { std.sys.Stdio } {
     }
 }
 
-/// Read a text file up to `MAX_FILE` bytes; returns `.None` on error or oversize.
+/// Read a text file up to `CLI_MAX_FILE` bytes; returns `.None` on error or oversize.
 fn cli_read_file(path: str) -> Option<str> needs { std.sys.Fs } {
     try {
         let st = std.sys.Fs.lstat(path)?
-        if st.len > MAX_FILE { return .None }
+        if st.len > CLI_MAX_FILE { return .None }
         .Some(std.sys.Fs.read_text(path)?)
     } catch {
         std.sys.IoError { .. } => .None

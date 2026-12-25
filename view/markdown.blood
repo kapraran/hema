@@ -7,7 +7,6 @@ namespace hema
 /// Space above the first line, scrolled with it.
 const MD_TOP: f32 = 8.0
 const MD_PAD: f32 = 36.0
-const MD_WIDE: f32 = 860.0
 /// Room a code chip takes beyond its letters.
 const MD_CHIP: f32 = 10.0
 /// Space under a picture that has rows of its own, at least.
@@ -56,10 +55,13 @@ fn look_ink(k: MdLook) -> MdInk {
     if k.link { if k.bold { .BoldLink } else { .Link } } else if k.bold { .Bold } else if k.italic { .Italic } else { .Text }
 }
 
-/// Width of the preview's text in an editor `wide` points across.
-fn md_wide(wide: f32) -> f32 { std.f32.max(std.f32.min(wide - MD_PAD * 2.0, MD_WIDE), 120.0) }
+/// Width of the preview's text in an editor `wide` points across. `cap` of 0 fills the pane.
+fn md_wide(wide: f32, cap: f32) -> f32 {
+    let room = std.f32.max(wide - MD_PAD * 2.0, 120.0)
+    if cap <= 0.0 { room } else { std.f32.max(std.f32.min(room, cap), 120.0) }
+}
 
-fn md_lay(s: State, wide: f32) -> MdLay { MdLay { wide: md_wide(wide), size: s.size, lh: line_h(s) } }
+fn md_lay(s: State, wide: f32) -> MdLay { MdLay { wide: md_wide(wide, s.settings.markdown_width), size: s.size, lh: line_h(s) } }
 
 fn md_chip_size(size: f32) -> f32 { std.f32.max(size - 1.0, 10.0) }
 

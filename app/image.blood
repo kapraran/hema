@@ -94,7 +94,12 @@ fn open_image_mode(mut s: State, path: str, preview: bool, size: u64, stamp: Sta
 
 /// Re-decode an open image tab from disk, preserving its GPU slot so `flush_images` updates it in place.
 fn reload_image(mut s: State, k: u64, now: Stamp) -> bool needs { std.sys.Fs } {
-    if now.len > MAX_FILE { s.note = copy_str("file on disk is over 64 MB"); s.docs[k].stamp = now; return false }
+    if now.len > max_file_bytes(s) {
+        let over_mb = s.settings.max_file_mb
+        s.note = "file on disk is over ${over_mb} MB"
+        s.docs[k].stamp = now
+        return false
+    }
     let path = copy_str(s.docs[k].path)
     try {
         let bytes = std.sys.Fs.read(path)?
@@ -140,23 +145,24 @@ fn flush_images(mut s: State, host: u64) needs { ui.WindowHost } {
     }
 }
 
-/// Fit-to-pane scale, never upscaling past 100% by default.
-fn image_fit_scale(iw: u32, ih: u32, wide: f32, tall: f32) -> f32 {
+/// Fit-to-pane scale. Small images stay at 100% unless `upscale` is on.
+fn image_fit_scale(iw: u32, ih: u32, wide: f32, tall: f32, upscale: bool) -> f32 {
     if iw == 0u32 || ih == 0u32 { return 1.0 }
     let avail_w = std.f32.max(wide - 48.0, 32.0)
     let avail_h = std.f32.max(tall - 48.0, 32.0)
     let sx = avail_w / iw.to_f32()
     let sy = avail_h / ih.to_f32()
-    std.f32.min(1.0, std.f32.min(sx, sy))
+    let fit = std.f32.min(sx, sy)
+    if upscale { fit } else { std.f32.min(1.0, fit) }
 }
 
-fn image_scale(d: Doc, wide: f32, tall: f32) -> f32 {
-    if d.img_zoom > 0.0 { d.img_zoom } else { image_fit_scale(d.img_w, d.img_h, wide, tall) }
+fn image_scale(d: Doc, wide: f32, tall: f32, upscale: bool) -> f32 {
+    if d.img_zoom > 0.0 { d.img_zoom } else { image_fit_scale(d.img_w, d.img_h, wide, tall, upscale) }
 }
 
 fn zoom_image(mut s: State, step: f32) {
     let i = s.cur
-    let cur = image_scale(s.docs[i], pane_w(s), code_h(s))
+    let cur = image_scale(s.docs[i], pane_w(s), code_h(s), s.settings.image_upscale)
     let next = if step > 0.0 { cur * 1.25 } else { cur / 1.25 }
     s.docs[i].img_zoom = std.f32.min(std.f32.max(next, 0.05), 16.0)
 }

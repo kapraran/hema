@@ -107,7 +107,7 @@ pub fn main() -> u8 {
                 appear_at_once(host)
                 set_icon(host)
                 framed = frame_window(host)
-                if state.settings.restore_session && load_place() is .Some(p) {
+                if state.settings.restore_window && load_place() is .Some(p) {
                     put_back(host, p)
                     place = p
                     place_saved = p
@@ -181,7 +181,7 @@ pub fn main() -> u8 {
                     if live_at(live, state.terms[t].id) != NONE { continue }
                     let l = new_live(state, t)
                     let id = l.id
-                    let st = Start { id, core: l.core.share(), flags: l.flags.share(), line: "\"${shell_path()}\" -NoLogo", dir: term_dir(state), rows: l.rows, cols: l.cols }
+                    let st = Start { id, core: l.core.share(), flags: l.flags.share(), line: terminal_command(state.settings.terminal_shell), dir: term_dir(state), rows: l.rows, cols: l.cols }
                     std.sync.Shared.with_mutex(starts, |mut all| all.push(move st))
                     jobs.push(fork { term_thread(move starts.share(), id, host) })
                     live.push(move l)
@@ -246,7 +246,7 @@ pub fn main() -> u8 {
                 // Written once the window rests, not at every step of a drag.
                 if place != place_saved && place == place_seen {
                     place_saved = place
-                    if state.settings.restore_session { save_place(place) }
+                    if state.settings.restore_window { save_place(place) }
                 }
                 place_seen = place
             }
@@ -286,7 +286,8 @@ pub fn main() -> u8 {
         // snapshot keeps only the untitled tabs.
         let _ = save_untitled(state)
         // Remember the folder, tabs, carets and the window's place for next time.
-        if state.settings.restore_session { save_session(state); save_place(place) }
+        if state.settings.restore_session { save_session(state) }
+        if state.settings.restore_window { save_place(place) }
         0u8
     }
 }

@@ -6,8 +6,6 @@ namespace hema
 
 /// Room around the text.
 const TERM_PAD: f32 = 10.0
-/// Lines of history each terminal keeps.
-const TERM_HISTORY: u64 = 10000
 const MAX_TERMS: u64 = 32
 
 /// Something a shell or its screen has yet to be told.
@@ -415,7 +413,7 @@ fn new_live(s: State, t: u64) -> Live {
     let th = theme(s.kept)
     let term = vt.Terminal.with_config(vt.Config {
         size: vt.GridSize { rows: v.rows, cols: v.cols }
-        scrollback: .Lines(TERM_HISTORY)
+        scrollback: .Lines(s.settings.terminal_scrollback)
         color_scheme: if is_light(th) { .Light } else { .Dark }
     })
     let core: Vec<TermCore> = []
