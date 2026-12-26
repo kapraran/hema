@@ -94,3 +94,40 @@ test "lsp requests respect advertised capabilities" {
     assert s.lsp_out[0u64].contains("textDocument/hover")
     assert s.lsp_out[1u64].contains("textDocument/definition")
 }
+
+test "json_quote preserves multi-byte UTF-8 and escapes control bytes" {
+    let sample = "• — α é \"hi\" \\x\n\t\r"
+    let quoted = json_quote(sample)
+    assert quoted == "\"• — α é \\\"hi\\\" \\\\x\\n\\t\\r\""
+    let parsed = try { std.json.Value.parse(quoted)? } catch { std.json.Bad { .. } => { assert false; std.json.Value.Null } }
+    assert (parsed.as_str() ?? "") == sample
+}
+
+test "lsp uses full workspace paths for relative doc URIs and matching" {
+    let s = new_state()
+    s.root = copy_str("C:/work/proj")
+    s.settings.lsp_enabled = true
+    s.lsp_status = .Ready
+    s.docs[0u64] = new_doc("app/main.blood", "let mark = \"• — α\"\n")
+    lsp_sync_active(mut s, false)
+    assert s.docs[0u64].lsp_open
+    assert s.lsp_out.len() == 1u64
+    assert s.lsp_out[0u64].contains("file:///c:/work/proj/app/main.blood")
+    assert lsp_doc_by_uri(s, "file:///C:/work/proj/app/main.blood") == 0u64
+}
+
+test "status bar lsp badge reflects server state for blood files only" {
+    let s = new_state()
+    s.docs[0u64] = new_doc("main.blood", "fn main() {}\n")
+    assert lsp_badge_label(s) == ""
+    s.settings.lsp_enabled = true
+    assert lsp_badge_label(s) == ""
+    s.lsp_status = .Starting
+    assert lsp_badge_label(s) == "LSP…"
+    s.lsp_status = .Ready
+    assert lsp_badge_label(s) == "LSP"
+    s.lsp_status = .Failed
+    assert lsp_badge_label(s) == "LSP failed"
+    s.docs[0u64] = new_doc("notes.md", "# hi\n")
+    assert lsp_badge_label(s) == ""
+}

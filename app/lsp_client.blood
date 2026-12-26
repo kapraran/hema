@@ -98,7 +98,7 @@ fn lsp_doc_by_uri(s: State, uri: str) -> u64 {
     let target = uri_to_path(uri)
     let k: u64 = 0
     while k < s.docs.len() {
-        if s.docs[k].path.len() > 0u64 && lsp_same_path(s.docs[k].path, target) {
+        if s.docs[k].path.len() > 0u64 && lsp_same_path(full_path(s.root, s.docs[k].path), target) {
             return k
         }
         k += 1u64
@@ -444,8 +444,8 @@ fn apply_lsp_events(mut s: State, events: Vec<LspEvent>) -> bool needs { std.sys
                     if ev.found {
                         let path = uri_to_path(ev.uri)
                         push_nav(mut s)
-                        if !lsp_same_path(path, s.docs[s.cur].path) {
-                            open_path(mut s, path)
+                        if !lsp_same_path(path, full_path(s.root, s.docs[s.cur].path)) {
+                            open_path(mut s, local_path(s.root, path))
                         }
                         let i = s.cur
                         let ln = std.num.min(ev.line, if s.docs[i].lines.len() > 0u64 { s.docs[i].lines.len() - 1u64 } else { 0u64 })
@@ -488,7 +488,7 @@ fn lsp_sync_active(mut s: State, send_changes: bool) {
     if !is_blood_file(s.docs[i].path) { return }
     let max_bytes = s.settings.lsp_max_file_kb * 1024u64
     if s.docs[i].text.len() > max_bytes { return }
-    let uri = path_to_uri(s.docs[i].path)
+    let uri = path_to_uri(full_path(s.root, s.docs[i].path))
     if need_open {
         s.lsp_out.push(lsp_did_open_msg(uri, "blood", s.docs[i].lsp_ver, s.docs[i].text))
         s.docs[i].lsp_open = true
@@ -510,7 +510,7 @@ fn lsp_request_hover(mut s: State) -> bool {
     let col16 = byte_to_utf16(s.docs[i].text[a..std.num.min(at, s.docs[i].text.len())], at - a)
     let id = lsp_next_id(mut s)
     s.lsp_hover_req = id
-    s.lsp_out.push(lsp_hover_msg(id, path_to_uri(s.docs[i].path), line, col16))
+    s.lsp_out.push(lsp_hover_msg(id, path_to_uri(full_path(s.root, s.docs[i].path)), line, col16))
     true
 }
 
@@ -525,7 +525,7 @@ fn lsp_request_def(mut s: State) -> bool {
     let col16 = byte_to_utf16(s.docs[i].text[a..std.num.min(at, s.docs[i].text.len())], at - a)
     let id = lsp_next_id(mut s)
     s.lsp_def_req = id
-    s.lsp_out.push(lsp_def_msg(id, path_to_uri(s.docs[i].path), line, col16))
+    s.lsp_out.push(lsp_def_msg(id, path_to_uri(full_path(s.root, s.docs[i].path)), line, col16))
     true
 }
 
@@ -592,10 +592,23 @@ fn lsp_thread(move share: std.sync.Shared<std.sync.Mutex<LspBox>>, host: u64, in
         if eof { break }
 
         chunk.clear()
+        let timed_out = false
         let got = try {
             child.read_stdout_within(mut chunk, 25_000_000u64)?
         } catch {
-            std.sys.IoError { .. } => { eof = true; break }
+            std.sys.IoError { kind, .. } => {
+                if kind is .TimedOut {
+                    timed_out = true
+                    0u64
+                } else {
+                    eof = true
+                    break
+                }
+            }
+        }
+        if !timed_out && got == 0u64 {
+            eof = true
+            break
         }
         if got > 0u64 {
             rx.push_bytes(chunk.view_of()[0u64..got])

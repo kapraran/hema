@@ -232,10 +232,21 @@ pub fn main() -> u8 {
                     let _ = r.send(mut state, ui.app.MAIN, .GitReady, |mut s, move msg, mut cmds| { update(mut s, move msg); perform(mut s, mut cmds, host) })
                 }
             }
+            if inited && !state.settings.lsp_enabled && (lsp_busy || state.lsp_status != .Off) {
+                std.sync.Shared.with_mutex(lsp_box, |mut b| { b.out.clear(); b.stop = true })
+                state.lsp_out.clear()
+                state.lsp_status = .Off
+                state.lsp_caps = LspCaps {}
+                state.lsp_root = copy_str("")
+                lsp_checked_path = copy_str("")
+                let k: u64 = 0
+                while k < state.docs.len() { state.docs[k].lsp_open = false; k += 1u64 }
+                let _ = r.send(mut state, ui.app.MAIN, .LspReady, |mut s, move msg, mut cmds| { update(mut s, move msg); perform(mut s, mut cmds, host) })
+            }
             if inited && state.settings.lsp_enabled && state.lsp_status == .Off && state.cur < state.docs.len() && state.docs[state.cur].path != lsp_checked_path {
                 lsp_checked_path = copy_str(state.docs[state.cur].path)
                 if is_blood_file(lsp_checked_path) {
-                    let pkg = blood_package_root(state.root, lsp_checked_path)
+                    let pkg = blood_package_root(state.root, full_path(state.root, lsp_checked_path))
                     if pkg.len() > 0u64 {
                         let init_id = lsp_next_id(mut state)
                         let root_uri = path_to_uri(pkg)
@@ -255,6 +266,7 @@ pub fn main() -> u8 {
                         if started {
                             jobs.push(fork { lsp_thread(move lsp_box.share(), host, init_id) })
                             lsp_busy = true
+                            let _ = r.send(mut state, ui.app.MAIN, .LspReady, |mut s, move msg, mut cmds| { update(mut s, move msg); perform(mut s, mut cmds, host) })
                         }
                     }
                 }
@@ -285,6 +297,9 @@ pub fn main() -> u8 {
                         if !was_ready && state.lsp_status == .Ready {
                             state.lsp_out.push(lsp_initialized_msg())
                             lsp_sync_active(mut state, true)
+                            let send_now: Vec<str> = []
+                            pour(mut state.lsp_out, mut send_now)
+                            std.sync.Shared.with_mutex(lsp_box, |mut b| pour(mut send_now, mut b.out))
                         }
                         let _ = r.send(mut state, ui.app.MAIN, .LspReady, |mut s, move msg, mut cmds| { update(mut s, move msg); perform(mut s, mut cmds, host) })
                     }

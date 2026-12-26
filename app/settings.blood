@@ -389,21 +389,38 @@ fn load_settings(mut s: State) needs { std.sys.Fs, std.sys.Env } {
 
 // ---- writing ----------------------------------------------------------------
 
-/// `text` as a JSON string literal.
+/// `text` as a JSON string literal (UTF-8 safe, span-copied).
 fn json_quote(text: str) -> str {
-    let out = std.text.with_capacity(text.len() + 2u64)
+    let n = text.len()
+    let bytes: [u8] = text
+    let out = std.text.with_capacity(n + 2u64)
     out.push("\"")
+    let run: u64 = 0
     let i: u64 = 0
-    while i < text.len() {
-        let c = text.byte(i)
-        if c == '"' { out.push("\\\"") }
-        else if c == '\\' { out.push("\\\\") }
-        else if c == 10u8 { out.push("\\n") }
-        else if c == 13u8 { out.push("\\r") }
-        else if c == 9u8 { out.push("\\t") }
-        else { out.push(text[i..i + 1u64]) }
+    while i < n {
+        let c = bytes[i]
+        if c == '"' || c == '\\' || c < 32u8 {
+            if i > run { out.push(text[run..i]) }
+            if c == '"' { out.push("\\\"") }
+            else if c == '\\' { out.push("\\\\") }
+            else if c == 10u8 { out.push("\\n") }
+            else if c == 13u8 { out.push("\\r") }
+            else if c == 9u8 { out.push("\\t") }
+            else if c == 8u8 { out.push("\\b") }
+            else if c == 12u8 { out.push("\\f") }
+            else {
+                let hex: [u8] = "0123456789abcdef"
+                let hi = (c >> 4u8).to_u64()
+                let lo = (c & 15u8).to_u64()
+                out.push("\\u00")
+                out.push(std.text.from_scalar(hex[hi].to_u32()))
+                out.push(std.text.from_scalar(hex[lo].to_u32()))
+            }
+            run = i + 1u64
+        }
         i += 1u64
     }
+    if run < n { out.push(text[run..n]) }
     out.push("\"")
     out
 }

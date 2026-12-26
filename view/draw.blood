@@ -42,8 +42,9 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
     let folders = folder_count(s)
     let marks = status_marks(mut v, s, width)
     let branch_w = status_branch_w(mut v, s)
+    let lsp_badge_w = status_lsp_badge_w(mut v, s)
     let lsp_w = status_lsp_w(mut v, s)
-    let lsp_x: f32 = if branch_w > 0.0 { branch_w + 10.0 } else { 8.0 }
+    let lsp_x: f32 = (if branch_w > 0.0 { branch_w + 10.0 } else { 8.0 }) + (if lsp_badge_w > 0.0 { lsp_badge_w + 6.0 } else { 0.0 })
     let bar = bar_map(mut v, s, width)
     let comp_on = s.comp_ui.open && !s.comp_ui.hits.is_empty()
     let comp_box: [f32; 4] = if comp_on { comp_rect(s, cw) } else { [0.0, 0.0, 0.0, 0.0] }
@@ -338,7 +339,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                 })
             }
         }
-        v.col("status", ui.Box { h: .Fixed(STATUS_H), style: chrome }) { mut v => paint_status(mut v, s, width, marks, branch_w, lsp_w, bar) }
+        v.col("status", ui.Box { h: .Fixed(STATUS_H), style: chrome }) { mut v => paint_status(mut v, s, width, marks, branch_w, lsp_badge_w, lsp_w, bar) }
         v.on_input(|move ev| {
             let on_btn = bar_at(bar, ev.x)
             if on_btn != NONE {

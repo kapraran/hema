@@ -101,7 +101,7 @@ fn paint_bar(mut v: ui.View<Msg>, s: State, m: BarMap, th: Theme) {
 /// Width of the branch button on the left of the bar, 0 without one.
 fn status_branch_w(mut v: ui.View<Msg>, s: State) -> f32 {
     if s.branch.len() == 0u64 || bar_taken(s) { return 0.0 }
-    let wide = v.measure_text(s.branch, sans()) + 34.0
+    let wide = v.measure_text(s.branch, sans()) + 36.0
     let state = branch_state(s)
     if state.len() > 0u64 { wide + v.measure_text(state, sans()) + 12.0 } else { wide }
 }
@@ -113,18 +113,54 @@ fn paint_branch_chip(mut v: ui.View<Msg>, s: State, bw: f32, th: Theme, base_col
         round_fill(mut v, 6.0, 3.0, bw - 2.0, STATUS_H - 5.0, 4.0, ink(if active { raised(th) } else { hovered(th) }))
     }
     let fg = if hover || active { ink(th.fg) } else { base_color }
-    // Minimal vector branch icon (2 nodes + stem).
-    fill(mut v, 15.0, 9.0, 1.5, 9.0, fg)
-    fill(mut v, 13.5, 7.0, 4.5, 4.5, fg)
-    fill(mut v, 13.5, 16.0, 4.5, 4.5, fg)
-    fill(mut v, 16.5, 13.0, 4.0, 1.5, fg)
-    fill(mut v, 19.5, 9.5, 1.5, 4.5, fg)
-    label(mut v, s.branch, 26.0, 0.0, bw - 28.0, STATUS_H, fg, sans())
+    // Hollow 3-node Git branch icon (10.5 x 13.5 px, centered in STATUS_H).
+    let clear = ui.Color.clear()
+    round_fill(mut v, 14.6, 10.5, 1.3, 5.5, 0.65, fg)
+    round_fill(mut v, 20.6, 10.5, 1.3, 4.0, 0.65, fg)
+    round_fill(mut v, 15.5, 13.2, 6.4, 1.3, 0.65, fg)
+    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(13.0, 6.5, 4.5, 4.5), fill: clear, radius: 2.25, border_w: 1.35, border_color: fg })
+    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(13.0, 15.5, 4.5, 4.5), fill: clear, radius: 2.25, border_w: 1.35, border_color: fg })
+    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(19.0, 6.5, 4.5, 4.5), fill: clear, radius: 2.25, border_w: 1.35, border_color: fg })
+    label(mut v, s.branch, 28.0, 0.0, bw - 30.0, STATUS_H, fg, sans())
     let state = branch_state(s)
     if state.len() > 0u64 {
-        let x = 38.0 + v.measure_text(s.branch, sans())
+        let x = 40.0 + v.measure_text(s.branch, sans())
         label(mut v, state, x, 0.0, bw - x + 6.0, STATUS_H, if hover || active { fg } else { ink(th.fg) }, sans())
     }
+}
+
+/// Label for the active file's LSP indicator in the status bar, empty when inactive or not an LSP file.
+fn lsp_badge_label(s: State) -> str {
+    let d = s.docs[s.cur]
+    if !s.settings.lsp_enabled || s.lsp_status == .Off || d.blank || !can_edit(d) || !is_blood_file(d.path) || bar_taken(s) || s.git_failed.len() > 0u64 {
+        return ""
+    }
+    match s.lsp_status {
+        .Starting => "LSP…"
+        .Ready => "LSP"
+        .Failed => "LSP failed"
+        .Off => ""
+    }
+}
+
+/// Width of the active-file LSP indicator on the left of the bar, 0 when hidden.
+fn status_lsp_badge_w(mut v: ui.View<Msg>, s: State) -> f32 {
+    let lbl = lsp_badge_label(s)
+    if lbl.len() == 0u64 { return 0.0 }
+    v.measure_text(lbl, sans()) + 24.0
+}
+
+fn paint_lsp_badge(mut v: ui.View<Msg>, s: State, x: f32, w: f32, th: Theme, base_color: ui.Color) {
+    let lbl = lsp_badge_label(s)
+    let dot = match s.lsp_status {
+        .Ready => ink(th.added)
+        .Starting => ink(th.number)
+        .Failed => ink(ALARM_RED)
+        .Off => base_color
+    }
+    let fg = if s.lsp_status == .Failed { ink(ALARM_RED) } else { base_color }
+    round_fill(mut v, x + 7.0, 10.0, 6.0, 6.0, 3.0, dot)
+    label(mut v, lbl, x + 17.0, 0.0, w - 19.0, STATUS_H, fg, sans())
 }
 
 /// Width of the button that counts the problems of the file, 0 while there are none.
@@ -148,7 +184,7 @@ fn paint_lsp_chip(mut v: ui.View<Msg>, s: State, d: Doc, x: f32, w: f32, th: The
     label(mut v, problem_count(d), x + 18.0, 0.0, w - 20.0, STATUS_H, if hover || active { ink(th.fg) } else { base_color }, sans())
 }
 
-fn paint_status(mut v: ui.View<Msg>, s: State, width: f32, marks: [f32; 4], branch_w: f32, lsp_w: f32, bar: BarMap) {
+fn paint_status(mut v: ui.View<Msg>, s: State, width: f32, marks: [f32; 4], branch_w: f32, lsp_badge_w: f32, lsp_w: f32, bar: BarMap) {
     let th = theme(s.theme)
     let n = s.cur
     if bar.kind == .Ask {
@@ -189,8 +225,13 @@ fn paint_status(mut v: ui.View<Msg>, s: State, width: f32, marks: [f32; 4], bran
     } else {
         16.0
     }
+    let badge_x: f32 = if branch_w > 0.0 { branch_w + 10.0 } else { 8.0 }
+    if lsp_badge_w > 0.0 {
+        paint_lsp_badge(mut v, s, badge_x, lsp_badge_w, th, color)
+        left_x = badge_x + lsp_badge_w + 10.0
+    }
     if lsp_w > 0.0 {
-        let chip_x = if branch_w > 0.0 { branch_w + 10.0 } else { 8.0 }
+        let chip_x = if lsp_badge_w > 0.0 { badge_x + lsp_badge_w + 6.0 } else { badge_x }
         paint_lsp_chip(mut v, s, s.docs[n], chip_x, lsp_w, th, color)
         left_x = chip_x + lsp_w + 10.0
     }
