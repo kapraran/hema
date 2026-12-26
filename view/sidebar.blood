@@ -211,6 +211,14 @@ fn paint_side_edge(mut v: ui.View<Msg>, s: State, height: f32, side: f32) {
     fill(mut v, side - wide, 0.0, wide, height, ink(if grip { faint(th) } else { seam(th) }))
 }
 
+/// Return the git status letter for `path` (`M`, `A`, `D`, `R`, `U`, `?`), or `0` when clean.
+fn tree_git_kind(s: State, path: str) -> u8 {
+    if s.git.count == 0u64 { return 0u8 }
+    for f in s.git.loose { if f.path == path { return f.kind } }
+    for f in s.git.staged { if f.path == path { return f.kind } }
+    0u8
+}
+
 fn paint_side(mut v: ui.View<Msg>, s: State, height: f32) {
     let th = theme(s.theme)
     let bright = ink(th.fg)
@@ -226,6 +234,8 @@ fn paint_side(mut v: ui.View<Msg>, s: State, height: f32) {
         if s.docs[dcheck].dirty { dirty_any = true; break }
         dcheck += 1u64
     }
+    let has_git = s.branch.len() > 0u64 && s.git.count > 0u64
+    let badge_font = ui.Font.sized(11.0, FACE_SANS_BOLD)
     let k = (s.side_top / SIDE_ROW).to_u64()
     let i = s.cur
     while k < s.tree.len() {
@@ -241,10 +251,12 @@ fn paint_side(mut v: ui.View<Msg>, s: State, height: f32) {
             fill(mut v, 18.0 + g.to_f32() * 14.0, y, 1.0, SIDE_ROW, guide)
             g += 1u64
         }
-        let ink_name = if on || hover { bright } else { calm }
+        let gkind: u8 = if has_git && !s.tree[k].dir { tree_git_kind(s, s.tree[k].path) } else { 0u8 }
+        let ink_name = if gkind != 0u8 { ink(change_badge_color(th, gkind)) } else if on || hover { bright } else { calm }
         // An arrow or an icon, then the name.
         let at = x + 19.0
-        let room = std.f32.max(side - at - 24.0, 24.0)
+        let tail_pad: f32 = if gkind != 0u8 { 32.0 } else { 24.0 }
+        let room = std.f32.max(side - at - tail_pad, 24.0)
         if s.tree[k].dir {
             label_mid(mut v, if s.tree[k].open { GLYPH_DOWN } else { GLYPH_RIGHT }, x, y, 12.0, SIDE_ROW, if hover { bright } else { quiet }, glyph(8.0))
             label(mut v, s.tree[k].name, at, y, room, SIDE_ROW, ink_name, sans())
@@ -255,13 +267,16 @@ fn paint_side(mut v: ui.View<Msg>, s: State, height: f32) {
             label_mid(mut v, icon_glyph(ic), x - 1.0, y, 14.0, SIDE_ROW, ink(icon_color(ic, th)), glyph(11.5))
             let wide = v.measure_text(s.tree[k].name[0u64..cut], sans())
             label(mut v, s.tree[k].name[0u64..cut], at, y, room, SIDE_ROW, ink_name, sans())
-            if cut < n && wide < room { label(mut v, s.tree[k].name[cut..n], at + wide, y, room - wide, SIDE_ROW, quiet, sans()) }
+            if cut < n && wide < room { label(mut v, s.tree[k].name[cut..n], at + wide, y, room - wide, SIDE_ROW, if gkind != 0u8 { ink_name } else { quiet }, sans()) }
+            if gkind != 0u8 {
+                label_end(mut v, change_badge(gkind), side - 28.0, y, 16.0, SIDE_ROW, ink_name, badge_font)
+            }
             // Mark unsaved open files in the sidebar (skipped completely when all tabs are clean).
             if dirty_any {
                 let di: u64 = 0
                 while di < s.docs.len() {
                     if s.docs[di].dirty && s.docs[di].path == s.tree[k].path {
-                        round_fill(mut v, side - 20.0, y + SIDE_ROW / 2.0 - 3.0, 6.0, 6.0, 3.0, ink(th.accent))
+                        round_fill(mut v, side - (if gkind != 0u8 { 38.0 } else { 20.0 }), y + SIDE_ROW / 2.0 - 3.0, 6.0, 6.0, 3.0, ink(th.accent))
                         break
                     }
                     di += 1u64

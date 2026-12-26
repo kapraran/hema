@@ -43,17 +43,19 @@ fn current_folder() -> str needs { std.sys.Fs } {
 
 // ---- the sidebar tree -------------------------------------------------------
 
-/// List `dir` again, going into the folders that were open before.
-fn relist(dir: str, depth: u64, old: Vec<Node>, ignores: Vec<IgnoreRule>, mut out: Vec<Node>) needs { std.sys.Fs } {
+/// List `dir` again, going into only the directories that were open before.
+fn relist(dir: str, depth: u64, open_dirs: Vec<str>, ignores: Vec<IgnoreRule>, mut out: Vec<Node>) needs { std.sys.Fs } {
     let here: Vec<Node> = []
     list_dir(dir, depth, ignores, mut here)
     for n in here {
         let open = false
-        for o in old {
-            if o.open && o.path == n.path { open = true }
+        if n.dir {
+            for od in open_dirs {
+                if od == n.path { open = true; break }
+            }
         }
         out.push(Node { path: copy_str(n.path), name: copy_str(n.name), depth, dir: n.dir, open })
-        if open { relist(n.path, depth + 1u64, old, ignores, mut out) }
+        if open { relist(n.path, depth + 1u64, open_dirs, ignores, mut out) }
     }
 }
 
@@ -62,8 +64,12 @@ fn refresh_tree(mut s: State) -> bool needs { std.sys.Fs } {
     // The file list for Ctrl+P is rebuilt on next use; an open list keeps the one it indexes.
     if s.mode != .Goto { s.index.clear() }
     if s.no_folder { return false }
+    let open_dirs: Vec<str> = []
+    for o in s.tree {
+        if o.dir && o.open { open_dirs.push(copy_str(o.path)) }
+    }
     let next: Vec<Node> = []
-    relist(".", 0u64, s.tree, s.ignores, mut next)
+    relist(".", 0u64, open_dirs, s.ignores, mut next)
     let same = next.len() == s.tree.len()
     let k: u64 = 0
     while same && k < next.len() {

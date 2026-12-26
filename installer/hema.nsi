@@ -15,6 +15,18 @@ Unicode true
 !endif
 
 !define REG_UNINSTALL "Software\Microsoft\Windows\CurrentVersion\Uninstall\Hema"
+!define PROG_ID "Hema.File"
+!define REG_CAPS "Software\Hema\Capabilities"
+
+!macro AssocExt EXT
+  WriteRegStr HKCU "Software\Classes\Applications\hema.exe\SupportedTypes" "${EXT}" ""
+  WriteRegStr HKCU "Software\Classes\${EXT}\OpenWithProgids" "${PROG_ID}" ""
+  WriteRegStr HKCU "${REG_CAPS}\FileAssociations" "${EXT}" "${PROG_ID}"
+!macroend
+
+!macro UnassocExt EXT
+  DeleteRegValue HKCU "Software\Classes\${EXT}\OpenWithProgids" "${PROG_ID}"
+!macroend
 
 Name "Hema"
 OutFile "${HEMA_SOURCE}\dist\hema-${HEMA_VERSION}-setup.exe"
@@ -80,41 +92,41 @@ Section "Add hema to PATH" SEC_PATH
   ${EndIf}
 SectionEnd
 
-Section "Explorer context menu" SEC_MENU
-  WriteRegStr HKCU "Software\Classes\*\shell\Hema" "" "Open with Hema"
-  WriteRegStr HKCU "Software\Classes\*\shell\Hema" "Icon" "$INSTDIR\hema.exe,0"
-  WriteRegStr HKCU "Software\Classes\*\shell\Hema\command" "" '"$INSTDIR\hema.exe" "%1"'
-  WriteRegStr HKCU "Software\Classes\Directory\shell\Hema" "" "Open Folder with Hema"
-  WriteRegStr HKCU "Software\Classes\Directory\shell\Hema" "Icon" "$INSTDIR\hema.exe,0"
-  WriteRegStr HKCU "Software\Classes\Directory\shell\Hema\command" "" '"$INSTDIR\hema.exe" "%1"'
-  WriteRegStr HKCU "Software\Classes\Directory\Background\shell\Hema" "" "Open Hema Here"
-  WriteRegStr HKCU "Software\Classes\Directory\Background\shell\Hema" "Icon" "$INSTDIR\hema.exe,0"
-  WriteRegStr HKCU "Software\Classes\Directory\Background\shell\Hema\command" "" '"$INSTDIR\hema.exe" "%V"'
-SectionEnd
+Section "Register file types (Open with / Default apps)" SEC_OPENWITH
+  WriteRegStr HKCU "Software\Classes\${PROG_ID}" "" "Hema source file"
+  WriteRegStr HKCU "Software\Classes\${PROG_ID}" "FriendlyTypeName" "Hema source file"
+  WriteRegStr HKCU "Software\Classes\${PROG_ID}\DefaultIcon" "" "$INSTDIR\hema.exe,0"
+  WriteRegStr HKCU "Software\Classes\${PROG_ID}\shell\open\command" "" '"$INSTDIR\hema.exe" "%1"'
 
-Section "Open with Hema" SEC_OPENWITH
   WriteRegStr HKCU "Software\Classes\Applications\hema.exe" "FriendlyAppName" "Hema"
   WriteRegStr HKCU "Software\Classes\Applications\hema.exe\DefaultIcon" "" "$INSTDIR\hema.exe,0"
   WriteRegStr HKCU "Software\Classes\Applications\hema.exe\shell\open\command" "" '"$INSTDIR\hema.exe" "%1"'
-  WriteRegStr HKCU "Software\Classes\Applications\hema.exe\SupportedTypes" ".txt" ""
-  WriteRegStr HKCU "Software\Classes\Applications\hema.exe\SupportedTypes" ".md" ""
-  WriteRegStr HKCU "Software\Classes\Applications\hema.exe\SupportedTypes" ".json" ""
-  WriteRegStr HKCU "Software\Classes\Applications\hema.exe\SupportedTypes" ".js" ""
-  WriteRegStr HKCU "Software\Classes\Applications\hema.exe\SupportedTypes" ".ts" ""
-  WriteRegStr HKCU "Software\Classes\Applications\hema.exe\SupportedTypes" ".go" ""
-  WriteRegStr HKCU "Software\Classes\Applications\hema.exe\SupportedTypes" ".blood" ""
-  WriteRegStr HKCU "Software\Classes\Applications\hema.exe\SupportedTypes" ".py" ""
-  WriteRegStr HKCU "Software\Classes\Applications\hema.exe\SupportedTypes" ".rs" ""
-  WriteRegStr HKCU "Software\Classes\Applications\hema.exe\SupportedTypes" ".c" ""
-  WriteRegStr HKCU "Software\Classes\Applications\hema.exe\SupportedTypes" ".cpp" ""
-  WriteRegStr HKCU "Software\Classes\Applications\hema.exe\SupportedTypes" ".html" ""
-  WriteRegStr HKCU "Software\Classes\Applications\hema.exe\SupportedTypes" ".css" ""
-  WriteRegStr HKCU "Software\Classes\Applications\hema.exe\SupportedTypes" ".yml" ""
-  WriteRegStr HKCU "Software\Classes\Applications\hema.exe\SupportedTypes" ".yaml" ""
-  WriteRegStr HKCU "Software\Classes\Applications\hema.exe\SupportedTypes" ".toml" ""
-  WriteRegStr HKCU "Software\Classes\Applications\hema.exe\SupportedTypes" ".ini" ""
-  WriteRegStr HKCU "Software\Classes\Applications\hema.exe\SupportedTypes" ".csv" ""
-  WriteRegStr HKCU "Software\Classes\Applications\hema.exe\SupportedTypes" ".log" ""
+
+  WriteRegStr HKCU "${REG_CAPS}" "ApplicationName" "Hema"
+  WriteRegStr HKCU "${REG_CAPS}" "ApplicationDescription" "Fast native text editor for Windows"
+  WriteRegStr HKCU "Software\RegisteredApplications" "Hema" "${REG_CAPS}"
+
+  !insertmacro AssocExt ".txt"
+  !insertmacro AssocExt ".md"
+  !insertmacro AssocExt ".json"
+  !insertmacro AssocExt ".js"
+  !insertmacro AssocExt ".ts"
+  !insertmacro AssocExt ".go"
+  !insertmacro AssocExt ".blood"
+  !insertmacro AssocExt ".py"
+  !insertmacro AssocExt ".rs"
+  !insertmacro AssocExt ".c"
+  !insertmacro AssocExt ".cpp"
+  !insertmacro AssocExt ".html"
+  !insertmacro AssocExt ".css"
+  !insertmacro AssocExt ".yml"
+  !insertmacro AssocExt ".yaml"
+  !insertmacro AssocExt ".toml"
+  !insertmacro AssocExt ".ini"
+  !insertmacro AssocExt ".csv"
+  !insertmacro AssocExt ".log"
+
+  System::Call 'shell32.dll::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
 SectionEnd
 
 Section "Uninstall"
@@ -124,9 +136,33 @@ Section "Uninstall"
   nsExec::ExecToLog 'powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\hema-path.ps1" -Action remove -Dir "$INSTDIR"'
   Pop $0
 
+  ; Also clean up context menu keys left by older installers.
   DeleteRegKey HKCU "Software\Classes\*\shell\Hema"
   DeleteRegKey HKCU "Software\Classes\Directory\shell\Hema"
   DeleteRegKey HKCU "Software\Classes\Directory\Background\shell\Hema"
+
+  !insertmacro UnassocExt ".txt"
+  !insertmacro UnassocExt ".md"
+  !insertmacro UnassocExt ".json"
+  !insertmacro UnassocExt ".js"
+  !insertmacro UnassocExt ".ts"
+  !insertmacro UnassocExt ".go"
+  !insertmacro UnassocExt ".blood"
+  !insertmacro UnassocExt ".py"
+  !insertmacro UnassocExt ".rs"
+  !insertmacro UnassocExt ".c"
+  !insertmacro UnassocExt ".cpp"
+  !insertmacro UnassocExt ".html"
+  !insertmacro UnassocExt ".css"
+  !insertmacro UnassocExt ".yml"
+  !insertmacro UnassocExt ".yaml"
+  !insertmacro UnassocExt ".toml"
+  !insertmacro UnassocExt ".ini"
+  !insertmacro UnassocExt ".csv"
+  !insertmacro UnassocExt ".log"
+
+  DeleteRegValue HKCU "Software\RegisteredApplications" "Hema"
+  DeleteRegKey HKCU "Software\Classes\${PROG_ID}"
   DeleteRegKey HKCU "Software\Classes\Applications\hema.exe"
   DeleteRegKey HKCU "Software\Hema"
   DeleteRegKey HKCU "${REG_UNINSTALL}"
@@ -137,4 +173,5 @@ Section "Uninstall"
   Delete "$INSTDIR\LICENSE.txt"
   Delete "$INSTDIR\Uninstall.exe"
   RMDir "$INSTDIR"
+  System::Call 'shell32.dll::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
 SectionEnd

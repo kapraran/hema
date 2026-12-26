@@ -213,8 +213,15 @@ fn stage_file(mut s: State, path: str) {
 }
 
 /// A new file has nothing to go back to: it goes to the recycle bin, which asks by itself.
+/// A staged new (`A`) file is unstaged instead of running `git checkout HEAD`.
 fn ask_discard(mut s: State, path: str) {
     for f in s.git.loose { if f.path == path && f.kind == '?' { open_input(mut s, .Delete, path); return } }
+    for f in s.git.staged {
+        if f.path == path && f.kind == 'A' {
+            queue_action(mut s, "unstage", path, "", "Unstaging…")
+            return
+        }
+    }
     s.git_ask = .Discard
     s.git_ask_arg = copy_str(path)
 }

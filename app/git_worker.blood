@@ -264,8 +264,9 @@ fn run_git_job(job: GitJob) -> GitDone needs { std.sys.Process, std.sys.Fs } {
             out.left_text = copy_str(both[0u64])
             out.right_text = copy_str(both[1u64])
             out.ok = out.left_text.len() + out.right_text.len() > 0u64
-            out.name_a = copy_str("Before")
-            out.name_b = copy_str("After")
+            let short = if job.arg1.len() > 7u64 { job.arg1[0u64..7u64] } else { job.arg1 }
+            out.name_a = "${name} (${short}~1)"
+            out.name_b = "${name} (${short})"
             if !out.ok { out.note = "${name} is not in that commit" }
         }
         .BranchDiff => {
