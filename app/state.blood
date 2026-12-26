@@ -529,6 +529,12 @@ pub struct State {
     cell_w: f32 = 0.0
     /// Set once a language server is attached: it then supplies the problems.
     lsp_status: LspStatus = .Off
+    lsp_caps: LspCaps = LspCaps {}
+    lsp_out: Vec<str> = []
+    lsp_req_id: u64 = 1u64
+    lsp_hover_req: u64 = 0u64
+    lsp_def_req: u64 = 0u64
+    lsp_root: str = ""
 }
 
 pub fn new_state() -> State {

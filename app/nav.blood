@@ -144,8 +144,9 @@ fn find_defs_in_text(path: str, text: str, name: str, mut out: Vec<Found>) {
     }
 }
 
-/// F12: Jump to definition of the symbol under the cursor (current file, open tabs, then workspace).
+/// F12: Jump to definition of the symbol under the cursor (LSP when ready, else current file/tabs/workspace).
 fn goto_definition(mut s: State) needs { std.sys.Fs, std.sys.Clock } {
+    if lsp_request_def(mut s) { return }
     let i = s.cur
     let name = word_at(s.docs[i], s.docs[i].caret)
     if name.len() == 0u64 { s.note = copy_str("no symbol under cursor"); return }

@@ -1,0 +1,96 @@
+namespace hema
+
+test "lsp path matching handles windows drive case and slashes" {
+    assert lsp_same_path("C:\\Users\\a\\b.blood", "c:/Users/a/b.blood")
+    assert lsp_same_path("c:/work/main.blood", "c:/work/main.blood")
+    assert !lsp_same_path("c:/work/a.blood", "c:/work/b.blood")
+}
+
+test "lsp parses initialize response from blood lsp" {
+    let body = "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"capabilities\":{\"positionEncoding\":\"utf-16\",\"textDocumentSync\":{\"openClose\":true,\"change\":1,\"save\":{\"includeText\":false}},\"hoverProvider\":true,\"definitionProvider\":true,\"documentSymbolProvider\":true,\"workspaceSymbolProvider\":true,\"foldingRangeProvider\":true},\"serverInfo\":{\"name\":\"blood\",\"version\":\"0.0.23\"}}}"
+    let ev = LspEvent {}
+    assert lsp_parse_message(body, 1u64, 2u64, 3u64, mut ev)
+    assert ev.kind == .Ready
+    assert ev.server_name == "blood"
+    assert ev.caps.hover
+    assert ev.caps.definition
+    assert ev.caps.doc_symbols
+    assert !ev.caps.completion
+}
+
+test "lsp parses publishDiagnostics and converts UTF-16 columns" {
+    let body = "{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/publishDiagnostics\",\"params\":{\"uri\":\"file:///C:/work/main.blood\",\"version\":2,\"diagnostics\":[{\"range\":{\"start\":{\"line\":0,\"character\":3},\"end\":{\"line\":0,\"character\":7}},\"severity\":1,\"code\":\"type_mismatch\",\"source\":\"blood\",\"message\":\"expected i64\"}]}}"
+    let ev = LspEvent {}
+    assert lsp_parse_message(body, 1u64, 2u64, 3u64, mut ev)
+    assert ev.kind == .Diagnostics
+    assert ev.diags.len() == 1u64
+    assert ev.diags[0u64].sev == .Error
+    assert ev.diags[0u64].code == "type_mismatch"
+    assert ev.diags[0u64].msg == "expected i64"
+
+    let d = new_doc("C:/work/main.blood", "éx = true\n")
+    apply_lsp_diags(mut d, ev.diags)
+    assert d.lsp_errs == 1u64
+    assert d.lsp_diags[0u64].start == 4u64
+    assert d.lsp_diags[0u64].end == 8u64
+}
+
+test "lsp parses hover markdown and definition location" {
+    let hover = "{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"contents\":{\"kind\":\"markdown\",\"value\":\"```blood\\npub fn add(a: i64, b: i64) -> i64\\n```\\n\\n---\\n\\nAdds two numbers.\"}}}"
+    let ev = LspEvent {}
+    assert lsp_parse_message(hover, 1u64, 2u64, 3u64, mut ev)
+    assert ev.kind == .Hover
+    assert ev.found
+    assert ev.title == "pub fn add(a: i64, b: i64) -> i64"
+    assert ev.body == "Adds two numbers."
+
+    let def = "{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{\"uri\":\"file:///C:/work/main.blood\",\"range\":{\"start\":{\"line\":3,\"character\":7},\"end\":{\"line\":3,\"character\":10}}}}"
+    let ev2 = LspEvent {}
+    assert lsp_parse_message(def, 1u64, 2u64, 3u64, mut ev2)
+    assert ev2.kind == .Definition
+    assert ev2.found
+    assert ev2.line == 3u64
+    assert ev2.col == 7u64
+}
+
+test "lsp ignores method not found errors on non-init requests" {
+    let err = "{\"jsonrpc\":\"2.0\",\"id\":99,\"error\":{\"code\":-32601,\"message\":\"method not found: textDocument/completion\"}}"
+    let ev = LspEvent {}
+    assert !lsp_parse_message(err, 1u64, 2u64, 3u64, mut ev)
+}
+
+test "lsp sync opens once and coalesces didChange until requested" {
+    let s = new_state()
+    s.settings.lsp_enabled = true
+    s.lsp_status = .Ready
+    s.docs[0u64] = new_doc("C:/work/main.blood", "fn main() {}\n")
+    lsp_sync_active(mut s, false)
+    assert s.docs[0u64].lsp_open
+    assert s.lsp_out.len() == 1u64
+    assert s.lsp_out[0u64].contains("textDocument/didOpen")
+
+    s.docs[0u64].lsp_ver = 1u64
+    s.docs[0u64].lsp_dirty = true
+    lsp_sync_active(mut s, false)
+    assert s.lsp_out.len() == 1u64
+    lsp_sync_active(mut s, true)
+    assert s.lsp_out.len() == 2u64
+    assert s.lsp_out[1u64].contains("textDocument/didChange")
+}
+
+test "lsp requests respect advertised capabilities" {
+    let s = new_state()
+    s.settings.lsp_enabled = true
+    s.lsp_status = .Ready
+    s.docs[0u64] = new_doc("C:/work/main.blood", "fn main() {}\n")
+    s.docs[0u64].lsp_open = true
+    s.lsp_caps = LspCaps {}
+    assert !lsp_request_hover(mut s)
+    assert !lsp_request_def(mut s)
+    s.lsp_caps = LspCaps { hover: true, definition: true }
+    assert lsp_request_hover(mut s)
+    assert lsp_request_def(mut s)
+    assert s.lsp_out.len() == 2u64
+    assert s.lsp_out[0u64].contains("textDocument/hover")
+    assert s.lsp_out[1u64].contains("textDocument/definition")
+}

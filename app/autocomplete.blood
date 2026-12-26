@@ -527,6 +527,7 @@ fn hover_toggle(mut s: State) {
     if s.hover.open { hover_close(mut s); return }
     let i = s.cur
     if s.docs[i].blank || !can_edit(s.docs[i]) { return }
+    if lsp_request_hover(mut s) { return }
     let at = s.docs[i].caret
     if !describe(mut s, at, true) { s.note = copy_str("There is nothing known about this name in the open tabs") }
 }

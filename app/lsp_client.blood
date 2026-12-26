@@ -1,0 +1,624 @@
+namespace hema
+
+// Stdio LSP client for `blood lsp` (and compatible JSON-RPC 2.0 language servers).
+//
+// Design:
+// - Spawns lazily only when `lsp.enabled` is true and a `.blood` file is open in a package folder.
+// - Single background thread (`lsp_thread`) owns the `IoChild` pipes; the UI thread never blocks.
+// - Uses `std.json.Value` for decoding server frames and `json_quote` for encoding requests.
+// - Respects advertised server capabilities (e.g. `blood lsp` 0.0.23 has no completionProvider).
+
+/// Capabilities reported by the server in its `initialize` response.
+@derive(Copy) pub struct LspCaps {
+    hover: bool = false
+    definition: bool = false
+    completion: bool = false
+    doc_symbols: bool = false
+}
+
+/// Kind of event delivered from `lsp_thread` to the UI thread.
+@derive(Copy, Eq) pub enum LspEventKind {
+    None
+    Ready
+    Failed
+    Diagnostics
+    Hover
+    Definition
+    Exited
+}
+
+/// One parsed message from the language server, ready for `apply_lsp_events`.
+pub struct LspEvent {
+    kind: LspEventKind = .None
+    id: u64 = 0
+    caps: LspCaps = LspCaps {}
+    server_name: str = ""
+    uri: str = ""
+    /// Diagnostics payload (sorted in `apply_lsp_events`).
+    diags: Vec<LspRawDiag> = []
+    /// Hover payload (`title` = signature/first line, `body` = docs).
+    title: str = ""
+    body: str = ""
+    /// Definition target (`uri`, 0-based `line`, UTF-16 `col`).
+    line: u64 = 0
+    col: u64 = 0
+    found: bool = false
+}
+
+/// Raw diagnostic with 0-based line and UTF-16 columns (converted to UTF-8 bytes when applied to a Doc).
+pub struct LspRawDiag {
+    line: u64 = 0
+    start16: u64 = 0
+    end16: u64 = 0
+    sev: DiagSev = .Error
+    msg: str = ""
+    code: str = ""
+    source: str = ""
+}
+
+/// Outbound messages queued by the UI thread for `lsp_thread`.
+pub struct LspBox {
+    root: str = ""
+    program: str = ""
+    out: Vec<str> = []
+    incoming: Vec<LspEvent> = []
+    init_id: u64 = 1
+    hover_id: u64 = 0
+    def_id: u64 = 0
+    running: bool = false
+    stop: bool = false
+}
+
+// ---- Path & URI helpers -----------------------------------------------------
+
+/// True when two file paths refer to the same file on disk (slash and Windows drive-letter insensitive).
+fn lsp_same_path(a: str, b: str) -> bool {
+    if a.len() != b.len() { return false }
+    let ab: [u8] = a
+    let bb: [u8] = b
+    let i: u64 = 0
+    while i < a.len() {
+        let ca = if ab[i] == '\\' { '/' } else { ab[i] }
+        let cb = if bb[i] == '\\' { '/' } else { bb[i] }
+        if ca != cb {
+            // Windows drive letter at index 0 (`C:/...` vs `c:/...`).
+            if i == 0u64 && a.len() >= 2u64 && ab[1u64] == ':' && lower(ca) == lower(cb) {
+                i += 1u64
+                continue
+            }
+            return false
+        }
+        i += 1u64
+    }
+    true
+}
+
+/// Find the open doc index matching a `file://` URI, or `NONE`.
+fn lsp_doc_by_uri(s: State, uri: str) -> u64 {
+    let target = uri_to_path(uri)
+    let k: u64 = 0
+    while k < s.docs.len() {
+        if s.docs[k].path.len() > 0u64 && lsp_same_path(s.docs[k].path, target) {
+            return k
+        }
+        k += 1u64
+    }
+    NONE
+}
+
+/// True when `path` is a `.blood` source file.
+fn is_blood_file(path: str) -> bool {
+    let lo = lowered(path)
+    lo.ends_with(".blood")
+}
+
+/// Find the folder containing `package.blood` for `file_path`, checking `root` first then walking up up to 8 parents.
+fn blood_package_root(root: str, file_path: str) -> str needs { std.sys.Fs } {
+    if root.len() > 0u64 && stamp_of("${root}/package.blood") != (Stamp {}) {
+        return copy_str(root)
+    }
+    if file_path.len() == 0u64 { return copy_str("") }
+    let cur = copy_str(file_path)
+    let depth: u64 = 0
+    while depth < 8u64 {
+        let last = cur.len()
+        while last > 0u64 && cur.byte(last - 1u64) != '/' && cur.byte(last - 1u64) != '\\' {
+            last -= 1u64
+        }
+        if last <= 1u64 { break }
+        let parent = copy_str(cur[0u64..last - 1u64])
+        if stamp_of("${parent}/package.blood") != (Stamp {}) {
+            return parent
+        }
+        if parent.len() <= 3u64 && parent.len() >= 2u64 && parent.byte(1u64) == ':' { break }
+        cur = move parent
+        depth += 1u64
+    }
+    copy_str("")
+}
+
+// ---- Outbound JSON-RPC 2.0 builders -----------------------------------------
+
+fn lsp_init_msg(id: u64, root_uri: str) -> str {
+    "{\"jsonrpc\":\"2.0\",\"id\":${id},\"method\":\"initialize\",\"params\":{\"processId\":null,\"rootUri\":${json_quote(root_uri)},\"capabilities\":{\"textDocument\":{\"hover\":{\"contentFormat\":[\"markdown\",\"plaintext\"]},\"publishDiagnostics\":{\"relatedInformation\":false}}}}}"
+}
+
+fn lsp_initialized_msg() -> str {
+    copy_str("{\"jsonrpc\":\"2.0\",\"method\":\"initialized\",\"params\":{}}")
+}
+
+fn lsp_did_open_msg(uri: str, lang_id: str, ver: u64, text: str) -> str {
+    "{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didOpen\",\"params\":{\"textDocument\":{\"uri\":${json_quote(uri)},\"languageId\":${json_quote(lang_id)},\"version\":${ver},\"text\":${json_quote(text)}}}}"
+}
+
+fn lsp_did_change_msg(uri: str, ver: u64, text: str) -> str {
+    "{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didChange\",\"params\":{\"textDocument\":{\"uri\":${json_quote(uri)},\"version\":${ver}},\"contentChanges\":[{\"text\":${json_quote(text)}}]}}"
+}
+
+fn lsp_did_save_msg(uri: str) -> str {
+    "{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didSave\",\"params\":{\"textDocument\":{\"uri\":${json_quote(uri)}}}}"
+}
+
+fn lsp_did_close_msg(uri: str) -> str {
+    "{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didClose\",\"params\":{\"textDocument\":{\"uri\":${json_quote(uri)}}}}"
+}
+
+fn lsp_hover_msg(id: u64, uri: str, line: u64, col16: u64) -> str {
+    "{\"jsonrpc\":\"2.0\",\"id\":${id},\"method\":\"textDocument/hover\",\"params\":{\"textDocument\":{\"uri\":${json_quote(uri)}},\"position\":{\"line\":${line},\"character\":${col16}}}}"
+}
+
+fn lsp_def_msg(id: u64, uri: str, line: u64, col16: u64) -> str {
+    "{\"jsonrpc\":\"2.0\",\"id\":${id},\"method\":\"textDocument/definition\",\"params\":{\"textDocument\":{\"uri\":${json_quote(uri)}},\"position\":{\"line\":${line},\"character\":${col16}}}}"
+}
+
+fn lsp_shutdown_msg(id: u64) -> str {
+    "{\"jsonrpc\":\"2.0\",\"id\":${id},\"method\":\"shutdown\"}"
+}
+
+fn lsp_exit_msg() -> str {
+    copy_str("{\"jsonrpc\":\"2.0\",\"method\":\"exit\"}")
+}
+
+// ---- Inbound JSON-RPC 2.0 parsing -------------------------------------------
+
+fn json_field_opt(v: std.json.Value, key: str) -> Option<std.json.Value> {
+    if !v.is_object() { return .None }
+    try { .Some(v.get(key)?) } catch { NotFound => .None }
+}
+
+fn json_at_opt(v: std.json.Value, idx: u64) -> Option<std.json.Value> {
+    if !v.is_array() || idx >= v.len() { return .None }
+    try { .Some(v.at(idx)?) } catch { NotFound => .None }
+}
+
+fn json_bool_field(v: std.json.Value, key: str) -> bool {
+    match json_field_opt(v, key) {
+        .Some(f) => {
+            if f.is_object() { return true }
+            f.as_bool() ?? false
+        }
+        .None => false
+    }
+}
+
+fn json_str_field(v: std.json.Value, key: str) -> str {
+    match json_field_opt(v, key) {
+        .Some(f) => f.as_str() ?? copy_str("")
+        .None => copy_str("")
+    }
+}
+
+fn json_u64_field(v: std.json.Value, key: str) -> u64 {
+    match json_field_opt(v, key) {
+        .Some(f) => f.as_u64() ?? 0u64
+        .None => 0u64
+    }
+}
+
+/// Split a hover markdown string into `(title, body)`, stripping fenced code blocks like ```` ```blood ````.
+fn split_hover_markdown(raw: str) -> [str; 2] {
+    let s = raw.trim()
+    if s.len() == 0u64 { return [copy_str(""), copy_str("")] }
+    // Strip leading ```lang\n ... \n``` fence if present.
+    if s.starts_with("```") {
+        let nl = std.bytes.find_byte(s, 0u64, s.len(), 10u8)
+        if nl < s.len() {
+            let after_open = nl + 1u64
+            let close = std.bytes.find(s, after_open, s.len(), "```")
+            if close < s.len() {
+                let title = copy_str(s[after_open..close].trim())
+                let rest = s[close + 3u64..s.len()].trim()
+                if rest.starts_with("---") { rest = rest[3u64..rest.len()].trim() }
+                return [title, copy_str(rest)]
+            }
+        }
+    }
+    let nl = std.bytes.find_byte(s, 0u64, s.len(), 10u8)
+    if nl < s.len() {
+        [copy_str(s[0u64..nl].trim()), copy_str(s[nl + 1u64..s.len()].trim())]
+    } else {
+        [copy_str(s), copy_str("")]
+    }
+}
+
+/// Parse one LSP JSON-RPC body into `ev`. Returns `true` when `ev` carries an actionable event.
+fn lsp_parse_message(body: str, init_id: u64, hover_id: u64, def_id: u64, mut ev: LspEvent) -> bool {
+    let root = try { std.json.Value.parse(body)? } catch { std.json.Bad { .. } => return false }
+    if !root.is_object() { return false }
+
+    // Notification: textDocument/publishDiagnostics
+    let method = json_str_field(root, "method")
+    if method == "textDocument/publishDiagnostics" {
+        let params = match json_field_opt(root, "params") { .Some(p) => p, .None => return false }
+        ev.kind = .Diagnostics
+        ev.uri = json_str_field(params, "uri")
+        match json_field_opt(params, "diagnostics") {
+            .Some(arr) => {
+                if arr.is_array() {
+                    let k: u64 = 0
+                    while k < arr.len() {
+                        match json_at_opt(arr, k) {
+                            .Some(item) => {
+                                let rd = LspRawDiag {}
+                                if json_field_opt(item, "range") is .Some(rng) {
+                                    if json_field_opt(rng, "start") is .Some(st) {
+                                        rd.line = json_u64_field(st, "line")
+                                        rd.start16 = json_u64_field(st, "character")
+                                    }
+                                    if json_field_opt(rng, "end") is .Some(en) {
+                                        rd.end16 = json_u64_field(en, "character")
+                                    }
+                                }
+                                let sev_num = json_u64_field(item, "severity")
+                                rd.sev = match sev_num {
+                                    2u64 => .Warning
+                                    3u64 => .Info
+                                    4u64 => .Hint
+                                    _ => .Error
+                                }
+                                rd.msg = json_str_field(item, "message")
+                                rd.code = json_str_field(item, "code")
+                                rd.source = json_str_field(item, "source")
+                                ev.diags.push(move rd)
+                            }
+                            .None => {}
+                        }
+                        k += 1u64
+                    }
+                }
+            }
+            .None => {}
+        }
+        return ev.uri.len() > 0u64
+    }
+
+    // Response with numeric id
+    let id = match json_field_opt(root, "id") {
+        .Some(v) => v.as_u64() ?? 0u64
+        .None => return false
+    }
+    if id == 0u64 { return false }
+    ev.id = id
+
+    // Server returned an error object (e.g. -32601 method not found): ignore gracefully.
+    if json_field_opt(root, "error") is .Some(_) {
+        if id == init_id {
+            ev.kind = .Failed
+            return true
+        }
+        return false
+    }
+
+    let res = match json_field_opt(root, "result") { .Some(r) => r, .None => return false }
+
+    if id == init_id {
+        ev.kind = .Ready
+        if json_field_opt(res, "capabilities") is .Some(caps) {
+            ev.caps = LspCaps {
+                hover: json_bool_field(caps, "hoverProvider")
+                definition: json_bool_field(caps, "definitionProvider")
+                completion: json_bool_field(caps, "completionProvider")
+                doc_symbols: json_bool_field(caps, "documentSymbolProvider")
+            }
+        }
+        if json_field_opt(res, "serverInfo") is .Some(info) {
+            ev.server_name = json_str_field(info, "name")
+        }
+        return true
+    }
+
+    if id == hover_id {
+        ev.kind = .Hover
+        if res.is_null() { return true }
+        let raw_text = match json_field_opt(res, "contents") {
+            .Some(c) => {
+                if c.is_str() { c.as_str() ?? copy_str("") }
+                else { json_str_field(c, "value") }
+            }
+            .None => copy_str("")
+        }
+        let parts = split_hover_markdown(raw_text)
+        ev.title = copy_str(parts[0u64])
+        ev.body = copy_str(parts[1u64])
+        ev.found = ev.title.len() > 0u64
+        return true
+    }
+
+    if id == def_id {
+        ev.kind = .Definition
+        if res.is_null() { return true }
+        let loc = if res.is_array() {
+            match json_at_opt(res, 0u64) { .Some(first) => first, .None => return true }
+        } else { res }
+        let uri = json_str_field(loc, "uri")
+        if uri.len() > 0u64 {
+            ev.uri = move uri
+            if json_field_opt(loc, "range") is .Some(rng) {
+                if json_field_opt(rng, "start") is .Some(st) {
+                    ev.line = json_u64_field(st, "line")
+                    ev.col = json_u64_field(st, "character")
+                }
+            }
+            ev.found = true
+        }
+        return true
+    }
+
+    false
+}
+
+// ---- Applying events on the UI thread ---------------------------------------
+
+/// Convert `LspRawDiag` list (UTF-16 columns) to sorted `DiagSpan` + `DiagText` on `d`.
+fn apply_lsp_diags(mut d: Doc, raw: Vec<LspRawDiag>) {
+    let spans: Vec<DiagSpan> = []
+    let msgs: Vec<DiagText> = []
+    let n_lines = d.lines.len()
+    for rd in raw {
+        let ln = if n_lines == 0u64 { 0u64 } else { std.num.min(rd.line, n_lines - 1u64) }
+        let start_b: u64 = 0
+        let end_b: u64 = 0
+        if n_lines > 0u64 {
+            let a = d.lines[ln]
+            let b = line_end(d, ln)
+            let line_text = d.text[a..b]
+            start_b = utf16_to_byte(line_text, rd.start16)
+            end_b = utf16_to_byte(line_text, rd.end16)
+            if end_b < start_b { end_b = start_b }
+        }
+        insert_diag_sorted(
+            mut spans,
+            mut msgs,
+            DiagSpan { line: ln, start: start_b, end: end_b, sev: rd.sev },
+            DiagText { msg: copy_str(rd.msg), code: copy_str(rd.code), source: copy_str(rd.source) },
+        )
+    }
+    set_doc_diags(mut d, move spans, move msgs)
+}
+
+/// Apply parsed server events to editor `State`. Returns `true` when the UI should repaint.
+fn apply_lsp_events(mut s: State, events: Vec<LspEvent>) -> bool needs { std.sys.Fs, std.sys.Clock } {
+    let changed = false
+    for ev in events {
+        match ev.kind {
+            .Ready => {
+                s.lsp_status = .Ready
+                s.lsp_caps = ev.caps
+                s.note = if ev.server_name.len() > 0u64 { "${ev.server_name} lsp ready" } else { copy_str("lsp ready") }
+                changed = true
+            }
+            .Failed => {
+                s.lsp_status = .Failed
+                s.note = copy_str("lsp failed to start")
+                changed = true
+            }
+            .Exited => {
+                if s.lsp_status != .Off { s.lsp_status = .Off }
+                let k: u64 = 0
+                while k < s.docs.len() { s.docs[k].lsp_open = false; k += 1u64 }
+                changed = true
+            }
+            .Diagnostics => {
+                let idx = lsp_doc_by_uri(s, ev.uri)
+                if idx != NONE {
+                    apply_lsp_diags(mut s.docs[idx], ev.diags)
+                    changed = true
+                }
+            }
+            .Hover => {
+                if ev.id == s.lsp_hover_req && ev.found {
+                    let i = s.cur
+                    open_hover(mut s, s.docs[i].caret, copy_str(ev.title), copy_str(ev.body), word_at(s.docs[i], s.docs[i].caret))
+                    changed = true
+                }
+            }
+            .Definition => {
+                if ev.id == s.lsp_def_req {
+                    if ev.found {
+                        let path = uri_to_path(ev.uri)
+                        push_nav(mut s)
+                        if !lsp_same_path(path, s.docs[s.cur].path) {
+                            open_path(mut s, path)
+                        }
+                        let i = s.cur
+                        let ln = std.num.min(ev.line, if s.docs[i].lines.len() > 0u64 { s.docs[i].lines.len() - 1u64 } else { 0u64 })
+                        let a = s.docs[i].lines[ln]
+                        let b = line_end(s.docs[i], ln)
+                        let byte_col = utf16_to_byte(s.docs[i].text[a..b], ev.col)
+                        let at = std.num.min(a + byte_col, s.docs[i].text.len())
+                        s.docs[i].extra.clear()
+                        s.docs[i].caret = at
+                        s.docs[i].anchor = at
+                        reveal(mut s)
+                        changed = true
+                    } else {
+                        s.note = copy_str("no definition from lsp")
+                        changed = true
+                    }
+                }
+            }
+            .None => {}
+        }
+    }
+    changed
+}
+
+/// Return the next JSON-RPC request ID.
+fn lsp_next_id(mut s: State) -> u64 {
+    let next_id = s.lsp_req_id
+    s.lsp_req_id += 1u64
+    next_id
+}
+
+/// Queue `didOpen` (immediately) or `didChange` (when `send_changes` is true) for the active `.blood` document.
+fn lsp_sync_active(mut s: State, send_changes: bool) {
+    if !s.settings.lsp_enabled || s.lsp_status != .Ready { return }
+    let i = s.cur
+    if i >= s.docs.len() || s.docs[i].blank || s.docs[i].term != 0u64 { return }
+    if !is_blood_file(s.docs[i].path) { return }
+    let max_bytes = s.settings.lsp_max_file_kb * 1024u64
+    if s.docs[i].text.len() > max_bytes { return }
+    let uri = path_to_uri(s.docs[i].path)
+    if !s.docs[i].lsp_open {
+        s.lsp_out.push(lsp_did_open_msg(uri, "blood", s.docs[i].lsp_ver, s.docs[i].text))
+        s.docs[i].lsp_open = true
+        s.docs[i].lsp_dirty = false
+    } else if send_changes && s.docs[i].lsp_dirty {
+        s.lsp_out.push(lsp_did_change_msg(uri, s.docs[i].lsp_ver, s.docs[i].text))
+        s.docs[i].lsp_dirty = false
+    }
+}
+
+/// Queue a `textDocument/hover` request for the caret position. Returns `true` if queued.
+fn lsp_request_hover(mut s: State) -> bool {
+    if !s.settings.lsp_enabled || s.lsp_status != .Ready || !s.lsp_caps.hover { return false }
+    let i = s.cur
+    if i >= s.docs.len() || !s.docs[i].lsp_open || !is_blood_file(s.docs[i].path) { return false }
+    let at = s.docs[i].caret
+    let line = line_of(s.docs[i], at)
+    let a = s.docs[i].lines[line]
+    let col16 = byte_to_utf16(s.docs[i].text[a..std.num.min(at, s.docs[i].text.len())], at - a)
+    let id = lsp_next_id(mut s)
+    s.lsp_hover_req = id
+    s.lsp_out.push(lsp_hover_msg(id, path_to_uri(s.docs[i].path), line, col16))
+    true
+}
+
+/// Queue a `textDocument/definition` request for the caret position. Returns `true` if queued.
+fn lsp_request_def(mut s: State) -> bool {
+    if !s.settings.lsp_enabled || s.lsp_status != .Ready || !s.lsp_caps.definition { return false }
+    let i = s.cur
+    if i >= s.docs.len() || !s.docs[i].lsp_open || !is_blood_file(s.docs[i].path) { return false }
+    let at = s.docs[i].caret
+    let line = line_of(s.docs[i], at)
+    let a = s.docs[i].lines[line]
+    let col16 = byte_to_utf16(s.docs[i].text[a..std.num.min(at, s.docs[i].text.len())], at - a)
+    let id = lsp_next_id(mut s)
+    s.lsp_def_req = id
+    s.lsp_out.push(lsp_def_msg(id, path_to_uri(s.docs[i].path), line, col16))
+    true
+}
+
+/// Locate the `blood` executable (checks `%LOCALAPPDATA%\Programs\Blood\bin\blood.exe` first, then `blood`).
+fn find_blood_exe() -> str needs { std.sys.Env, std.sys.Fs } {
+    if std.sys.Env.var("LOCALAPPDATA") is .Some(base) {
+        let full = "${base}\\Programs\\Blood\\bin\\blood.exe"
+        if stamp_of(full) != (Stamp {}) { return full }
+    }
+    copy_str("blood")
+}
+
+// ---- Worker thread ----------------------------------------------------------
+
+/// Background stdio transport for `blood lsp`. Reads framed JSON-RPC messages and wakes the UI.
+fn lsp_thread(move share: std.sync.Shared<std.sync.Mutex<LspBox>>, host: u64, init_id: u64) needs { std.sys.Process, Con } {
+    let setup = std.sync.Shared.with_mutex(share, |b| (copy_str(b.program), copy_str(b.root)))
+    let cmd = std.sys.command(setup.0)
+    std.sys.arg(mut cmd, "lsp")
+    if setup.1.len() > 0u64 { std.sys.in_dir(mut cmd, setup.1) }
+    let child = try {
+        std.sys.spawn_io(cmd, std.sys.SpawnOptions {
+            stdin: .Pipe
+            stdout: .Capture
+            stderr: .Capture
+            own_group: false
+            reset_sigpipe: false
+        })?
+    } catch {
+        std.sys.IoError { .. } => {
+            std.sync.Shared.with_mutex(share, |mut b| {
+                b.running = false
+                b.incoming.push(LspEvent { kind: .Failed })
+            })
+            let _ = Con.post_event(host, EV_TERM, 0u64, 0i64, 0i64)
+            std.sync.Shared.release_mutex(move share)
+            return
+        }
+    }
+
+    let rx = std.bytes.Bytes.with_capacity(65536u64)
+    let chunk = std.bytes.Bytes.with_capacity(16384u64)
+    let tx = std.text.with_capacity(4096u64)
+    let eof = false
+    loop {
+        let out: Vec<str> = []
+        let stopping = std.sync.Shared.with_mutex(share, |mut b| {
+            pour(mut b.out, mut out)
+            b.stop
+        })
+        if stopping {
+            tx.clear()
+            lsp_encode_frame(mut tx, lsp_shutdown_msg(999999u64))
+            lsp_encode_frame(mut tx, lsp_exit_msg())
+            let _ = try { child.write_all(tx[..])?; true } catch { std.sys.IoError { .. } => false }
+            break
+        }
+        for body in out {
+            tx.clear()
+            lsp_encode_frame(mut tx, body)
+            let ok = try { child.write_all(tx[..])?; true } catch { std.sys.IoError { .. } => false }
+            if !ok { eof = true; break }
+        }
+        if eof { break }
+
+        chunk.clear()
+        let got = try {
+            child.read_stdout_within(mut chunk, 25_000_000u64)?
+        } catch {
+            std.sys.IoError { .. } => { eof = true; break }
+        }
+        if got > 0u64 {
+            rx.push_bytes(chunk.view_of()[0u64..got])
+            let pushed = false
+            loop {
+                let avail = std.text.from_utf8_lossy(rx.view_of())
+                match lsp_decode_len(avail) {
+                    .Some(info) => {
+                        let start = info[0u64]
+                        let len = info[1u64]
+                        if rx.len() < start + len { break }
+                        let body = std.text.from_utf8_lossy(rx.view_of()[start..start + len])
+                        let rest = std.bytes.Bytes.with_capacity(rx.len() - (start + len))
+                        rest.push_bytes(rx.view_of()[start + len..rx.len()])
+                        rx = move rest
+                        let ev = LspEvent {}
+                        let ids = std.sync.Shared.with_mutex(share, |b| (b.hover_id, b.def_id))
+                        if lsp_parse_message(body, init_id, ids.0, ids.1, mut ev) {
+                            std.sync.Shared.with_mutex(share, |mut b| b.incoming.push(move ev))
+                            pushed = true
+                        }
+                    }
+                    .None => break
+                }
+            }
+            if pushed { let _ = Con.post_event(host, EV_TERM, 0u64, 0i64, 0i64) }
+        }
+    }
+    child.abort()
+    std.sync.Shared.with_mutex(share, |mut b| {
+        b.running = false
+        b.incoming.push(LspEvent { kind: .Exited })
+    })
+    let _ = Con.post_event(host, EV_TERM, 0u64, 0i64, 0i64)
+    std.sync.Shared.release_mutex(move share)
+}
