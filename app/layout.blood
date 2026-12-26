@@ -37,9 +37,10 @@ fn tab_natural(d: Doc) -> f32 {
 
 /// The tabs of one pane that are in view. All in points of the window.
 @derive(Copy) pub struct Strip {
-    /// Left edge, and the room there is.
+    /// Left edge, the room there is, and the top: 0 in the window's own bar.
     pub x: f32 = 0.0
     pub room: f32 = 0.0
+    pub y: f32 = 0.0
     pub first: u64 = 0
     pub shown: u64 = 0
     pub count: u64 = 0
@@ -72,12 +73,15 @@ fn caption_w(s: State) -> f32 { if s.caption.on { 3.0 * WIN_BTN + WIN_GRIP } els
 /// way first, and once they would drop under `TAB_MIN` the strip scrolls: from its `first`, moved
 /// only as far as brings the current tab into view when that is not the one last `seen`.
 fn bar(s: State, p: u64) -> Strip {
-    let step = pane_w(s) + 1.0
-    let x = if p == 0u64 { block_w(s) } else { side_w(s) + p.to_f32() * step }
-    let to = if p + 1u64 >= pane_count(s) { s.w - caption_w(s) } else { side_w(s) + (p + 1u64).to_f32() * step - 1.0 }
+    let b = pane_box(s, p)
+    // Those at the top of the window share the bar with what is at its ends.
+    let up = b.y == 0.0
+    let x = if up && p == 0u64 { block_w(s) } else { b.x }
+    let to = if up && at_end(s, b) { s.w - caption_w(s) } else { b.x + b.w }
     let n = tab_count(s, p)
-    let st = Strip { x, room: std.f32.max(to - x, 1.0), count: n }
-    if n == 0u64 { return st }
+    let st = Strip { x, y: b.y, room: std.f32.max(to - x, 1.0), count: n }
+    // The window buttons can leave a narrow pane without any.
+    if n == 0u64 || st.room < TAB_MORE { return st }
     let cap = TAB_W
     if n <= STRIP_MAX {
         let all: f32 = 0.0
@@ -137,6 +141,9 @@ fn bar(s: State, p: u64) -> Strip {
     st
 }
 
+/// Whether a pane reaches the right edge of the window.
+fn at_end(s: State, b: PaneBox) -> bool { s.panes.len() < 2u64 || b.x + b.w >= side_w(s) + code_w(s) - 0.5 }
+
 /// The width of a tab in a strip that scrolls.
 fn small_tab(s: State, p: u64, k: u64) -> f32 { std.f32.min(tab_natural(s.docs[tab_doc(s, p, k)]), TAB_MIN) }
 
@@ -157,13 +164,13 @@ fn slot_x(st: Strip, slot: u64) -> f32 { st.x + (if slot == 0u64 { 0.0 } else { 
 fn tabs_end(st: Strip) -> f32 { slot_x(st, st.shown) }
 fn more_x(st: Strip) -> f32 { st.x + st.room - TAB_MORE }
 
-/// What the bar holds, for finding what is under the pointer.
+/// What the bar and the panes' strips hold, for finding what is under the pointer.
 @derive(Copy) pub struct TopMap {
     /// Where the folder's name ends (0 when it is not shown), and the side bar button starts.
     name_end: f32 = 0.0
     toggle: f32 = 0.0
     n: u64 = 1
-    bars: [Strip; 3] = [Strip {}; 3]
+    bars: [Strip; 6] = [Strip {}; 6]
 }
 
 fn toggle_x(s: State) -> f32 { block_w(s) - TOGGLE_W - 6.0 }
@@ -176,23 +183,29 @@ fn name_end(s: State) -> f32 {
 }
 
 fn top_map(s: State) -> TopMap {
-    let m = TopMap { name_end: name_end(s), toggle: toggle_x(s), n: std.num.min(pane_count(s), 3u64) }
+    let m = TopMap { name_end: name_end(s), toggle: toggle_x(s), n: std.num.min(pane_count(s), MAX_PANES) }
     for p in 0..m.n { m.bars[p] = bar(s, p) }
     m
 }
 
-/// The pane whose part of the bar `x` is in, or `NONE`.
-fn top_pane(m: TopMap, x: f32) -> u64 {
-    for p in 0..m.n { if x >= m.bars[p].x && x < m.bars[p].x + m.bars[p].room { return p } }
+/// The pane whose strip `(x, y)` of the window is in, or `NONE`.
+fn top_pane(m: TopMap, x: f32, y: f32) -> u64 {
+    // A held pointer may be over the top edge of the window.
+    let row = std.f32.max(y, 0.0)
+    for p in 0..m.n {
+        if x >= m.bars[p].x && x < m.bars[p].x + m.bars[p].room && row >= m.bars[p].y && row < m.bars[p].y + TAB_H { return p }
+    }
     NONE
 }
 
-/// What is under `x` in the bar.
-fn top_zone(m: TopMap, x: f32) -> Zone {
-    if x < NAME_X { return if x >= 0.0 { .Title(0u64) } else { .Nowhere } }
-    if x < m.name_end { return .Folder }
-    if x >= m.toggle && x < m.toggle + TOGGLE_W { return .SideToggle }
-    let p = top_pane(m, x)
+/// What is under `(x, y)` of the window in the bar or a pane's strip.
+fn top_zone(m: TopMap, x: f32, y: f32) -> Zone {
+    if y < TAB_H {
+        if x < NAME_X { return if x >= 0.0 { .Title(0u64) } else { .Nowhere } }
+        if x < m.name_end { return .Folder }
+        if x >= m.toggle && x < m.toggle + TOGGLE_W { return .SideToggle }
+    }
+    let p = top_pane(m, x, y)
     if p == NONE { return .Nowhere }
     let st = m.bars[p]
     if st.more && x >= more_x(st) { return .More(p) }
@@ -206,15 +219,16 @@ fn top_zone(m: TopMap, x: f32) -> Zone {
 /// The parts of the bar that drag the window. None while a menu is open: a click there closes it.
 fn free_spans(s: State) -> FreeBar {
     if s.menu != .Closed { return FreeBar {} }
-    let left = if s.side { pack_span(name_end(s) + 1.0, toggle_x(s)) } else { 0u64 }
-    let n = std.num.min(pane_count(s), 3u64)
-    let at: [u64; 3] = [0u64; 3]
-    for p in 0..n {
+    let out = FreeBar {}
+    if s.side { put_span(mut out, 0u64, pack_span(name_end(s) + 1.0, toggle_x(s))) }
+    for p in 0..std.num.min(pane_count(s), MAX_PANES) {
         let st = bar(s, p)
+        // Only what is in the window's own bar.
+        if st.y > 0.0 { continue }
         let from = if st.more { st.x + st.room } else { tabs_end(st) + 1.0 }
-        at[p] = pack_span(from, if p + 1u64 == n { s.w - 3.0 * WIN_BTN } else { st.x + st.room })
+        put_span(mut out, p + 1u64, pack_span(from, if at_end(s, pane_box(s, p)) { s.w - 3.0 * WIN_BTN } else { st.x + st.room }))
     }
-    FreeBar { left: left | (at[0u64] << 32u64), right: at[1u64] | (at[2u64] << 32u64) }
+    out
 }
 
 /// A sidebar `want` wide, as far as the window has room for it.
@@ -233,28 +247,46 @@ fn digits(n: u64) -> u64 {
 }
 
 /// Line-number column, widened once the file needs more digits.
-fn gutter(s: State) -> f32 {
+fn gutter(s: State) -> f32 { gutter_for(s, s.cur) }
+fn gutter_for(s: State, n: u64) -> f32 {
     if !s.settings.line_numbers { return if s.settings.git_gutter { 20.0 } else { 14.0 } }
-    let n = s.cur
     let need = (digits(s.docs[n].lines.len()) + 3u64).to_f32() * s.size * 0.62
     std.f32.round(std.f32.max(s.size * GUTTER / 13.0, need))
 }
 
-fn code_h(s: State) -> f32 { body_h(s) }
+/// The whole editor under the bar, and across.
 fn body_h(s: State) -> f32 { std.f32.max(s.h - TAB_H - STATUS_H, LINE_H) }
 fn code_w(s: State) -> f32 { std.f32.max(s.w - side_w(s) - map_w(s), 160.0) }
-/// Whole points, so the lines between panes are sharp. The last one is drawn up to the edge.
-fn pane_w(s: State) -> f32 {
-    let pc = pane_count(s)
-    if pc <= 1u64 { code_w(s) } else { std.f32.max(std.f32.floor((code_w(s) - (pc - 1u64).to_f32()) / pc.to_f32()), 120.0) }
-}
-fn page(s: State) -> u64 { (code_h(s) / line_h(s)).to_u64() }
 
-/// Columns that fit across the editor. An estimate, so update and paint agree.
-fn text_cols(s: State) -> u64 {
-    let w = std.f32.max(pane_w(s) - gutter(s) - 16.0, 80.0)
+/// What the panes share out, the bar included. The minimap makes way for a split.
+fn split_box(s: State) -> PaneBox { PaneBox { x: side_w(s), y: 0.0, w: std.f32.max(s.w - side_w(s), 160.0), h: TAB_H + body_h(s) } }
+
+/// Every pane on screen, `pane_count` of them. A strip of tabs takes the top `TAB_H` of each.
+fn pane_boxes(s: State) -> [PaneBox; 6] {
+    if s.panes.len() > 1u64 { return grid_boxes(grid_of(s), split_box(s)) }
+    let out: [PaneBox; 6] = [PaneBox {}; 6]
+    out[0u64] = PaneBox { x: side_w(s), y: 0.0, w: code_w(s), h: TAB_H + body_h(s) }
+    out
+}
+fn pane_box(s: State, p: u64) -> PaneBox { pane_boxes(s)[std.num.min(p, std.num.min(pane_count(s), MAX_PANES) - 1u64)] }
+
+/// Room for text in a pane: under its tabs.
+fn text_h(b: PaneBox) -> f32 { std.f32.max(b.h - TAB_H, LINE_H) }
+
+/// Width and height of the text's room in the pane in front.
+fn pane_w(s: State) -> f32 { if s.panes.len() > 1u64 { pane_box(s, s.pane).w } else { code_w(s) } }
+fn code_h(s: State) -> f32 { if s.panes.len() > 1u64 { text_h(pane_box(s, s.pane)) } else { body_h(s) } }
+
+/// Whole rows in room that is `tall`, and in the pane in front.
+fn rows_in(s: State, tall: f32) -> u64 { (tall / line_h(s)).to_u64() }
+fn page(s: State) -> u64 { rows_in(s, code_h(s)) }
+
+/// Columns of document `n` that fit in `wide`. An estimate, so update and paint agree.
+fn cols_in(s: State, n: u64, wide: f32) -> u64 {
+    let w = std.f32.max(wide - gutter_for(s, n) - 16.0, 80.0)
     (w / (s.size * 8.0 / 13.0)).to_u64()
 }
+fn text_cols(s: State) -> u64 { cols_in(s, s.cur, pane_w(s)) }
 
 // ---- palette ----------------------------------------------------------------
 
@@ -270,7 +302,7 @@ fn pal_rows(s: State) -> u64 {
 
 /// Rows there is room for.
 fn pal_fit(s: State) -> u64 {
-    let room = (std.f32.max(code_h(s) - PAL_Y * 2.0 - PAL_HEAD, PAL_ROW) / PAL_ROW).to_u64()
+    let room = (std.f32.max(body_h(s) - PAL_Y * 2.0 - PAL_HEAD, PAL_ROW) / PAL_ROW).to_u64()
     std.num.max(std.num.min(room, PAL_SHOWN), 1u64)
 }
 
@@ -316,7 +348,7 @@ const HELLO: [u64; 6] = [30, 29, 61, 4, 1, 36]
 
 /// Its top left corner.
 fn hello_place(s: State) -> [f32; 2] {
-    [std.f32.max((code_w(s) + map_w(s) - HELLO_W) / 2.0, 16.0), std.f32.max(code_h(s) / 2.0 - 140.0, 16.0)]
+    [std.f32.max((code_w(s) + map_w(s) - HELLO_W) / 2.0, 16.0), std.f32.max(body_h(s) / 2.0 - 140.0, 16.0)]
 }
 
 /// The row under a point measured from that corner, or `NONE`.
@@ -332,8 +364,8 @@ const UNOPENED_ROW: f32 = 32.0
 const UNOPENED_HEAD: f32 = 96.0
 const UNOPENED_COUNT: u64 = 5
 
-fn unopened_place(s: State, wide: f32) -> [f32; 2] {
-    [std.f32.max((wide - UNOPENED_W) / 2.0, 24.0), std.f32.max(code_h(s) / 2.0 - 120.0, 24.0)]
+fn unopened_place(wide: f32, tall: f32) -> [f32; 2] {
+    [std.f32.max((wide - UNOPENED_W) / 2.0, 24.0), std.f32.max(tall / 2.0 - 120.0, 24.0)]
 }
 
 fn unopened_at(x: f32, y: f32) -> u64 {
@@ -369,9 +401,11 @@ fn wrap_end(t: str, a: u64, from: u64, b: u64, cols: u64, tab: u64) -> u64 {
 }
 
 /// Up to `count` rows from visual row `first` of the current document (skipping folded lines).
-fn visible_rows(s: State, first: u64, count: u64) -> Vec<Row> {
-    let n = s.cur
-    let cols = text_cols(s)
+fn visible_rows(s: State, first: u64, count: u64) -> Vec<Row> { visible_rows_for(s, s.cur, first, count, pane_w(s)) }
+
+/// The same of document `n` in a pane this `wide`.
+fn visible_rows_for(s: State, n: u64, first: u64, count: u64, wide: f32) -> Vec<Row> {
+    let cols = cols_in(s, n, wide)
     let out: Vec<Row> = []
     let l = visual_to_doc_line(s.docs[n], first)
     while l < s.docs[n].lines.len() && out.len() < count {
@@ -390,16 +424,17 @@ fn visible_rows(s: State, first: u64, count: u64) -> Vec<Row> {
 }
 
 /// Wrapped rows line `l` takes up to byte `upto`.
-fn line_rows(s: State, l: u64, upto: u64) -> u64 {
-    let n = s.cur
+fn line_rows(s: State, l: u64, upto: u64) -> u64 { rows_of(s, s.cur, l, upto, text_cols(s), NONE) }
+
+/// The same of document `n` at `cols` columns. Stops counting past `cap`.
+fn rows_of(s: State, n: u64, l: u64, upto: u64, cols: u64, cap: u64) -> u64 {
     let a = s.docs[n].lines[l]
     let b = shown_end(s.docs[n], l)
-    let cols = text_cols(s)
     let from = a
     let rows: u64 = 1
     loop {
         let to = wrap_end(s.docs[n].text, a, from, b, cols, s.docs[n].tab)
-        if to >= b || upto < to { break }
+        if to >= b || upto < to || rows > cap { break }
         from = to
         rows += 1u64
     }

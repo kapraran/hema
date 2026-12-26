@@ -1,0 +1,440 @@
+namespace hema
+
+// How the split panes are arranged: rows and columns inside each other, with every pane a leaf. The
+// n-th leaf is the n-th of `State.panes`. Nothing here allocates, so layout, paint and a pointer move
+// may all ask.
+
+/// Panes the editor splits into.
+const MAX_PANES: u64 = 6
+/// Room for every bracket of that many panes, and of the one more while a tab changes places.
+const GRID_MAX: u64 = 24
+/// A pane is never made smaller than this by a split or by dragging a line. Its strip counts towards
+/// the height.
+const PANE_LEAST_W: f32 = 120.0
+const PANE_LEAST_H: f32 = 98.0
+/// The share of a pane or group that was never sized, beside ones that were.
+const SHARE: u64 = 4096
+/// How far beside a line between panes a press still takes hold of it.
+const SEAM_GRIP: f32 = 3.0
+
+/// The arrangement in brackets: `p` is a pane, `(` opens a row of things side by side, `[` a stack of
+/// them, and `)` ends either. `([pp)p)` is two stacked panes with a third beside them. A group never
+/// holds one of its own kind, nor fewer than two things (`grid_tidy`), so equal looks are equal bytes.
+@derive(Copy, Eq) pub struct Grid {
+    pub n: u64 = 0
+    pub at: [u8; 24] = [0u8; 24]
+    /// How much of its group's room the pane or group that starts there takes, against the others in
+    /// it: the points it had when a line was last dragged. 0 in a group whose lines were never.
+    pub share: [u16; 24] = [0u16; 24]
+}
+
+@derive(Copy, Eq) pub enum Edge { Left, Right, Up, Down }
+
+/// A line between two panes or groups, which can be dragged: `at` is where the second one starts in
+/// the grid (0 for no line), `down` whether they are stacked. It may move from `lo` to `hi`.
+@derive(Copy) pub struct Seam {
+    pub at: u64 = 0
+    pub down: bool = false
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    pub len: f32 = 0.0
+    pub lo: f32 = 0.0
+    pub hi: f32 = 0.0
+}
+
+/// A pane on screen, its tab strip included, in points of the window.
+@derive(Copy) pub struct PaneBox {
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    pub w: f32 = 0.0
+    pub h: f32 = 0.0
+}
+
+/// Where a new pane goes: the arrangement with it, and its place there.
+@derive(Copy) pub struct Landing {
+    pub grid: Grid = Grid {}
+    pub at: u64 = 0
+}
+
+/// `n` panes side by side.
+fn grid_row(n: u64) -> Grid {
+    let g = Grid {}
+    if n <= 1u64 { g.at[0u64] = 'p'; g.n = 1u64; return g }
+    let k = std.num.min(n, GRID_MAX - 2u64)
+    g.at[0u64] = '('
+    for i in 1..k + 1u64 { g.at[i] = 'p' }
+    g.at[k + 1u64] = ')'
+    g.n = k + 2u64
+    g
+}
+
+fn grid_count(g: Grid) -> u64 {
+    let c: u64 = 0
+    for i in 0..g.n { if g.at[i] == 'p' { c += 1u64 } }
+    c
+}
+
+/// Where pane `p` stands in `g`, `NONE` when it has fewer.
+fn grid_leaf(g: Grid, p: u64) -> u64 {
+    let c: u64 = 0
+    for i in 0..g.n {
+        if g.at[i] == 'p' {
+            if c == p { return i }
+            c += 1u64
+        }
+    }
+    NONE
+}
+
+/// Just past the pane or group that starts at `i`.
+fn grid_end(g: Grid, i: u64) -> u64 {
+    let deep: u64 = 0
+    let k = i
+    while k < g.n {
+        let c = g.at[k]
+        k += 1u64
+        if c == '(' || c == '[' { deep += 1u64 }
+        else if c == ')' { if deep <= 1u64 { return k }; deep -= 1u64 }
+        else if deep == 0u64 { return k }
+    }
+    k
+}
+
+/// How many things the group that starts at `i` holds.
+fn grid_kids(g: Grid, i: u64) -> u64 {
+    let c: u64 = 0
+    let k = i + 1u64
+    while k < g.n && g.at[k] != ')' { c += 1u64; k = grid_end(g, k) }
+    c
+}
+
+fn grid_cut(mut g: Grid, i: u64) {
+    let k = i
+    while k + 1u64 < g.n { g.at[k] = g.at[k + 1u64]; g.share[k] = g.share[k + 1u64]; k += 1u64 }
+    g.n -= 1u64
+    g.at[g.n] = 0u8
+    g.share[g.n] = 0u16
+}
+
+/// Whether two grids arrange the panes alike, whatever their sizes.
+fn grid_alike(a: Grid, b: Grid) -> bool { a.n == b.n && a.at == b.at }
+
+fn share_of(g: Grid, i: u64) -> u64 { if g.share[i] == 0u16 { SHARE } else { g.share[i].to_u64() } }
+
+/// The shares of the group that starts at `i`, added up.
+fn grid_sum(g: Grid, i: u64) -> u64 {
+    let sum: u64 = 0
+    let k = i + 1u64
+    while k < g.n && g.at[k] != ')' { sum += share_of(g, k); k = grid_end(g, k) }
+    std.num.max(sum, 1u64)
+}
+
+/// Whether a line of the group that starts at `i` was ever dragged.
+fn grid_sized(g: Grid, i: u64) -> bool {
+    let k = i + 1u64
+    while k < g.n && g.at[k] != ')' { if g.share[k] != 0u16 { return true }; k = grid_end(g, k) }
+    false
+}
+
+/// The group around the pane or group at `k`, `NONE` for none.
+fn grid_around(g: Grid, k: u64) -> u64 {
+    let deep: u64 = 0
+    let j = k
+    while j > 0u64 {
+        j -= 1u64
+        let c = g.at[j]
+        if c == ')' { deep += 1u64 }
+        else if c != 'p' { if deep == 0u64 { return j }; deep -= 1u64 }
+    }
+    NONE
+}
+
+/// Before the group at `i` joins the one of its kind around it, at `o`: what is in it shares its room.
+fn grid_melt(mut g: Grid, o: u64, i: u64) {
+    if !grid_sized(g, o) && !grid_sized(g, i) { return }
+    let k = o + 1u64
+    while k < g.n && g.at[k] != ')' { g.share[k] = share_of(g, k).to_u16(); k = grid_end(g, k) }
+    let all = share_of(g, i)
+    let sum = grid_sum(g, i)
+    k = i + 1u64
+    while k < g.n && g.at[k] != ')' {
+        g.share[k] = std.num.max(all * share_of(g, k) / sum, 1u64).to_u16()
+        k = grid_end(g, k)
+    }
+}
+
+/// Take out groups of fewer than two, and merge a group into one of the same kind around it.
+fn grid_tidy(of: Grid) -> Grid {
+    let g = of
+    let again = true
+    while again {
+        again = false
+        for i in 0..g.n {
+            let c = g.at[i]
+            if c == ')' || c == 'p' { continue }
+            let alone = grid_kids(g, i) < 2u64
+            let o = grid_around(g, i)
+            if !alone && (o == NONE || g.at[o] != c) { continue }
+            // What is left alone has the group's room to itself.
+            if alone { g.share[i + 1u64] = g.share[i] } else { grid_melt(mut g, o, i) }
+            grid_cut(mut g, grid_end(g, i) - 1u64)
+            grid_cut(mut g, i)
+            again = true
+            break
+        }
+    }
+    g.share[0u64] = 0u16
+    g
+}
+
+/// `g` with a new pane at the `edge` of pane `p`.
+fn grid_split(g: Grid, p: u64, edge: Edge) -> Landing {
+    let to = Landing { grid: g, at: if edge == .Right || edge == .Down { p + 1u64 } else { p } }
+    let i = grid_leaf(g, p)
+    if i == NONE || g.n + 3u64 > GRID_MAX { return to }
+    let k = g.n
+    while k > i { k -= 1u64; to.grid.at[k + 3u64] = g.at[k]; to.grid.share[k + 3u64] = g.share[k] }
+    // The two halve what the one had, which its place now holds for both.
+    for j in i + 1u64..i + 4u64 { to.grid.share[j] = 0u16 }
+    to.grid.at[i] = if edge == .Up || edge == .Down { '[' } else { '(' }
+    to.grid.at[i + 1u64] = 'p'
+    to.grid.at[i + 2u64] = 'p'
+    to.grid.at[i + 3u64] = ')'
+    to.grid.n = g.n + 3u64
+    to.grid = grid_tidy(to.grid)
+    to
+}
+
+/// `g` without pane `p`. What stood beside it takes the room.
+fn grid_remove(g: Grid, p: u64) -> Grid {
+    let i = grid_leaf(g, p)
+    if i == NONE { return g }
+    let out = g
+    grid_cut(mut out, i)
+    grid_tidy(out)
+}
+
+/// The pane that takes over the room, and the tabs, of pane `p` when that goes.
+fn grid_heir(g: Grid, p: u64) -> u64 {
+    let i = grid_leaf(g, p)
+    if i == NONE || p == 0u64 { return 1u64 }
+    if g.at[i - 1u64] == 'p' || g.at[i - 1u64] == ')' { p - 1u64 } else { p + 1u64 }
+}
+
+/// `g` with a new pane at the `edge` of pane `q`, and without pane `gone` when there is one.
+fn grid_drop(g: Grid, gone: u64, q: u64, edge: Edge) -> Landing {
+    let to = grid_split(g, q, edge)
+    if gone == NONE { return to }
+    let out = if gone >= to.at { gone + 1u64 } else { gone }
+    to.grid = grid_remove(to.grid, out)
+    if out < to.at { to.at -= 1u64 }
+    to
+}
+
+/// Share `a` out among the panes by their shares, in whole points so the lines between them are
+/// sharp, with one point for each line. The last of a group takes what is left over.
+fn grid_boxes(g: Grid, a: PaneBox) -> [PaneBox; 6] {
+    let out: [PaneBox; 6] = [PaneBox {}; 6]
+    let leaf: u64 = 0
+    let _ = grid_share(g, 0u64, a, mut out, mut leaf)
+    out
+}
+
+fn grid_share(g: Grid, i: u64, a: PaneBox, mut out: [PaneBox; 6], mut leaf: u64) -> u64 {
+    if i >= g.n { return i }
+    if g.at[i] == 'p' {
+        if leaf < MAX_PANES { out[leaf] = a }
+        leaf += 1u64
+        return i + 1u64
+    }
+    let down = g.at[i] == '['
+    let all = if down { a.h } else { a.w }
+    let low = if down { TAB_H + LINE_H } else { PANE_LEAST_W }
+    let room = std.f32.max(all - (std.num.max(grid_kids(g, i), 1u64) - 1u64).to_f32(), 0.0)
+    let sum = grid_sum(g, i).to_f32()
+    let from: f32 = 0.0
+    let at = i + 1u64
+    // What the ones still to come need at least, their lines included.
+    let after = grid_least(g, i, down, low)
+    while at < g.n && g.at[at] != ')' {
+        let least = grid_least(g, at, down, low)
+        after = std.f32.max(after - least - 1.0, 0.0)
+        // A hair over, so that a share of whole points comes out as those.
+        let want = std.f32.floor(room * share_of(g, at).to_f32() / sum + 0.01)
+        let last = grid_end(g, at) < g.n && g.at[grid_end(g, at)] == ')'
+        let len = std.f32.max(if last { all - from } else { std.f32.min(want, all - from - after - 1.0) }, least)
+        let part = if down { PaneBox { x: a.x, y: a.y + from, w: a.w, h: len } } else { PaneBox { x: a.x + from, y: a.y, w: len, h: a.h } }
+        at = grid_share(g, at, part, mut out, mut leaf)
+        from += len + 1.0
+    }
+    at + 1u64
+}
+
+/// The least height (`down`) or width of the pane or group at `i`, when a pane needs `low`.
+fn grid_least(g: Grid, i: u64, down: bool, low: f32) -> f32 {
+    if i >= g.n || g.at[i] == 'p' { return low }
+    let along = (g.at[i] == '[') == down
+    let out: f32 = if along { -1.0 } else { 0.0 }
+    let k = i + 1u64
+    while k < g.n && g.at[k] != ')' {
+        let one = grid_least(g, k, down, low)
+        out = if along { out + one + 1.0 } else { std.f32.max(out, one) }
+        k = grid_end(g, k)
+    }
+    out
+}
+
+/// Where the pane or group at `i` starts and how long it is, along a stack (`down`) or a row.
+fn grid_span(g: Grid, b: [PaneBox; 6], i: u64, down: bool) -> [f32; 2] {
+    let p: u64 = 0
+    for k in 0..i { if g.at[k] == 'p' { p += 1u64 } }
+    let q = p
+    for k in i + 1u64..grid_end(g, i) { if g.at[k] == 'p' { q += 1u64 } }
+    // A group's own first byte is not a pane, a pane's is.
+    if g.at[i] != 'p' { q -= 1u64 }
+    if q >= MAX_PANES { return [0.0, 0.0] }
+    if down { [b[p].y, b[q].y + b[q].h - b[p].y] } else { [b[p].x, b[q].x + b[q].w - b[p].x] }
+}
+
+/// The lines between the panes, one fewer than those.
+fn grid_seams(g: Grid, b: [PaneBox; 6]) -> [Seam; 5] {
+    let out: [Seam; 5] = [Seam {}; 5]
+    let n: u64 = 0
+    for i in 0..g.n {
+        if g.at[i] == 'p' || g.at[i] == ')' { continue }
+        let down = g.at[i] == '['
+        let low = if down { PANE_LEAST_H } else { PANE_LEAST_W }
+        let across = grid_span(g, b, i, !down)
+        let a = i + 1u64
+        let k = grid_end(g, a)
+        while k < g.n && g.at[k] != ')' && n < 5u64 {
+            let one = grid_span(g, b, a, down)
+            let two = grid_span(g, b, k, down)
+            let at = two[0u64] - 1.0
+            // In a small window there may be no room to move it at all.
+            let lo = std.f32.min(one[0u64] + grid_least(g, a, down, low), at)
+            let hi = std.f32.max(two[0u64] + two[1u64] - grid_least(g, k, down, low) - 1.0, at)
+            out[n] = Seam { at: k, down, x: if down { across[0u64] } else { at }, y: if down { at } else { across[0u64] }, len: across[1u64], lo, hi }
+            n += 1u64
+            a = k
+            k = grid_end(g, k)
+        }
+    }
+    out
+}
+
+/// Which of the lines is at `(x, y)`, `NONE` for none.
+fn seam_at(lines: [Seam; 5], x: f32, y: f32) -> u64 {
+    for k in 0..5u64 {
+        let l = lines[k]
+        if l.at == 0u64 { continue }
+        let off = if l.down { y - l.y } else { x - l.x }
+        let along = if l.down { x - l.x } else { y - l.y }
+        if off >= -SEAM_GRIP && off < SEAM_GRIP + 1.0 && along >= 0.0 && along < l.len { return k }
+    }
+    NONE
+}
+
+/// Whether a line is dragged by what starts at `k`.
+fn grid_joint(g: Grid, k: u64) -> bool { k > 1u64 && k < g.n && g.at[k] != ')' && grid_around(g, k) != NONE && grid_around(g, k) + 1u64 != k }
+
+/// `g`, shown as `b`, with the line before what starts at `k` moved to `to`. Only the two beside it
+/// change size.
+fn grid_pull(g: Grid, b: [PaneBox; 6], k: u64, to: f32) -> Grid {
+    if !grid_joint(g, k) { return g }
+    let o = grid_around(g, k)
+    let down = g.at[o] == '['
+    let by = to - (grid_span(g, b, k, down)[0u64] - 1.0)
+    let out = g
+    let i = o + 1u64
+    while i < g.n && g.at[i] != ')' {
+        let next = grid_end(g, i)
+        let len = grid_span(g, b, i, down)[1u64] + (if next == k { by } else if i == k { -by } else { 0.0 })
+        out.share[i] = std.f32.min(std.f32.max(len, 1.0), 60000.0).to_u16()
+        i = next
+    }
+    out
+}
+
+/// `g` with everything in the group of what starts at `k` the same size.
+fn grid_even(g: Grid, k: u64) -> Grid {
+    if !grid_joint(g, k) { return g }
+    let out = g
+    let i = grid_around(g, k) + 1u64
+    while i < g.n && g.at[i] != ')' { out.share[i] = 0u16; i = grid_end(g, i) }
+    out
+}
+
+/// Whether every pane of `g` has room to be used in `a`.
+fn grid_fits(g: Grid, a: PaneBox) -> bool {
+    let n = grid_count(g)
+    if n > MAX_PANES { return false }
+    let b = grid_boxes(g, a)
+    for p in 0..n {
+        if b[p].w < PANE_LEAST_W || b[p].h < PANE_LEAST_H { return false }
+        if b[p].x + b[p].w > a.x + a.w + 0.5 || b[p].y + b[p].h > a.y + a.h + 0.5 { return false }
+    }
+    true
+}
+
+/// The pane at `(x, y)`, or the nearest one. The line after a pane counts as its own.
+fn pane_at(b: [PaneBox; 6], n: u64, x: f32, y: f32) -> u64 {
+    let best: u64 = 0
+    let least: f32 = 1000000.0
+    for p in 0..std.num.min(n, MAX_PANES) {
+        let dx = std.f32.max(std.f32.max(b[p].x - x, x - b[p].x - b[p].w), 0.0)
+        let dy = std.f32.max(std.f32.max(b[p].y - y, y - b[p].y - b[p].h), 0.0)
+        if dx + dy < least { least = dx + dy; best = p }
+    }
+    best
+}
+
+/// The pane across the `edge` of pane `p`, `NONE` at the end of the editor. Of several, the one
+/// level with the middle of `p`.
+fn pane_beside(b: [PaneBox; 6], n: u64, p: u64, edge: Edge) -> u64 {
+    if p >= n || n > MAX_PANES { return NONE }
+    let a = b[p]
+    let x = match edge { .Left => a.x - 2.0, .Right => a.x + a.w + 3.0, _ => a.x + a.w / 2.0 }
+    let y = match edge { .Up => a.y - 2.0, .Down => a.y + a.h + 3.0, _ => a.y + a.h / 2.0 }
+    for q in 0..n {
+        if x >= b[q].x && x <= b[q].x + b[q].w + 1.0 && y >= b[q].y && y <= b[q].y + b[q].h + 1.0 { return q }
+    }
+    NONE
+}
+
+/// Read an arrangement written as text. Empty (`n` 0) unless it is a proper one of `panes` panes.
+fn grid_read(t: str, panes: u64) -> Grid {
+    let none = Grid {}
+    let out = Grid {}
+    let deep: u64 = 0
+    let share: u64 = 0
+    for i in 0..t.len() {
+        let c = t.byte(i)
+        // Only one thing stands on its own.
+        if out.n >= GRID_MAX || (deep == 0u64 && out.n > 0u64) { return none }
+        if c >= '0' && c <= '9' {
+            share = share * 10u64 + (c - '0').to_u64()
+            if share > 60000u64 { return none }
+            continue
+        }
+        if c == '(' || c == '[' { deep += 1u64 }
+        else if c == ')' { if deep == 0u64 || share != 0u64 { return none }; deep -= 1u64 }
+        else if c != 'p' { return none }
+        out.at[out.n] = c
+        out.share[out.n] = share.to_u16()
+        out.n += 1u64
+        share = 0u64
+    }
+    if deep != 0u64 || share != 0u64 || out.n == 0u64 || grid_count(out) != panes { return none }
+    grid_tidy(out)
+}
+
+/// The brackets, with the share of what was sized in front of it: `(300p700[pp))`.
+fn grid_text(g: Grid) -> str {
+    let out = ""
+    for i in 0..g.n {
+        if g.share[i] != 0u16 { out.push("${g.share[i]}") }
+        out.push(match g.at[i] { 'p' => "p", '(' => "(", '[' => "[", _ => ")" })
+    }
+    out
+}

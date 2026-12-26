@@ -1,7 +1,10 @@
 namespace hema
 
 test "the ends of the bar are the window buttons, and only its free parts drag the window" {
-    let b = FreeBar { left: pack_span(100.0, 190.0) | (pack_span(400.0, 600.0) << 32u64), right: pack_span(800.0, 1062.0) }
+    let b = FreeBar {}
+    put_span(mut b, 0u64, pack_span(100.0, 190.0))
+    put_span(mut b, 1u64, pack_span(400.0, 600.0))
+    put_span(mut b, 2u64, pack_span(800.0, 1062.0))
     assert bar_hit(b, 1199.0, 20.0, 1200.0) == HIT_CLOSE && bar_hit(b, 1154.0, 20.0, 1200.0) == HIT_CLOSE
     assert bar_hit(b, 1153.0, 20.0, 1200.0) == HIT_MAX && bar_hit(b, 1107.0, 20.0, 1200.0) == HIT_MIN
     assert bar_hit(b, 1061.0, 20.0, 1200.0) == HIT_CAPTION && bar_hit(b, 150.0, 20.0, 1200.0) == HIT_CAPTION
@@ -34,9 +37,14 @@ test "the free parts follow the tabs, and never cover one" {
     assert free_at(full, s.w - 3.0 * WIN_BTN - 5.0) == 1u64 && free_at(full, more_x(bar(s, 0u64)) + 5.0) == NONE
     // Each pane has its own.
     let two = four_tabs()
-    split_pane(mut two)
+    split_pane(mut two, false)
     let c = free_spans(two)
     assert free_at(c, across(two, 0u64, 0.9)) == 1u64 && free_at(c, across(two, 1u64, 0.5)) == 2u64
+    // One below another has none: its strip is not in the bar.
+    split_pane(mut two, true)
+    let under = free_spans(two)
+    assert free_at(under, across(two, 1u64, 0.6)) == 2u64
+    for x in 0..1200u64 { assert free_at(under, x.to_f32()) != 3u64 }
     // An open menu takes every click.
     update(mut two, .ShowMenu(.Bar(0u64)))
     assert free_spans(two) == (FreeBar {})
@@ -144,13 +152,15 @@ test "dropped files are opened, a folder only when it is alone" {
 
 test "a dropped file goes to the pane under it, or the one that has it" {
     let s = four_tabs()
-    assert drop_pane(s, 1000.0, "new.js") == 0u64
+    assert drop_pane(s, 1000.0, 300.0, "new.js") == 0u64
     drag_tab(mut s, SIDE_W + 20.0, 20.0, 1100.0, 400.0)
     assert layout_of(s) == "bcd*|>a*"
-    assert drop_pane(s, across(s, 0u64, 0.5), "new.js") == 0u64 && drop_pane(s, across(s, 1u64, 0.5), "new.js") == 1u64
-    assert drop_pane(s, across(s, 1u64, 0.5), "c") == 0u64
+    assert drop_pane(s, across(s, 0u64, 0.5), 300.0, "new.js") == 0u64 && drop_pane(s, across(s, 1u64, 0.5), 300.0, "new.js") == 1u64
+    assert drop_pane(s, across(s, 1u64, 0.5), 300.0, "c") == 0u64
     // Over the sidebar it is the focused one.
-    assert drop_pane(s, 50.0, "new.js") == 1u64
+    assert drop_pane(s, 50.0, 300.0, "new.js") == 1u64
+    split_pane(mut s, true)
+    assert drop_pane(s, across(s, 1u64, 0.5), 600.0, "new.js") == 2u64 && drop_pane(s, across(s, 1u64, 0.5), 100.0, "new.js") == 1u64
 }
 
 test "the folder's name lists the recent folders and switches to the one picked" {

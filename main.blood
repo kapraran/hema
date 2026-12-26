@@ -152,7 +152,7 @@ pub fn main() -> u8 {
                             state.request = .SwitchFolder
                         } else {
                             let p = local_path(state.root, path)
-                            focus_pane(mut state, drop_pane(state, dropped.x, p))
+                            focus_pane(mut state, drop_pane(state, dropped.x, dropped.y, p))
                             state.open_next = move p
                             state.goto_line = 0u64
                             state.goto_col = 0u64
@@ -286,7 +286,7 @@ pub fn main() -> u8 {
                 }
                 // Saved as tabs change too: Windows shutting down never gets to the end of `main`.
                 let tabs_now = session_signature(state)
-                if tabs_now != session_sig {
+                if tabs_now != session_sig && state.seam == 0u64 {
                     session_sig = tabs_now
                     if state.settings.restore_session { save_session(state) }
                 }

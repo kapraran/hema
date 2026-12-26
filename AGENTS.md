@@ -56,7 +56,7 @@ Every file is `namespace hema`; folders are only for people. `*_tests.blood` sit
 | Where | What |
 |---|---|
 | `main.blood` | `main`, the window loop, the window title |
-| `app/` | `state` (State, Msg, sizes), `update` (the only place messages change state), `keys`, `tabs` (and discard confirmation), `panes`, `drag` (dragging tabs), `palette`, `scroll`, `layout` (geometry, word wrap), `settings` (`.hema.json`, applying `.editorconfig` to tabs), `files` (`load_start`; `perform`: disk, clipboard, window), `session`, `disk` (tabs follow their files), `folder` (open folder, tree), `browse` (Open/Save As picker), `pictures` (loads those of a Markdown preview, and the thread that decodes them), `choose` (status bar pickers), `menu`, `term` (terminal tabs), `console` (the shell behind one, and its thread), `watch` (Win32: folder watch, right button, Explorer), `snap` (no fade-in, title bar colours, window icon), `frame` (the window without a title bar: dragging, window buttons, dropped files) |
+| `app/` | `state` (State, Msg, sizes), `update` (the only place messages change state), `keys`, `tabs` (and discard confirmation), `panes`, `grid` (how panes are nested and sized), `drag` (dragging tabs), `palette`, `scroll`, `layout` (geometry, word wrap), `settings` (`.hema.json`, applying `.editorconfig` to tabs), `files` (`load_start`; `perform`: disk, clipboard, window), `session`, `disk` (tabs follow their files), `folder` (open folder, tree), `browse` (Open/Save As picker), `pictures` (loads those of a Markdown preview, and the thread that decodes them), `choose` (status bar pickers), `menu`, `term` (terminal tabs), `console` (the shell behind one, and its thread), `watch` (Win32: folder watch, right button, Explorer), `snap` (no fade-in, title bar colours, window icon), `frame` (the window without a title bar: dragging, window buttons, dropped files) |
 | `editor/` | `doc` (text, line index, lex checkpoints), `edit`, `cursors`, `editorconfig` (rules, globs, found indentation, tidying on save), `find`, `symbols`, `complete`, `pictures` (the pictures and HTML tags in Markdown) |
 | `cli/` | `cli` (headless dispatcher), `hash` (2-char base32 FNV-1a hashlines, workspace walker), `outline` (`outline`, token-budgeted `map`), `read` (batch symbol/range hashline reader), `find` (lexer-aware SIMD search), `edit` (hash-anchored atomic single/batch patches) |
 | `lang/` | `highlight` (Lang, lex_line, Go and Markdown), `scanners` (other languages) |
@@ -75,8 +75,12 @@ Every file is `namespace hema`; folders are only for people. `*_tests.blood` sit
   unsaved work, matches and (mixed down) the outline of the active tab; solid red (`ALARM_RED`) is for warnings only.
   Two exceptions: the α icon that opens the menu, and the window's close button under the pointer.
 - One 38 px top bar is the title bar too. Over the sidebar: the icon, the folder's name (recent folders) and the button
-  that hides the sidebar. Over each pane: that pane's tabs, so a split adds no second row. At the end: the window
-  buttons. The menu titles take the tabs' place while a menu is open.
+  that hides the sidebar. Over each pane at the top: that pane's tabs, so a split to the right adds no second row. At
+  the end: the window buttons. The menu titles take the tabs' place while a menu is open. A pane below another has its
+  own tab strip at its top.
+- Panes nest both ways, six at most. `Grid` in `app/grid` is a flat tree in fixed arrays: copying it allocates nothing.
+  A share of 0 means never sized, so those panes stay equal. Dragging a line (`State.seam`) resizes the two sides of it;
+  terminals are refitted and the session saved on release. A double click makes that row or column equal again.
 - Tabs are as wide as their names (`tab_natural`, `TAB_LEAST` to `TAB_W`). When they don't fit the longest give way
   first, down to `TAB_MIN`; past that the strip scrolls (wheel, or the "+N" button). `bar` in `app/layout` works out
   a pane's `Strip` from the current tab, `first` and `seen`, for clicks and paint alike; `settle_tabs` stores it after
@@ -98,7 +102,9 @@ Every file is `namespace hema`; folders are only for people. `*_tests.blood` sit
 - The Markdown preview never measures the whole file. Its `top` counts source lines, with the fraction being how much of
   the first one is scrolled past; `scrolled` lays out the lines passed, `settle_preview` the last screenful. Breaks come
   from letter widths in `view/markdown`, since `update` has no renderer to ask.
-- Its pictures: `load_pics` ends each `perform`. `find_pics` runs once per text; only files near the screen are read.
+- With word wrap, `top` still counts lines, not rows. `wrapped_end` measures up from the last line, one screenful at
+  most, to find how far the text scrolls; the wheel, minimap and scroll bar all stop there (`doc_max_top`).
+- The preview's pictures: `load_pics` ends each `perform`. `find_pics` runs once per text; only files near the screen are read.
   Their sizes are read before the frame, so text never jumps, and `pic_thread` decodes them. Only local files are
   opened (`pic_path`): a web address or `\\host` path would tell somebody the file was read. Pictures are child nodes,
   so they are added after everything painted on the pane.
@@ -164,7 +170,7 @@ Every file is `namespace hema`; folders are only for people. `*_tests.blood` sit
   `.tabs` file per folder. A launch without a folder argument reopens the last one; the folder Hema is started in is
   never used. With none to reopen, `State.no_folder` is set: `root` is the user's profile, but it is not listed, indexed
   or watched. It is saved when the tabs change (`session_signature`) and on exit. The old per-folder `.hema-session` is
-  read only when a folder has no `.tabs` file yet. Split panes are its last lines; `restore_panes` builds them once the
+  read only when a folder has no `.tabs` file yet. Split panes and their sizes are its last lines; `restore_panes` builds them once the
   untitled tabs are back. `session_signature` runs on every tick: keep it free of allocations.
 - Language, indentation and line ending picked from the status bar (`app/choose`) belong to the tab and win over the file
   name, `.editorconfig` and settings. They are kept in the session, and in the snapshot for unsaved tabs (`picks_text`).

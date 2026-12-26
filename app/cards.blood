@@ -88,9 +88,8 @@ fn card_buttons(s: State, card: Card) -> u64 {
 fn spot_of(s: State, at: u64, cw: f32) -> [f32; 2] {
     let n = s.cur
     let lh = line_h(s)
-    let pc = pane_count(s)
-    let pane_left = if pc > 1u64 { std.num.min(s.pane, pc - 1u64).to_f32() * (pane_w(s) + 1.0) } else { 0.0 }
-    let base = side_w(s) + pane_left + gutter(s)
+    let pane = pane_box(s, s.pane)
+    let base = pane.x + gutter(s)
     let l = line_of(s.docs[n], at)
     let first = (s.docs[n].top / lh).to_u64()
     let from = s.docs[n].lines[l]
@@ -108,7 +107,7 @@ fn spot_of(s: State, at: u64, cw: f32) -> [f32; 2] {
     let col = column(s.docs[n].text, s.docs[n].lines[l], at, s.docs[n].tab)
     if s.wrap { col -= column(s.docs[n].text, s.docs[n].lines[l], from, s.docs[n].tab) }
     let shown = if col > left { col - left } else { 0u64 }
-    [base + shown.to_f32() * cw, TAB_H + row * lh - s.docs[n].top]
+    [base + shown.to_f32() * cw, pane.y + TAB_H + row * lh - s.docs[n].top]
 }
 
 /// A box `w` by `h` under the row at `spot`, or over it when it would not fit below.
@@ -117,7 +116,7 @@ fn place_card(s: State, spot: [f32; 2], w: f32, h: f32) -> [f32; 4] {
     let x = std.f32.max(std.f32.min(spot[0u64], s.w - w - 12.0), side_w(s) + 8.0)
     let under = spot[1u64] + lh + 4.0
     let over = spot[1u64] - h - 4.0
-    let floor = TAB_H + code_h(s) - 6.0
+    let floor = TAB_H + body_h(s) - 6.0
     let y = if under + h > floor && over >= TAB_H { over } else { std.f32.max(std.f32.min(under, floor - h), TAB_H) }
     [std.f32.round(x), std.f32.round(y), w, h]
 }
@@ -363,10 +362,10 @@ fn leave_name(mut s: State, x: f32, y: f32) -> bool {
 fn byte_under(s: State, x: f32, y: f32) -> u64 {
     let i = s.cur
     if s.cell_w <= 0.0 || !can_edit(s.docs[i]) || s.docs[i].blank { return NONE }
-    let pc = pane_count(s)
-    let base = side_w(s) + (if pc > 1u64 { std.num.min(s.pane, pc - 1u64).to_f32() * (pane_w(s) + 1.0) } else { 0.0 })
-    if x < base + gutter(s) || x >= base + pane_w(s) - BAR_W || y < TAB_H || y >= TAB_H + code_h(s) { return NONE }
-    let slot = ((y - TAB_H + s.docs[i].top) / line_h(s)).to_u64()
+    let pane = pane_box(s, s.pane)
+    let base = pane.x
+    if x < base + gutter(s) || x >= base + pane.w - BAR_W || y < pane.y + TAB_H || y >= pane.y + pane.h { return NONE }
+    let slot = ((y - pane.y - TAB_H + s.docs[i].top) / line_h(s)).to_u64()
     let col = ((x - base - gutter(s)) / s.cell_w).to_u64() + s.docs[i].left
     let l = slot
     if s.wrap { let u = unwrap(s, slot, col); l = u.anchor; col = u.caret } else { l = visual_to_doc_line(s.docs[i], slot) }

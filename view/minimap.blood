@@ -20,7 +20,9 @@ fn paint_map(mut v: ui.View<Msg>, s: State, height: f32) {
     let view_first = (s.docs[n].top / line_h(s)).to_u64()
     let box_y = view_first.to_f32() * MAP_ROW - first.to_f32() * MAP_ROW
     let on = s.map_grab || s.zone == .Map
-    round_fill(mut v, 0.0, box_y, MAP_W - 6.0, page(s).to_f32() * MAP_ROW, 4.0, ink(mix(th.bg, th.fg, if on { 28u32 } else { 16u32 })))
+    // Wrapped lines fill the screen with fewer of them, so the box would hang over the end.
+    let shown = std.num.min(page(s), std.num.max(s.docs[n].lines.len(), view_first + 1u64) - view_first)
+    round_fill(mut v, 0.0, box_y, MAP_W - 6.0, shown.to_f32() * MAP_ROW, 4.0, ink(mix(th.bg, th.fg, if on { 28u32 } else { 16u32 })))
     let code = ink(mix(th.bg, th.fg, 72u32))
     let note = ink(mix(th.bg, th.fg, 38u32))
     let tab = s.docs[n].tab

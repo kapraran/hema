@@ -226,9 +226,9 @@ This is the most delicate part and the engine has fields but no implementation.
 - `:q` must refuse with a note like `E37: not saved (add ! to discard)` instead of using Hema's
   pressing-twice arm (any next key clears `s.armed`). `:q!` is the explicit discard. `:qa` goes
   through `request_quit`; `:wa` should save all cleanly.
-- `:e {path}` → set `s.open_next` and `.OpenPick`. `:vsp` → `split_pane()`. `gt/gT` → tab cycling
-  (respect active pane when `s.panes` is non-empty). `Ctrl+W h/l` → `focus_pane`, `w` → cycle,
-  `v` → split, `c` → close pane or `:q`-style close when only one pane.
+- `:e {path}` → set `s.open_next` and `.OpenPick`. `:vsp`, `:sp` → `split_pane()`. `gt/gT` → tab cycling
+  (respect active pane when `s.panes` is non-empty). `Ctrl+W h/j/k/l` → the pane that way, `w` → cycle,
+  `v`, `s` → split right, down, `=` → equal sizes, `c` → close pane or `:q`-style close when only one pane.
 - `Ctrl+V` block, `Ctrl+A/X`, marks, macros, registers `a-z` are release 2 and must keep their old
   Hema meaning in release 1 (per the note in `VIM_PLAN.md` lines 72-73).
 

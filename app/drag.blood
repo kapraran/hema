@@ -1,6 +1,6 @@
 namespace hema
 
-// Dragging a tab: along its strip, into another pane's, or to the side of the editor for a new pane.
+// Dragging a tab: along its strip, into another pane's, or to an edge of a pane for a new one there.
 // The pointer is matched against a `DropMap` while it moves, and a message (so a frame) is sent only
 // when the place it would land in changes.
 
@@ -14,8 +14,8 @@ const DRAG_SLOP: f32 = 6.0
     Into(u64, u64)
     /// At the end of a pane's tabs.
     Pane(u64)
-    /// In a new pane, in front of the pane at this place.
-    Side(u64)
+    /// In a new pane at an edge of this one.
+    Side(u64, Edge)
 }
 
 /// The pressed tab: its pane and place in the strip, the document shown before the press, and the
@@ -33,14 +33,14 @@ const DRAG_SLOP: f32 = 6.0
 @derive(Copy) pub struct DropMap {
     grab: TabGrab = TabGrab {}
     drop: Drop = .Nowhere
-    side: f32 = 0.0
-    tall: f32 = 0.0
-    /// Panes on screen, and the width of one.
+    /// The editor and the panes in it.
+    all: PaneBox = PaneBox {}
+    grid: Grid = Grid {}
     n: u64 = 1
-    pw: f32 = 1.0
+    boxes: [PaneBox; 6] = [PaneBox {}; 6]
     /// The tab is alone in its pane, which goes away when it leaves.
     sole: bool = false
-    bars: [Strip; 3] = [Strip {}; 3]
+    bars: [Strip; 6] = [Strip {}; 6]
 }
 
 fn grab_tab(mut s: State, pane: u64, tab: u64, back: u64, x: f32, y: f32) {
@@ -58,12 +58,12 @@ fn drop_map(s: State) -> DropMap {
     if !s.grab.on { return m }
     m.grab = s.grab
     m.drop = s.drop
-    m.side = side_w(s)
-    m.tall = body_h(s)
-    m.n = pane_count(s)
-    m.pw = pane_w(s)
+    m.all = split_box(s)
+    m.grid = grid_of(s)
+    m.n = std.num.min(pane_count(s), MAX_PANES)
+    m.boxes = pane_boxes(s)
     m.sole = s.grab.pane < s.panes.len() && s.panes[s.grab.pane].tabs.len() == 1u64
-    for p in 0..std.num.min(m.n, MAX_PANES) { m.bars[p] = bar(s, p) }
+    for p in 0..m.n { m.bars[p] = bar(s, p) }
     m
 }
 
@@ -81,35 +81,45 @@ fn drop_in_strip(m: DropMap, p: u64, x: f32) -> Drop {
 /// Where the held tab would land with the pointer at `(x, y)` of the window.
 fn drop_at(m: DropMap, x: f32, y: f32) -> Drop {
     if std.f32.abs(x - m.grab.x) < DRAG_SLOP && std.f32.abs(y - m.grab.y) < DRAG_SLOP { return .Nowhere }
-    let step = m.pw + 1.0
-    let p = std.num.min((std.f32.max(x - m.side, 0.0) / step).to_u64(), m.n - 1u64)
+    let p = pane_at(m.boxes, m.n, x, y)
+    let b = m.boxes[p]
     if y < TAB_H { return drop_in_strip(m, p, x) }
-    if x < m.side || y >= TAB_H + m.tall { return .Nowhere }
-    let px = x - m.side - p.to_f32() * step
-    // The outer thirds of a pane open a new one beside it.
-    if m.n < MAX_PANES || m.sole {
-        let at = if px < m.pw / 3.0 { p } else if px > m.pw * 2.0 / 3.0 { p + 1u64 } else { NONE }
-        let stays = m.n > 1u64 && m.sole && (at == m.grab.pane || at == m.grab.pane + 1u64)
-        if at != NONE && !stays { return .Side(at) }
+    if x < m.all.x || y >= m.all.y + m.all.h { return .Nowhere }
+    if y < b.y + TAB_H { return drop_in_strip(m, p, x) }
+    // The outer thirds of a pane open a new one there: at the edge that is nearest.
+    let fx = (x - b.x) / std.f32.max(b.w, 1.0)
+    let fy = (y - b.y - TAB_H) / std.f32.max(b.h - TAB_H, 1.0)
+    let near = std.f32.min(std.f32.min(fx, 1.0 - fx), std.f32.min(fy, 1.0 - fy))
+    if near < 1.0 / 3.0 && (m.n < MAX_PANES || m.sole) {
+        let edge: Edge = if near == fx { .Left } else if near == 1.0 - fx { .Right } else if near == fy { .Up } else { .Down }
+        let to = grid_drop(m.grid, if m.sole { m.grab.pane } else { NONE }, p, edge)
+        let stays = m.sole && to.at == m.grab.pane && grid_alike(to.grid, m.grid)
+        if !stays && grid_fits(to.grid, m.all) { return .Side(p, edge) }
     }
     if m.n <= 1u64 || p == m.grab.pane { .Nowhere } else { .Pane(p) }
 }
 
-/// The part of the editor a dropped tab would fill, as left edge and width; no width for none.
-fn drop_span(s: State) -> [f32; 2] {
-    if !s.grab.on { return [0.0, 0.0] }
-    if s.drop is .Pane(p) { return [side_w(s) + p.to_f32() * (pane_w(s) + 1.0), pane_w(s)] }
-    if s.drop is .Side(at) {
+/// The part of the window a dropped tab would fill; no width for none.
+fn drop_span(s: State) -> PaneBox {
+    let b = PaneBox {}
+    if !s.grab.on { return b }
+    if s.drop is .Pane(p) {
+        b = pane_box(s, p)
+        b.y += TAB_H
+        b.h -= TAB_H
+    } else if s.drop is .Side(q, edge) {
         // Where the new pane will be, once a pane left empty is gone.
         let g = s.grab.pane
         let gone = s.panes.len() > 1u64 && g < s.panes.len() && s.panes[g].tabs.len() == 1u64
-        let n = pane_count(s) + (if gone { 0u64 } else { 1u64 })
-        let to = if gone && at > g { at - 1u64 } else { at }
-        // The minimap makes way for a split.
-        let w = (std.f32.max(s.w - side_w(s), 160.0) - (n - 1u64).to_f32()) / n.to_f32()
-        return [side_w(s) + to.to_f32() * (w + 1.0), w]
+        let to = grid_drop(grid_of(s), if gone { g } else { NONE }, q, edge)
+        if to.at >= MAX_PANES { return b }
+        b = grid_boxes(to.grid, split_box(s))[to.at]
+        // The bar at the top of the window stays clear.
+        let y = std.f32.max(b.y, TAB_H)
+        b.h -= y - b.y
+        b.y = y
     }
-    [0.0, 0.0]
+    b
 }
 
 /// Where the insertion mark goes in the strip `st` of pane `p`; negative for none.
@@ -219,7 +229,8 @@ fn drop_from_top(mut s: State, g: TabGrab, d: Drop) {
         s.overwrite = 0u64
         return
     }
-    if d is .Side(at) {
+    if d is .Side(_, edge) {
+        let to = grid_split(grid_row(1u64), 0u64, edge)
         let rest: Vec<u64> = []
         let active: u64 = 0
         let k: u64 = 0
@@ -235,15 +246,15 @@ fn drop_from_top(mut s: State, g: TabGrab, d: Drop) {
         let o = rest[active]
         let old = Pane { tabs: move rest, active, top: s.docs[o].top, left: s.docs[o].left }
         let new = Pane { tabs: [t], active: 0u64, top: s.docs[t].top, left: s.docs[t].left }
-        if at == 0u64 {
+        if to.at == 0u64 {
             s.panes.push(move new)
             s.panes.push(move old)
-            s.pane = 0u64
         } else {
             s.panes.push(move old)
             s.panes.push(move new)
-            s.pane = 1u64
         }
+        s.grid = to.grid
+        s.pane = to.at
         s.cur = t
         order_docs(mut s)
     }
@@ -255,16 +266,21 @@ fn drop_from_pane(mut s: State, g: TabGrab, d: Drop) {
     let doc = s.panes[src].tabs[g.tab]
     let dst = src
     let at: u64 = 0
+    let grid = grid_of(s)
     match d {
-        .Nowhere | .Side(_) => {}
+        .Nowhere => {}
+        .Side(q, _) => dst = q
         .Into(q, k) => { dst = q; at = k }
         .Pane(q) => { dst = q; at = NONE }
     }
     if dst >= s.panes.len() { return }
-    if d is .Side(k) {
+    if d is .Side(q, edge) {
+        if s.panes.len() >= MAX_PANES && s.panes[src].tabs.len() > 1u64 { return }
+        let to = grid_split(grid, q, edge)
+        grid = to.grid
         take_from_pane(mut s, src, g.tab, g.back)
         s.panes.push(Pane { tabs: [doc], active: 0u64 })
-        dst = std.num.min(k, s.panes.len() - 1u64)
+        dst = to.at
         let j = s.panes.len() - 1u64
         while j > dst { s.panes.swap(j, j - 1u64); j -= 1u64 }
         if src >= dst { src += 1u64 }
@@ -289,10 +305,12 @@ fn drop_from_pane(mut s: State, g: TabGrab, d: Drop) {
         let j = src
         while j + 1u64 < s.panes.len() { s.panes.swap(j, j + 1u64); j += 1u64 }
         s.panes.truncate(j)
+        grid = grid_remove(grid, src)
         if dst > src { dst -= 1u64 }
     }
+    s.grid = grid
     s.pane = dst
     s.cur = doc
     order_docs(mut s)
-    if s.panes.len() == 1u64 { s.panes.clear(); s.pane = 0u64 }
+    if s.panes.len() == 1u64 { unsplit(mut s) }
 }

@@ -5,7 +5,7 @@ test "split panes have independent tab lists, switch focus, and close cleanly" {
     show_doc(mut s, "a.blood", copy_str("alpha\n"))
     show_doc(mut s, "b.blood", copy_str("beta\n"))
     assert(pane_count(s) == 1u64)
-    split_pane(mut s)
+    split_pane(mut s, false)
     assert(pane_count(s) == 2u64)
     assert(s.pane == 1u64)
     // Pane 0 and Pane 1 hold distinct files in their own tab lists.
@@ -17,15 +17,146 @@ test "split panes have independent tab lists, switch focus, and close cleanly" {
     assert(s.panes[1u64].tabs.len() == 2u64 && s.panes[0u64].tabs.len() == 1u64)
     select_pane_tab(mut s, 0u64, 0u64)
     assert(s.pane == 0u64)
-    split_pane(mut s)
-    assert(pane_count(s) == 3u64)
-    // Capped at 3 panes.
-    split_pane(mut s)
-    assert(pane_count(s) == 3u64)
+    split_pane(mut s, true)
+    assert(pane_count(s) == 3u64 && grid_text(grid_of(s)) == "([pp)p)" && s.pane == 1u64)
     close_pane(mut s)
-    assert(pane_count(s) == 2u64)
+    assert(pane_count(s) == 2u64 && grid_text(grid_of(s)) == "(pp)")
     close_pane(mut s)
     assert(pane_count(s) == 1u64)
+}
+
+test "panes are split until there is no room, or as many as there may be" {
+    let s = new_state()
+    show_doc(mut s, "a.js", "one\n")
+    update(mut s, .Window(2400.0, 1400.0))
+    for _ in 0..MAX_PANES + 2u64 { split_pane(mut s, s.panes.len() % 2u64 == 1u64) }
+    assert pane_count(s) == MAX_PANES && s.note == "maximum 6 split panes"
+    let small = new_state()
+    show_doc(mut small, "a.js", "one\n")
+    update(mut small, .Window(700.0, 300.0))
+    for _ in 0..5u64 { split_pane(mut small, true) }
+    assert pane_count(small) == 2u64 && small.note == "no room for another pane"
+}
+
+test "the window keys of vim split and move both ways" {
+    let s = new_state()
+    show_doc(mut s, "a.js", "one\n")
+    update(mut s, .Window(1200.0, 760.0))
+    vim_window_cmd(mut s, 'v')
+    vim_window_cmd(mut s, 's')
+    assert grid_text(grid_of(s)) == "(p[pp))" && s.pane == 2u64
+    vim_window_cmd(mut s, 'k')
+    assert s.pane == 1u64
+    vim_window_cmd(mut s, 'h')
+    assert s.pane == 0u64
+    vim_window_cmd(mut s, 'j')
+    assert s.pane == 0u64
+    vim_window_cmd(mut s, 'l')
+    assert s.pane != 0u64
+    update(mut s, .SeamDown(2u64, 0.0, 1u32))
+    update(mut s, .SeamMove(500.0))
+    update(mut s, .Release)
+    assert pane_box(s, 0u64).w == 500.0 - side_w(s)
+    vim_window_cmd(mut s, '=')
+    assert grid_text(grid_of(s)) == "(p[pp))"
+    // Ctrl+Alt+\ is the same as `s`.
+    focus_pane(mut s, 0u64)
+    update(mut s, .Key(.Char { ch: 92u32 }, ui.Mods { cmd: true, opt: true }))
+    assert grid_text(grid_of(s)) == "([pp)[pp))"
+}
+
+/// Lines that wrap onto several rows, and the last ones too.
+fn wrapped_doc() -> State {
+    let s = new_state()
+    let text = ""
+    for k in 0..300u64 {
+        text.push("line ${k}")
+        if k % 3u64 == 0u64 || k > 290u64 { for _ in 0..60u64 { text.push(" and more words") } }
+        if k < 299u64 { text.push("\n") }
+    }
+    show_doc(mut s, "a.txt", move text)
+    s.wrap = true
+    update(mut s, .Window(1200.0, 760.0))
+    s
+}
+
+/// Whether one line more at the top would not have fit.
+fn filled(s: State) -> bool {
+    let l = (s.docs[s.cur].top / line_h(s)).to_u64()
+    l == 0u64 || left_below(s) + line_rows(s, l - 1u64, s.docs[s.cur].text.len()).to_f32() * line_h(s) > code_h(s)
+}
+
+/// Rows from the line at the top to the end of the document, less what is cut off above.
+fn left_below(s: State) -> f32 {
+    let n = s.cur
+    let lh = line_h(s)
+    let top = s.docs[n].top
+    let l = (top / lh).to_u64()
+    let h = l.to_f32() * lh - top
+    for k in l..s.docs[n].lines.len() { h += line_rows(s, k, s.docs[n].text.len()).to_f32() * lh }
+    h
+}
+
+test "the wheel, the minimap and the scroll bar reach the end of wrapped text" {
+    let s = wrapped_doc()
+    for _ in 0..400u64 { update(mut s, .Wheel(200.0)) }
+    let end = s.docs[0u64].top
+    assert end == max_top(s) && left_below(s) <= code_h(s) + 0.1 && filled(s)
+    // The minimap's box, pulled as far as it goes, and back.
+    scroll_to(mut s, 0.0)
+    update(mut s, .MapDown(5.0, 0u64))
+    update(mut s, .MapDrag(code_h(s)))
+    assert s.docs[0u64].top == end
+    update(mut s, .Release)
+    s.map = false
+    scroll_to(mut s, 0.0)
+    update(mut s, .BarDown(0u64, 2.0))
+    update(mut s, .BarDrag(code_h(s) + 50.0))
+    assert s.docs[0u64].top == max_top(s) && left_below(s) <= code_h(s) + 0.1
+    update(mut s, .Release)
+    // The caret at the very end asks for no more than that.
+    s.map = true
+    let last = s.docs[0u64].text.len()
+    s.docs[0u64].caret = last
+    s.docs[0u64].anchor = last
+    reveal(mut s)
+    assert s.docs[0u64].top == end
+    // In panes of other sizes too, the one in front and the one behind.
+    split_pane(mut s, true)
+    split_pane(mut s, false)
+    for _ in 0..400u64 { for p in 0..3u64 { update(mut s, .PaneWheel(p, 300.0)) } }
+    for p in 0..3u64 {
+        focus_pane(mut s, p)
+        // A last line taller than its pane is shown from its start.
+        let n = s.docs[0u64].lines.len()
+        let whole = line_rows(s, n - 1u64, last).to_f32() * line_h(s)
+        if whole > code_h(s) { assert s.docs[0u64].top == (n - 1u64).to_f32() * line_h(s); continue }
+        assert left_below(s) <= code_h(s) + 0.1 && filled(s)
+    }
+}
+
+test "a pane that grows at the end of its text shows no more space below it" {
+    let s = wrapped_doc()
+    split_pane(mut s, false)
+    split_pane(mut s, true)
+    for _ in 0..400u64 { for p in 0..3u64 { update(mut s, .PaneWheel(p, 300.0)) } }
+    update(mut s, .Window(1900.0, 1400.0))
+    for p in 0..3u64 {
+        focus_pane(mut s, p)
+        assert s.docs[0u64].top == max_top(s) && filled(s)
+    }
+}
+
+test "wrapped text that fits does not scroll, and one endless line shows its start" {
+    let s = new_state()
+    show_doc(mut s, "a.txt", "one\ntwo\n")
+    s.wrap = true
+    update(mut s, .Window(1200.0, 760.0))
+    assert max_top(s) == 0.0
+    let long = "first\n"
+    for _ in 0..40000u64 { long.push("word ") }
+    show_doc(mut s, "b.txt", move long)
+    assert max_top(s) == line_h(s)
 }
 
 test "reopen closed tab, preview tab reuse, join lines, and select all occurrences" {

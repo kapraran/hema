@@ -245,7 +245,7 @@ fn open_diff_as(mut s: State, title: str, path: str, name_a: str, left_txt: str,
 /// Scroll diff tab `k` to its first change, a few rows down from the top.
 fn show_first_hunk(mut s: State, k: u64) {
     let at = if s.docs[k].diff_hunks.is_empty() { 0u64 } else { s.docs[k].diff_hunks[0u64] }
-    s.docs[k].top = if at > 6u64 { std.f32.min((at - 3u64).to_f32() * line_h(s), doc_max_top(s, k)) } else { 0.0 }
+    s.docs[k].top = if at > 6u64 { std.f32.min((at - 3u64).to_f32() * line_h(s), doc_max_top(s, k, pane_w(s), code_h(s))) } else { 0.0 }
     s.docs[k].left = 0u64
 }
 

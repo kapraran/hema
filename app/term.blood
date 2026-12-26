@@ -97,15 +97,15 @@ fn drop_term(mut s: State, id: u64) {
 
 /// Give the terminals on screen the size of the pane they are in.
 fn fit_terms(mut s: State) {
-    // While the sidebar is being resized the shells would redraw at every step.
-    if s.terms.is_empty() || s.side_sizing { return }
-    let rows = std.num.max((std.f32.max(code_h(s) - TERM_PAD, 0.0) / term_h(s)).to_u64(), 2u64)
-    for p in 0..pane_count(s) {
+    // While the sidebar or a pane is being resized the shells would redraw at every step.
+    if s.terms.is_empty() || s.side_sizing || s.seam != 0u64 { return }
+    let boxes = pane_boxes(s)
+    for p in 0..std.num.min(pane_count(s), MAX_PANES) {
         let t = term_at(s, pane_doc(s, p))
         if t == NONE { continue }
         // The mono face's width, a hair over: only drawing can measure it.
-        let cols = (std.f32.max(pane_w(s) - TERM_PAD * 2.0, 0.0) / (s.size * 0.5862)).to_u64()
-        s.terms[t].rows = rows
+        let cols = (std.f32.max(boxes[p].w - TERM_PAD * 2.0, 0.0) / (s.size * 0.5862)).to_u64()
+        s.terms[t].rows = std.num.max((std.f32.max(text_h(boxes[p]) - TERM_PAD, 0.0) / term_h(s)).to_u64(), 2u64)
         s.terms[t].cols = std.num.max(cols, 8u64)
     }
 }
@@ -121,8 +121,8 @@ fn editor_chord(key: ui.KeyIn, mods: ui.Mods) -> bool {
         .Char { ch } => {
             let c = if ch >= 65u32 && ch <= 90u32 { ch + 32u32 } else { ch }
             if mods.shift { return true }
-            // ` 0-3 = + - \ b n o p q v w
-            c == 96u32 || (c >= 48u32 && c <= 51u32) || c == 61u32 || c == 43u32 || c == 45u32 || c == 92u32
+            // ` 0-6 = + - \ b n o p q v w
+            c == 96u32 || (c >= 48u32 && c <= 54u32) || c == 61u32 || c == 43u32 || c == 45u32 || c == 92u32
                 || c == 98u32 || (c >= 110u32 && c <= 113u32) || c == 118u32 || c == 119u32
         }
         _ => false

@@ -166,7 +166,7 @@ fn table_rows(d: Doc) -> u64 {
     if n > 0u64 { n - 1u64 } else { 0u64 }
 }
 
-fn paint_table_view(mut v: ui.View<Msg>, s: State, n: u64, top: f32, view_left: u64, wide: f32, cw: f32) {
+fn paint_table_view(mut v: ui.View<Msg>, s: State, n: u64, top: f32, view_left: u64, wide: f32, tall: f32, cw: f32) {
     let th = theme(s.theme)
     let lh = line_h(s)
     let nlines = s.docs[n].lines.len()
@@ -174,7 +174,7 @@ fn paint_table_view(mut v: ui.View<Msg>, s: State, n: u64, top: f32, view_left: 
     let delim = csv_delim(s.docs[n])
     // Line 0 is the pinned header, so the rows start at line 1.
     let first = (top / lh).to_u64() + 1u64
-    let count = page(s) + 1u64
+    let count = rows_in(s, tall) + 1u64
     let widths: [u64; 16] = [4u64; 16]
     let max_cols: u64 = 1u64
     // Measure column widths strictly from the header row + visible rows.
@@ -209,7 +209,6 @@ fn paint_table_view(mut v: ui.View<Msg>, s: State, n: u64, top: f32, view_left: 
     // Visible data rows. The stripes belong to the lines, so they don't flicker while scrolling.
     let y = head + (first - 1u64).to_f32() * lh - top
     let l = first
-    let tall = code_h(s)
     while l < nlines && y < tall {
         let striped = l % 2u64 == 0u64
         if striped { fill(mut v, 0.0, y, wide, lh, ink(hovered(th))) }
@@ -259,22 +258,22 @@ fn paint_table_view(mut v: ui.View<Msg>, s: State, n: u64, top: f32, view_left: 
     }
     fill(mut v, 0.0, 0.0, gut, lh + 3.0, ink(raised(th)))
     fill(mut v, gut - 1.0, 0.0, 1.0, lh + 3.0, ink(seam(th)))
-    if has_bar(s, n) {
-        let at = bar_thumb(s, n, top)
+    if has_bar(s, n, wide, tall) {
+        let at = bar_thumb(s, n, top, wide, tall)
         round_fill(mut v, wide - 7.0, at[0u64], 4.0, at[1u64], 2.0, ink(edge(th)))
     }
 }
 
 // ---- Virtualized Hex peek viewer --------------------------------------------
 
-fn paint_hex_view(mut v: ui.View<Msg>, s: State, n: u64, top: f32, wide: f32, cw: f32) {
+fn paint_hex_view(mut v: ui.View<Msg>, s: State, n: u64, top: f32, wide: f32, tall: f32, cw: f32) {
     let th = theme(s.theme)
     let lh = line_h(s)
     let font = ui.Font.sized(s.size, ui.FACE_MONO)
     let data_len = s.docs[n].hex_bytes.len()
     let rows = hex_row_count(data_len)
     let first = (top / lh).to_u64()
-    let count = page(s) + 2u64
+    let count = rows_in(s, tall) + 2u64
     let pad_x: f32 = 16.0
     let hex_x = pad_x + 10.0 * cw
     let ascii_x = hex_x + (HEX_COLS * 3u64 + 2u64).to_f32() * cw
@@ -299,8 +298,8 @@ fn paint_hex_view(mut v: ui.View<Msg>, s: State, n: u64, top: f32, wide: f32, cw
         y += lh
         r += 1u64
     }
-    if has_bar(s, n) {
-        let at = bar_thumb(s, n, top)
+    if has_bar(s, n, wide, tall) {
+        let at = bar_thumb(s, n, top, wide, tall)
         round_fill(mut v, wide - 7.0, at[0u64], 4.0, at[1u64], 2.0, ink(edge(th)))
     }
 }

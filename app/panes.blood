@@ -1,9 +1,7 @@
 namespace hema
 
-// Split panes (2-3 side-by-side columns), each with its own tabs, over it in the bar, and scroll state.
+// Split panes, each with its own tabs over it and its own scroll place. `app/grid` arranges them.
 // When `s.panes` is empty, the editor is in single-pane mode using `s.cur` and every tab.
-
-const MAX_PANES: u64 = 3
 
 pub struct Pane {
     pub tabs: Vec<u64> = []
@@ -17,6 +15,11 @@ pub struct Pane {
 
 fn pane_count(s: State) -> u64 {
     if s.panes.is_empty() { 1u64 } else { s.panes.len() }
+}
+
+/// How the panes are arranged. Side by side when nothing says otherwise.
+fn grid_of(s: State) -> Grid {
+    if s.panes.len() > 1u64 && grid_count(s.grid) == s.panes.len() { s.grid } else { grid_row(s.panes.len()) }
 }
 
 /// Active document index of pane `p`.
@@ -116,10 +119,27 @@ fn turn_tabs(mut s: State, p: u64, by: Turn) {
     if top { s.tab_first = to } else { s.panes[p].first = to }
 }
 
-/// Ctrl+\: split the editor into 2 or 3 side-by-side panes, each with its own tab bar.
-fn split_pane(mut s: State) {
+/// Go to the pane across an edge of this one, if there is one.
+fn focus_beside(mut s: State, edge: Edge) {
+    let to = pane_beside(pane_boxes(s), pane_count(s), s.pane, edge)
+    if to != NONE { focus_pane(mut s, to) }
+}
+
+/// Split the pane in front: Ctrl+\ to the right, Ctrl+Alt+\ (`down`) below. Each half has its own tabs.
+fn split_pane(mut s: State, down: bool) {
     let c = s.cur
+    let edge: Edge = if down { .Down } else { .Right }
+    let to = grid_split(grid_of(s), s.pane, edge)
+    if pane_count(s) >= MAX_PANES {
+        s.note = "maximum ${MAX_PANES} split panes"
+        return
+    }
+    if !grid_fits(to.grid, split_box(s)) {
+        s.note = copy_str("no room for another pane")
+        return
+    }
     if s.panes.is_empty() {
+        s.grid = to.grid
         let p0_tabs: Vec<u64> = []
         let p1_tabs: Vec<u64> = []
         let p0_act: u64 = 0
@@ -149,31 +169,37 @@ fn split_pane(mut s: State) {
         }
         return
     }
-    if s.panes.len() >= MAX_PANES {
-        s.note = copy_str("maximum 3 split panes")
-        return
-    }
     sync_active_pane(mut s)
     let ap = s.pane
     if s.panes[ap].tabs.len() > 1u64 {
         // Move the active tab of the active pane into the new pane.
         let g = TabGrab { on: true, pane: ap, tab: s.panes[ap].active, back: c }
-        let end = s.panes.len()
-        drop_from_pane(mut s, g, .Side(end))
+        drop_from_pane(mut s, g, .Side(ap, edge))
         return
     }
     // Find a doc not yet shown in the new pane, else share current doc.
     let new_doc = if s.docs.len() > 1u64 { (c + 1u64) % s.docs.len() } else { c }
     s.panes.push(Pane { tabs: [new_doc], active: 0u64, top: s.docs[new_doc].top, left: s.docs[new_doc].left })
-    s.pane = s.panes.len() - 1u64
+    let j = s.panes.len() - 1u64
+    while j > to.at { s.panes.swap(j, j - 1u64); j -= 1u64 }
+    s.grid = to.grid
+    s.pane = to.at
     s.cur = new_doc
 }
 
-/// Close split pane `idx`, merging any unique tabs into the surviving neighbor pane.
+/// Back to one editor with every tab.
+fn unsplit(mut s: State) {
+    s.panes.clear()
+    s.pane = 0u64
+    s.grid = Grid {}
+}
+
+/// Close split pane `idx`, merging any unique tabs into the pane that takes its room.
 fn close_pane_at(mut s: State, idx: u64) {
-    if s.panes.len() <= 1u64 { s.panes.clear(); s.pane = 0u64; return }
+    if s.panes.len() <= 1u64 { unsplit(mut s); return }
     if idx >= s.panes.len() { return }
-    let neighbor = if idx > 0u64 { idx - 1u64 } else { 1u64 }
+    let g = grid_of(s)
+    let neighbor = grid_heir(g, idx)
     // Keep any tabs from the closing pane in the neighbor pane (avoiding duplicates).
     let k: u64 = 0
     while k < s.panes[idx].tabs.len() {
@@ -189,12 +215,14 @@ fn close_pane_at(mut s: State, idx: u64) {
         j += 1u64
     }
     s.panes.truncate(j)
-    if s.pane > idx || s.pane >= s.panes.len() { s.pane -= 1u64 }
+    s.grid = grid_remove(g, idx)
+    let front = if s.pane == idx { neighbor } else { s.pane }
+    s.pane = if front > idx { front - 1u64 } else { front }
     let d = pane_doc(s, s.pane)
     s.cur = d
     s.docs[d].top = s.panes[s.pane].top
     s.docs[d].left = s.panes[s.pane].left
-    if s.panes.len() == 1u64 { s.panes.clear(); s.pane = 0u64 }
+    if s.panes.len() == 1u64 { unsplit(mut s) }
 }
 
 /// Ctrl+Shift+\: close the active split pane.
@@ -267,7 +295,7 @@ fn move_tab_step(mut s: State, right: bool) {
 /// Move the active tab to the next split pane (creating one if single-pane).
 fn move_tab_to_other_pane(mut s: State) {
     if s.panes.is_empty() {
-        split_pane(mut s)
+        split_pane(mut s, false)
         return
     }
     if s.panes.len() < 2u64 { return }

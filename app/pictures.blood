@@ -29,9 +29,9 @@ struct PicBox {
 }
 
 /// The preview documents on screen, as many as there are panes.
-fn preview_docs(s: State) -> [u64; 3] {
-    let out: [u64; 3] = [NONE, NONE, NONE]
-    for p in 0..std.num.min(pane_count(s), 3u64) {
+fn preview_docs(s: State) -> [u64; 6] {
+    let out: [u64; 6] = [NONE; 6]
+    for p in 0..std.num.min(pane_count(s), MAX_PANES) {
         let d = if s.panes.is_empty() { s.cur } else { pane_doc(s, p) }
         if d < s.docs.len() && s.docs[d].view_mode == .Markdown { out[p] = d }
     }
@@ -70,11 +70,11 @@ fn look_at_shot(mut s: State, d: u64, k: u64, decode: bool) -> bool needs { std.
 /// Make the pictures near the screen ready, in every preview shown.
 fn load_pics(mut s: State) needs { std.sys.Fs } {
     let shown = preview_docs(s)
-    if shown == [NONE, NONE, NONE] { return }
+    if shown == [NONE; 6] { return }
     s.pic_tick += 1u64
     let tick = s.pic_tick
     let dark = !is_light(theme(s.theme))
-    for p in 0..3u64 {
+    for p in 0..MAX_PANES {
         let d = shown[p]
         if d == NONE { continue }
         let changed = false
@@ -115,7 +115,7 @@ fn load_pics(mut s: State) needs { std.sys.Fs } {
                 k += 1u64
             }
         }
-        if changed { settle_preview(mut s, d) }
+        if changed { settle_preview(mut s, d, pane_box(s, p)) }
     }
     trim_pics(mut s)
 }

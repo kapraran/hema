@@ -1,0 +1,137 @@
+namespace hema
+
+fn grid_of_text(t: str) -> Grid {
+    let n: u64 = 0
+    for i in 0..t.len() { if t.byte(i) == 'p' { n += 1u64 } }
+    grid_read(t, n)
+}
+
+test "splitting adds to the row or stack a pane is in, or turns it into one" {
+    let one = grid_row(1u64)
+    assert grid_text(one) == "p" && grid_text(grid_row(3u64)) == "(ppp)"
+    let right = grid_split(one, 0u64, .Right)
+    assert grid_text(right.grid) == "(pp)" && right.at == 1u64
+    let more = grid_split(right.grid, 0u64, .Right)
+    assert grid_text(more.grid) == "(ppp)" && more.at == 1u64
+    let down = grid_split(right.grid, 1u64, .Down)
+    assert grid_text(down.grid) == "(p[pp))" && down.at == 2u64
+    let up = grid_split(right.grid, 0u64, .Up)
+    assert grid_text(up.grid) == "([pp)p)" && up.at == 0u64
+    let left = grid_split(down.grid, 2u64, .Left)
+    assert grid_text(left.grid) == "(p[p(pp)))" && left.at == 2u64
+}
+
+test "a pane that goes leaves its room to what stood beside it" {
+    let g = grid_of_text("(p[p(pp)))")
+    // The stack is left with a row, which joins the row around it.
+    assert grid_text(grid_remove(g, 1u64)) == "(ppp)"
+    assert grid_text(grid_remove(g, 0u64)) == "[p(pp))"
+    assert grid_text(grid_remove(g, 3u64)) == "(p[pp))"
+    assert grid_text(grid_remove(grid_row(2u64), 0u64)) == "p"
+    assert grid_heir(g, 0u64) == 1u64 && grid_heir(g, 1u64) == 2u64 && grid_heir(g, 2u64) == 3u64 && grid_heir(g, 3u64) == 2u64
+}
+
+test "every arrangement reached by splitting and closing stays tidy and in order" {
+    let g = grid_row(1u64)
+    let seed: u64 = 7
+    let edges = [Edge.Left, Edge.Right, Edge.Up, Edge.Down]
+    for _ in 0..4000u64 {
+        seed = (seed * 1103u64 + 12345u64) % 65537u64
+        let n = grid_count(g)
+        let p = seed % n
+        let next = if n >= MAX_PANES || (n > 1u64 && seed % 3u64 == 0u64) { grid_remove(g, p) } else { grid_split(g, p, edges[seed / 7u64 % 4u64]).grid }
+        assert grid_count(next) == (if n >= MAX_PANES || (n > 1u64 && seed % 3u64 == 0u64) { n - 1u64 } else { n + 1u64 })
+        assert grid_tidy(next) == next && grid_read(grid_text(next), grid_count(next)) == next
+        // The boxes cover the area without meeting, and each is found under its own middle.
+        let count = grid_count(next)
+        let b = grid_boxes(next, PaneBox { x: 200.0, y: 0.0, w: 1903.0, h: 1111.0 })
+        for q in 0..count {
+            assert pane_at(b, count, b[q].x + b[q].w / 2.0, b[q].y + b[q].h / 2.0) == q
+            assert b[q].x + b[q].w <= 2103.0 && b[q].y + b[q].h <= 1111.0
+            for r in 0..q { assert b[q].x > b[r].x + b[r].w || b[r].x > b[q].x + b[q].w || b[q].y > b[r].y + b[r].h || b[r].y > b[q].y + b[q].h }
+        }
+        g = next
+    }
+}
+
+test "moving a lone pane ends where it was pointed at, and beside itself changes nothing" {
+    let g = grid_of_text("(ppp)")
+    let to = grid_drop(g, 0u64, 2u64, .Right)
+    assert grid_text(to.grid) == "(ppp)" && to.at == 2u64
+    let under = grid_drop(g, 0u64, 2u64, .Down)
+    assert grid_text(under.grid) == "(p[pp))" && under.at == 2u64
+    let same = grid_drop(g, 1u64, 0u64, .Right)
+    assert same.grid == g && same.at == 1u64
+    let turned = grid_drop(grid_row(2u64), 1u64, 0u64, .Up)
+    assert grid_text(turned.grid) == "[pp)" && turned.at == 0u64
+}
+
+test "the pane across an edge is the one level with the middle" {
+    let b = grid_boxes(grid_of_text("(p[pp))"), PaneBox { w: 1001.0, h: 701.0 })
+    assert b[0u64].w == 500.0 && b[1u64].x == 501.0 && b[1u64].h == 350.0 && b[2u64].y == 351.0
+    assert pane_beside(b, 3u64, 1u64, .Down) == 2u64 && pane_beside(b, 3u64, 2u64, .Up) == 1u64
+    assert pane_beside(b, 3u64, 2u64, .Left) == 0u64 && pane_beside(b, 3u64, 1u64, .Left) == 0u64
+    assert pane_beside(b, 3u64, 0u64, .Left) == NONE && pane_beside(b, 3u64, 0u64, .Down) == NONE
+    assert pane_beside(b, 3u64, 0u64, .Right) != NONE
+}
+
+test "a sized pane is halved by a split, and the others keep their size" {
+    let g = grid_of_text("(200p600p)")
+    let more = grid_split(g, 1u64, .Right).grid
+    assert grid_text(more) == "(200p300p300p)"
+    assert grid_text(grid_split(g, 0u64, .Down).grid) == "(200[pp)600p)"
+    // One that goes leaves the shares of the rest as they were to each other.
+    assert grid_text(grid_remove(more, 0u64)) == "(300p300p)"
+    // A row that joins the row around it keeps the room it had.
+    assert grid_text(grid_remove(grid_of_text("(400p600[p(100p200p)))"), 1u64)) == "(400p200p400p)"
+    // The pane left of a stack takes the stack's room.
+    assert grid_text(grid_remove(grid_of_text("(400p600[300p100p))"), 2u64)) == "(400p600p)"
+}
+
+test "pulling a line sizes only what is beside it, and never the inside out of view" {
+    let a = PaneBox { x: 200.0, y: 0.0, w: 1202.0, h: 701.0 }
+    let g = grid_of_text("(pp[pp))")
+    let b = grid_boxes(g, a)
+    let lines = grid_seams(g, b)
+    assert lines[0u64].at == 2u64 && lines[1u64].at == 3u64 && lines[2u64].at == 5u64 && lines[2u64].down && lines[3u64].at == 0u64
+    assert lines[0u64].len == 701.0 && lines[2u64].x == b[2u64].x && lines[2u64].len == b[2u64].w
+    assert seam_at(lines, lines[1u64].x + 2.0, 300.0) == 1u64 && seam_at(lines, lines[1u64].x + 9.0, 100.0) == NONE
+    let to = grid_pull(g, b, 3u64, 1000.0)
+    let c = grid_boxes(to, a)
+    assert c[0u64].w == b[0u64].w && c[1u64].x + c[1u64].w == 1000.0 && c[2u64].x == 1001.0 && c[3u64].x == 1001.0
+    assert c[2u64].h == b[2u64].h && grid_even(to, 3u64) == g
+    // Every arrangement stays inside its room after pulls to either limit, in a smaller window too.
+    let seed: u64 = 11
+    let edges = [Edge.Left, Edge.Right, Edge.Up, Edge.Down]
+    let at = grid_row(1u64)
+    let room = PaneBox { x: 200.0, y: 0.0, w: 1903.0, h: 1111.0 }
+    for _ in 0..3000u64 {
+        seed = (seed * 1103u64 + 12345u64) % 65537u64
+        let n = grid_count(at)
+        let next = if n >= MAX_PANES || (n > 1u64 && seed % 4u64 == 0u64) { grid_remove(at, seed % n) } else { grid_split(at, seed % n, edges[seed / 7u64 % 4u64]).grid }
+        let count = grid_count(next)
+        if !grid_fits(next, room) { at = grid_row(1u64); continue }
+        if count > 1u64 {
+            let boxes = grid_boxes(next, room)
+            let l = grid_seams(next, boxes)[seed / 31u64 % (count - 1u64)]
+            assert l.at != 0u64 && l.lo <= l.hi
+            next = grid_pull(next, boxes, l.at, if seed % 2u64 == 0u64 { l.lo } else { l.hi })
+        }
+        assert grid_read(grid_text(next), count) == next
+        for w in [1903.0f32, 1240.0f32] {
+            let q = grid_boxes(next, PaneBox { x: 200.0, y: 0.0, w, h: 1111.0 })
+            for p in 0..count {
+                assert q[p].w >= PANE_LEAST_W && q[p].h >= TAB_H + LINE_H
+                assert q[p].x + q[p].w <= 200.0 + w && q[p].y + q[p].h <= 1111.0
+            }
+        }
+        at = next
+    }
+}
+
+test "an arrangement that makes no sense is not read" {
+    for t in ["(p300)", "300", "(99999pp)", "(p5)p"] { assert grid_of_text(t).n == 0u64 }
+    for t in ["", "pp", "(pp", "pp)", "(p", "(px)", "()", "p)", "(pp)(pp)"] { assert grid_of_text(t).n == 0u64 }
+    assert grid_read("(pp)", 3u64).n == 0u64
+    assert grid_text(grid_read("((pp)p)", 3u64)) == "(ppp)"
+}

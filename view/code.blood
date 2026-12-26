@@ -138,46 +138,84 @@ fn paint_caret(mut v: ui.View<Msg>, s: State, n: u64, gut: f32, cw: f32, a: u64,
     fill(mut v, x, y + 1.0, 2.0, lh - 2.0, ink(th.accent))
 }
 
-fn gutter_for(s: State, n: u64) -> f32 {
-    if !s.settings.line_numbers { return if s.settings.git_gutter { 20.0 } else { 14.0 } }
-    let need = (digits(s.docs[n].lines.len()) + 3u64).to_f32() * s.size * 0.62
-    std.f32.round(std.f32.max(s.size * GUTTER / 13.0, need))
-}
-
-fn visible_rows_for(s: State, n: u64, first: u64, count: u64) -> Vec<Row> {
-    let cols = text_cols(s)
-    let out: Vec<Row> = []
-    let l = visual_to_doc_line(s.docs[n], first)
-    while l < s.docs[n].lines.len() && out.len() < count {
-        let a = s.docs[n].lines[l]
-        let b = shown_end(s.docs[n], l)
-        let from = a
-        loop {
-            let to = if s.wrap { wrap_end(s.docs[n].text, a, from, b, cols, s.docs[n].tab) } else { b }
-            out.push(Row { line: l, start: from, end: to })
-            if to >= b || out.len() >= count { break }
-            from = to
-        }
-        l = next_visible_line(s.docs[n], l + 1u64)
-    }
-    out
-}
-
 fn paint_code(mut v: ui.View<Msg>, s: State, cw: f32) {
     let n = s.cur
-    paint_code_pane(mut v, s, n, s.docs[n].top, s.docs[n].left, code_w(s), true, cw)
+    paint_code_pane(mut v, s, n, s.docs[n].top, s.docs[n].left, code_w(s), body_h(s), true, cw)
 }
 
-fn paint_code_pane(mut v: ui.View<Msg>, s: State, n: u64, top: f32, view_left: u64, wide: f32, active: bool, cw: f32) {
+/// The panes under group or pane `i` of the arrangement, each with its tabs over its text. Those at
+/// the top of the window have their tabs in its bar.
+fn paint_grid(mut v: ui.View<Msg>, s: State, g: Grid, i: u64, b: [PaneBox; 6], tops: TopMap, cw: f32) {
+    // The first and last pane in it tell how much room it has.
+    let p: u64 = 0
+    for k in 0..i { if g.at[k] == 'p' { p += 1u64 } }
+    if p >= MAX_PANES { return }
+    let q = p
+    let end = grid_end(g, i)
+    for k in i + 1u64..end { if g.at[k] == 'p' { q += 1u64 } }
     let th = theme(s.theme)
-    if s.docs[n].blank { paint_welcome(mut v, s, wide); return }
-    if s.docs[n].term != 0u64 { paint_term(mut v, s, n, wide, active, cw); return }
-    if s.docs[n].view_mode == .Diff { paint_diff_view(mut v, s, n, top, view_left, wide, cw); return }
-    if s.docs[n].view_mode == .Hex && !s.docs[n].hex_bytes.is_empty() { paint_hex_view(mut v, s, n, top, wide, cw); return }
-    if s.docs[n].unopened.len() > 0u64 { paint_unopened(mut v, s, n, wide); return }
-    if is_img_doc(s.docs[n]) { paint_image_pane(mut v, s, n, wide, code_h(s)); return }
-    if s.docs[n].view_mode == .Markdown { paint_md_preview(mut v, s, n, top, wide); return }
-    if s.docs[n].view_mode == .Table { paint_table_view(mut v, s, n, top, view_left, wide, cw); return }
+    let up = b[p].y == 0.0
+    if g.at[i] == 'p' {
+        let area = v.style(ui.Style { bg: .Some(ink(th.bg)), clip_children: true })
+        let front = p == s.pane
+        let n = if front { s.cur } else { pane_doc(s, p) }
+        let top = if front { s.docs[n].top } else { s.panes[p].top }
+        let left = if front { s.docs[n].left } else { s.panes[p].left }
+        let tall = text_h(b[p])
+        let wide = b[p].w
+        if !up {
+            let chrome = v.style(ui.Style { bg: .Some(ink(th.side)), clip_children: true })
+            let st = tops.bars[p]
+            st.x -= b[p].x
+            v.col("strip_${p}", ui.Box { w: .Fixed(wide), h: .Fixed(TAB_H), style: chrome }) { mut v =>
+                fill(mut v, 0.0, TAB_H - 1.0, wide, 1.0, ink(seam(th)))
+                paint_tabs(mut v, s, p, st, th)
+            }
+        }
+        v.col("pane_${p}", ui.Box { w: .Fixed(wide), h: .Fixed(tall), style: area }) { mut v =>
+            paint_code_pane(mut v, s, n, top, left, wide, tall, front, cw)
+        }
+        return
+    }
+    q = std.num.min(q - 1u64, MAX_PANES - 1u64)
+    let wide = b[q].x + b[q].w - b[p].x
+    let tall = b[q].y + b[q].h - b[p].y - (if up { TAB_H } else { 0.0 })
+    let divider = v.style(ui.Style { bg: .Some(ink(edge(th))) })
+    // The line under the pointer, or held.
+    let lit = v.style(ui.Style { bg: .Some(ink(faint(th))) })
+    let hot = if s.seam != 0u64 { s.seam } else if s.zone is .Seam(k, _) { k } else { NONE }
+    let down = g.at[i] == '['
+    if down {
+        v.col("stack_${i}", ui.Box { w: .Fixed(wide), h: .Fixed(tall) }) { mut v =>
+            let k = i + 1u64
+            while k + 1u64 < end {
+                if k > i + 1u64 { v.col("line_${k}", ui.Box { w: .Fixed(wide), h: .Fixed(1.0), style: if k == hot { lit } else { divider } }) { mut _v => } }
+                paint_grid(mut v, s, g, k, b, tops, cw)
+                k = grid_end(g, k)
+            }
+        }
+    } else {
+        v.row("row_${i}", ui.Box { w: .Fixed(wide), h: .Fixed(tall) }) { mut v =>
+            let k = i + 1u64
+            while k + 1u64 < end {
+                if k > i + 1u64 { v.col("line_${k}", ui.Box { w: .Fixed(1.0), h: .Fixed(tall), style: if k == hot { lit } else { divider } }) { mut _v => } }
+                paint_grid(mut v, s, g, k, b, tops, cw)
+                k = grid_end(g, k)
+            }
+        }
+    }
+}
+
+fn paint_code_pane(mut v: ui.View<Msg>, s: State, n: u64, top: f32, view_left: u64, wide: f32, tall: f32, active: bool, cw: f32) {
+    let th = theme(s.theme)
+    if s.docs[n].blank { paint_welcome(mut v, s, wide, tall); return }
+    if s.docs[n].term != 0u64 { paint_term(mut v, s, n, wide, tall, active, cw); return }
+    if s.docs[n].view_mode == .Diff { paint_diff_view(mut v, s, n, top, view_left, wide, tall, cw); return }
+    if s.docs[n].view_mode == .Hex && !s.docs[n].hex_bytes.is_empty() { paint_hex_view(mut v, s, n, top, wide, tall, cw); return }
+    if s.docs[n].unopened.len() > 0u64 { paint_unopened(mut v, s, n, wide, tall); return }
+    if is_img_doc(s.docs[n]) { paint_image_pane(mut v, s, n, wide, tall); return }
+    if s.docs[n].view_mode == .Markdown { paint_md_preview(mut v, s, n, top, wide, tall); return }
+    if s.docs[n].view_mode == .Table { paint_table_view(mut v, s, n, top, view_left, wide, tall, cw); return }
     let lh = line_h(s)
     let gut = gutter_for(s, n)
     if s.docs[n].ckpts.is_empty() {
@@ -185,7 +223,7 @@ fn paint_code_pane(mut v: ui.View<Msg>, s: State, n: u64, top: f32, view_left: u
         return
     }
     let first = (top / lh).to_u64()
-    let rows = visible_rows_for(s, n, first, page(s) + 2u64)
+    let rows = visible_rows_for(s, n, first, rows_in(s, tall) + 2u64, wide)
     let last_line = if rows.is_empty() { first } else { rows[rows.len() - 1u64].line + 1u64 }
     let cached = s.docs[n].folds.is_empty() && s.docs[n].span_lines > 0u64 && s.docs[n].span_tab == s.docs[n].tab && s.docs[n].span_lang == s.docs[n].lang && first >= s.docs[n].span_from && last_line <= s.docs[n].span_from + s.docs[n].span_lines
     let k = std.num.min(first / STRIDE, s.docs[n].ckpts.len() - 1u64)
@@ -408,8 +446,8 @@ fn paint_code_pane(mut v: ui.View<Msg>, s: State, n: u64, top: f32, view_left: u
         }
         y += lh
     }
-    if has_bar(s, n) {
-        let at = bar_thumb(s, n, top)
+    if has_bar(s, n, wide, tall) {
+        let at = bar_thumb(s, n, top, wide, tall)
         round_fill(mut v, wide - 7.0, at[0u64], 4.0, at[1u64], 2.0, ink(if active && s.bar_grab { faint(th) } else { edge(th) }))
     }
     // A thin bar along the bottom, only while something on screen runs past the edge.
@@ -420,16 +458,16 @@ fn paint_code_pane(mut v: ui.View<Msg>, s: State, n: u64, top: f32, view_left: u
             let room = wide - gut - 8.0
             let w = std.f32.max(room * fit.to_f32() / most.to_f32(), 30.0)
             let x = gut + (room - w) * view_left.to_f32() / (most - fit).to_f32()
-            round_fill(mut v, x, code_h(s) - 7.0, w, 4.0, 2.0, ink(edge(th)))
+            round_fill(mut v, x, tall - 7.0, w, 4.0, 2.0, ink(edge(th)))
         }
     }
 }
 
 /// Shown instead of an editor when nothing is open. Its rows can be clicked.
-fn paint_welcome(mut v: ui.View<Msg>, s: State, wide: f32) {
+fn paint_welcome(mut v: ui.View<Msg>, s: State, wide: f32, tall: f32) {
     let th = theme(s.theme)
     let x = std.f32.max((wide - HELLO_W) / 2.0, 16.0)
-    let y = std.f32.max(code_h(s) / 2.0 - 140.0, 16.0)
+    let y = std.f32.max(tall / 2.0 - 140.0, 16.0)
     let does = ["Open folder", "Open file", "Open recent", "Go to file", "New file", "Commands and themes"]
     for k in 0..6u64 {
         let row = y + HELLO_HEAD + k.to_f32() * HELLO_ROW
@@ -468,9 +506,9 @@ fn paint_image_pane(mut v: ui.View<Msg>, s: State, n: u64, wide: f32, tall: f32)
 }
 
 /// Shown when a file cannot be opened as text (binary, >64 MB, or unreadable).
-fn paint_unopened(mut v: ui.View<Msg>, s: State, n: u64, wide: f32) {
+fn paint_unopened(mut v: ui.View<Msg>, s: State, n: u64, wide: f32, tall: f32) {
     let th = theme(s.theme)
-    let at = unopened_place(s, wide)
+    let at = unopened_place(wide, tall)
     let x = at[0u64]
     let y = at[1u64]
     let name = base_name(s.docs[n].path)

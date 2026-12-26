@@ -109,6 +109,8 @@ const ARMED_QUIT: u64 = 18446744073709551615
     SideBar
     /// The edge that resizes the sidebar.
     SideEdge
+    /// A line that resizes the panes beside it: its place in the grid, and whether they are stacked.
+    Seam(u64, bool)
     /// The menu button.
     Title(u64)
     /// The open folder's name, and the button that hides the sidebar.
@@ -197,8 +199,8 @@ pub enum Msg {
     DragOff
     /// pane, place there
     CloseTab(u64, u64)
-    /// Press on the empty end of pane `p`'s tabs: pane, click count. Only in fullscreen: otherwise
-    /// that space drags the window, and a double click there arrives as `NewTabIn`.
+    /// Press on the empty end of pane `p`'s tabs: pane, click count. In the window's own bar only in
+    /// fullscreen: otherwise that space drags the window, and a double click arrives as `NewTabIn`.
     TabSpace(u64, u32)
     NewTabIn(u64)
     /// The window buttons have changed.
@@ -214,6 +216,10 @@ pub enum Msg {
     /// Press on the sidebar's edge (distance from the edge, click count), then drag it to a width.
     SideEdgeDown(f32, u32)
     SideSize(f32)
+    /// Press on a line between panes (its place in the grid, distance from it, click count), then drag
+    /// it to a place in the window.
+    SeamDown(u64, f32, u32)
+    SeamMove(f32)
     /// pointer y in the minimap, first line the minimap shows
     MapDown(f32, u64)
     MapDrag(f32)
@@ -477,12 +483,19 @@ pub struct State {
     now_sec: i64 = 0
     /// Open tab indices offered by the diff target picker (`Choice.DiffTab`).
     diff_cands: Vec<u64> = []
-    /// Split panes (empty = single-pane mode; 2-3 entries when split).
+    /// Split panes (empty = single-pane mode; 2 to `MAX_PANES` when split), the one in front, and how
+    /// they are arranged. Read that through `grid_of`.
     panes: Vec<Pane> = []
     pane: u64 = 0
-    /// The panes a session asks for, until `restore_panes` builds them, and the one in front.
+    grid: Grid = Grid {}
+    /// The line between panes that is held (0 for none), and how far from it the press was.
+    seam: u64 = 0
+    seam_off: f32 = 0.0
+    /// The panes a session asks for, until `restore_panes` builds them, the one in front, and how
+    /// they are arranged.
     plan: Vec<Pane> = []
     plan_at: u64 = 0
+    plan_grid: Grid = Grid {}
     /// GPU image handles queued for release on the next `perform` pass.
     retire_images: Vec<ui.ImageId> = []
     /// Pictures of a preview waiting for the decoding thread, the last name given to one, and how

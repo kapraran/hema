@@ -67,11 +67,10 @@ fn paint_diff_span_bg(mut v: ui.View<Msg>, x0: f32, cw: f32, lh: f32, left: u64,
     }
 }
 
-fn paint_diff_view(mut v: ui.View<Msg>, s: State, n: u64, top: f32, view_left: u64, wide: f32, cw: f32) {
+fn paint_diff_view(mut v: ui.View<Msg>, s: State, n: u64, top: f32, view_left: u64, wide: f32, h: f32, cw: f32) {
     let th = theme(s.theme)
     let d = s.docs[n]
     let lh = line_h(s)
-    let h = code_h(s)
     let total = d.diff_rows.len()
     let side_by_side = wide >= DIFF_SIDE_MIN
 
@@ -105,7 +104,7 @@ fn paint_diff_view(mut v: ui.View<Msg>, s: State, n: u64, top: f32, view_left: u
         if total > 0u64 {
             let start_y = std.f32.max(top - DIFF_TOP, 0.0)
             let first = (start_y / lh).to_u64()
-            let count = page(s) + 3u64
+            let count = rows_in(s, h) + 3u64
             let last = std.num.min(first + count, total)
             let y = DIFF_TOP + first.to_f32() * lh - top
             let r = first
@@ -187,7 +186,7 @@ fn paint_diff_view(mut v: ui.View<Msg>, s: State, n: u64, top: f32, view_left: u
         if total > 0u64 {
             let start_y = std.f32.max(top - DIFF_TOP, 0.0)
             let first = (start_y / lh).to_u64()
-            let last = std.num.min(first + page(s) + 3u64, total)
+            let last = std.num.min(first + rows_in(s, h) + 3u64, total)
             let y = DIFF_TOP + first.to_f32() * lh - top
             let r = first
             while r < last {

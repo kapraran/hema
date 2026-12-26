@@ -26,7 +26,7 @@ Checked against the working tree on 2026-12-26. These facts shape the design.
 | Up and Down count hidden lines, so they can land inside a fold | `step_cursor` | Vim `j`/`k` step with `next_visible_line`. |
 | Tab indexes are renumbered when tabs move or close | `order_docs`, `drop_tab` | An Insert session needs a stable document id. |
 | Any key withdraws the "press again to discard" warning | `key_press` | A second `:q` could never confirm. `:q!` is required. |
-| Splits are side by side only, three at most | `app/panes` | `:vsp` works. `:sp` says so instead of pretending. |
+| Splits nest both ways, six panes at most | `app/panes`, `app/grid` | `:vsp` and `:sp` work, and `Ctrl+W h j k l s v =`. |
 | Jump history restores line and column (done in groundwork) | `app/nav` | Reuse it for `Ctrl+O/I`. |
 
 ## Design
@@ -57,7 +57,7 @@ one check per edit, as `folds` does now.
 
 ### Which Ctrl keys Vim takes
 
-Only unshifted ones, only with Vim on, only in the text. Everything else (`Ctrl+S P Tab N H G T J Q Z / \ 1-3`, all
+Only unshifted ones, only with Vim on, only in the text. Everything else (`Ctrl+S P Tab N H G T J Q Z / \ 1-6`, all
 `Ctrl+Shift` and Alt chords) stays as it is. Terminals keep all their keys.
 
 | Mode | Vim takes | What it replaces, and the way there now |

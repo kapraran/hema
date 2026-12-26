@@ -61,7 +61,8 @@ fn show_untitled(mut s: State, n: u64) {
 const UNTITLED_REF: u64 = 1099511627776
 
 /// One line per split pane: `p`, `*` for the one in front, a tab, then its tabs: `f3` is the
-/// fourth file of the session, `u0` the first untitled tab, and `*` marks the one shown.
+/// fourth file of the session, `u0` the first untitled tab, and `*` marks the one shown. A last
+/// line, `g`, a tab and `grid_text`, says how they are arranged; without it they are side by side.
 fn panes_text(s: State) -> str {
     let out = ""
     for p in 0..s.panes.len() {
@@ -78,6 +79,7 @@ fn panes_text(s: State) -> str {
         }
         out.push("\n")
     }
+    if s.panes.len() > 1u64 { out.push("g\t${grid_text(grid_of(s))}\n") }
     out
 }
 
@@ -85,12 +87,14 @@ fn panes_text(s: State) -> str {
 fn plan_panes(mut s: State, text: str, files: Vec<u64>) {
     s.plan.clear()
     s.plan_at = 0u64
+    s.plan_grid = Grid {}
     let a: u64 = 0
-    while a < text.len() && s.plan.len() < MAX_PANES {
+    while a < text.len() {
         let end = std.bytes.find_byte(text, a, text.len(), 10u8)
         let line = copy_str(text[a..end])
         a = end + 1u64
-        if !line.starts_with("p") { continue }
+        if line.starts_with("g\t") { s.plan_grid = grid_read(line[2u64..line.len()], s.plan.len()); break }
+        if !line.starts_with("p") || s.plan.len() >= MAX_PANES { continue }
         let tabs: Vec<u64> = []
         let active: u64 = 0
         let i = std.bytes.find_byte(line, 0u64, line.len(), 9u8) + 1u64
@@ -108,7 +112,7 @@ fn plan_panes(mut s: State, text: str, files: Vec<u64>) {
             }
             i = e + 1u64
         }
-        if tabs.is_empty() { continue }
+        // One without tabs is kept, as the arrangement counts it; `restore_panes` drops it.
         if line.starts_with("p*") { s.plan_at = s.plan.len() }
         s.plan.push(Pane { tabs: move tabs, active })
     }
@@ -119,6 +123,7 @@ fn plan_panes(mut s: State, text: str, files: Vec<u64>) {
 fn restore_panes(mut s: State) {
     let panes: Vec<Pane> = []
     let front: u64 = 0
+    let grid = if s.plan_grid.n > 0u64 { s.plan_grid } else { grid_row(s.plan.len()) }
     for p in 0..s.plan.len() {
         let tabs: Vec<u64> = []
         let active: u64 = 0
@@ -129,13 +134,14 @@ fn restore_panes(mut s: State) {
             if t == s.plan[p].active { active = tabs.len() }
             tabs.push(d)
         }
-        if tabs.is_empty() { continue }
+        // Those kept so far stand before it.
+        if tabs.is_empty() { grid = grid_remove(grid, panes.len()); continue }
         if p == s.plan_at { front = panes.len() }
         panes.push(Pane { tabs: move tabs, active })
     }
     s.plan.clear()
     let split = panes.len() > 1u64
-    if split { s.panes = move panes; s.pane = front }
+    if split { s.panes = move panes; s.pane = front; s.grid = grid }
     if s.panes.is_empty() { return }
     for d in 0..s.docs.len() {
         let held = false
@@ -211,6 +217,7 @@ fn sessions_dir() -> str needs { std.sys.Env } { "${recovery_dir()}/sessions" }
         h = mix_picks(h, s.docs[k])
         k += 1u64
     }
+    if s.panes.len() > 1u64 { let g = grid_of(s); for k in 0..g.n { h = (h ^ (g.at[k].to_u64() + g.share[k].to_u64() * 256u64)) * 1099511628211u64 } }
     for p in 0..s.panes.len() {
         h = (h ^ (if p == s.pane { 11u64 } else { 12u64 })) * 1099511628211u64
         h = (h ^ s.panes[p].active) * 1099511628211u64

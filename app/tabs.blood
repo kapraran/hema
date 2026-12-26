@@ -165,6 +165,8 @@ pub fn show_doc_copy(mut s: State, path: str, move text: str, preview: bool) {
                 s.docs[p] = new_doc(path, move text)
                 s.docs[p].preview = true
                 s.cur = p
+                // Another pane may be showing this tab, scrolled to where the old file was.
+                for k in 0..s.panes.len() { if pane_doc(s, k) == p { s.panes[k].top = 0.0; s.panes[k].left = 0u64 } }
                 fit_indent(mut s.docs[p], s.settings)
                 link_copy(mut s, p)
                 return

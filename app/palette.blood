@@ -365,7 +365,8 @@ fn open_save_as(mut s: State) {
 
 /// The commands of `GIT_CMDS` in the palette, from this one on.
 const GIT_FIRST: u64 = 85
-const ACTION_COUNT: u64 = 106
+const SPLIT_DOWN: u64 = 106
+const ACTION_COUNT: u64 = 107
 
 /// Entry `i` of the command palette: editor actions, then one per color scheme.
 fn command_name(i: u64) -> str {
@@ -476,6 +477,7 @@ fn command_name(i: u64) -> str {
         102u64 => "Git: Line History"
         103u64 => "Git: Who Changed This Line"
         104u64 => "Git: File History in Side Bar"
+        SPLIT_DOWN => "View: Split Down"
         _ => "Git: Revert This Change"
     }
     copy_str(n)
@@ -550,7 +552,8 @@ fn run_command(mut s: State, k: u64) {
         53u64 => nav_forward(mut s)
         54u64 => next_git_hunk(mut s, false)
         55u64 => next_git_hunk(mut s, true)
-        56u64 => split_pane(mut s)
+        56u64 => split_pane(mut s, false)
+        SPLIT_DOWN => split_pane(mut s, true)
         57u64 => close_pane(mut s)
         58u64 => toggle_line_numbers(mut s)
         59u64 => toggle_indent_guides(mut s)

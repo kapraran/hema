@@ -43,7 +43,8 @@ fn ghost_spot(s: State, cw: f32) -> [f32; 3] {
     let end = shown_end(s.docs[n], l)
     let at = spot_of(s, end, cw)
     let x = at[0u64] - side_w(s) + GHOST_GAP.to_f32() * cw
-    let room = (std.f32.max(code_w(s) - x, 0.0) / cw).to_u64()
+    let pane = pane_box(s, s.pane)
+    let room = (std.f32.max(pane.x + pane.w - side_w(s) - x, 0.0) / cw).to_u64()
     let text = ghost_text(s, n, l, room)
     if text.len() == 0u64 { return none }
     let cols: u64 = 0

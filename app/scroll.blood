@@ -2,23 +2,51 @@ namespace hema
 
 // Scrolling, keeping the caret on screen, and zoom.
 
+// A document can be in panes of different sizes, so what depends on one takes how `wide` and `tall`
+// the room for its text is.
+
 /// Height of everything document `d` shows: its rows, and the space a viewer leaves above them.
-fn content_h(s: State, d: u64) -> f32 {
+fn content_h(s: State, d: u64, tall: f32) -> f32 {
     let lh = line_h(s)
     match s.docs[d].view_mode {
         .Source => visible_line_count(s.docs[d]).to_f32() * lh
-        .Markdown => s.docs[d].md_most + code_h(s)
+        .Markdown => s.docs[d].md_most + tall
         // The first line is the pinned header, `TABLE_RIM` taller than a row.
         .Table => visible_line_count(s.docs[d]).to_f32() * lh + TABLE_RIM
         .Hex => hex_row_count(s.docs[d].hex_bytes.len()).to_f32() * lh + HEX_TOP
-        .Term => { let t = term_at(s, d); (if t == NONE { 0u64 } else { s.terms[t].snap.scroll.scrollback_len }).to_f32() * term_h(s) + code_h(s) }
+        .Term => { let t = term_at(s, d); (if t == NONE { 0u64 } else { s.terms[t].snap.scroll.scrollback_len }).to_f32() * term_h(s) + tall }
         .Diff => s.docs[d].diff_rows.len().to_f32() * lh + DIFF_TOP
     }
 }
 
 /// How far down document `d` scrolls.
-fn doc_max_top(s: State, d: u64) -> f32 { std.f32.max(content_h(s, d) - code_h(s), 0.0) }
-fn max_top(s: State) -> f32 { doc_max_top(s, s.cur) }
+fn doc_max_top(s: State, d: u64, wide: f32, tall: f32) -> f32 {
+    if s.wrap && s.docs[d].view_mode == .Source { return wrapped_end(s, d, wide, tall) }
+    std.f32.max(content_h(s, d, tall) - tall, 0.0)
+}
+fn max_top(s: State) -> f32 { doc_max_top(s, s.cur, pane_w(s), code_h(s)) }
+
+/// The `top` that puts the last row of a word-wrapped document at the bottom. `top` counts lines,
+/// and a wrapped one takes more rows than that, so the last screenful is measured from its end.
+fn wrapped_end(s: State, d: u64, wide: f32, tall: f32) -> f32 {
+    let lh = line_h(s)
+    let cols = cols_in(s, d, wide)
+    let cap = rows_in(s, tall) + 1u64
+    let room = tall
+    let k = visible_line_count(s.docs[d])
+    while k > 0u64 {
+        let rows = rows_of(s, d, visual_to_doc_line(s.docs[d], k - 1u64), s.docs[d].text.len(), cols, cap).to_f32() * lh
+        if rows > room {
+            // One line taller than the view starts at the top of it.
+            if room == tall { return (k - 1u64).to_f32() * lh }
+            // The top cuts off less than one row, so the line before shows only if the others of it fit.
+            return k.to_f32() * lh - std.f32.max(room - rows + lh, 0.0)
+        }
+        room -= rows
+        k -= 1u64
+    }
+    0.0
+}
 
 fn scroll_to(mut s: State, y: f32) {
     let t = std.f32.min(std.f32.max(y, 0.0), max_top(s))
@@ -28,9 +56,24 @@ fn scroll_to(mut s: State, y: f32) {
     if k != NONE { let line = std.f32.round(t / term_h(s)).to_u64(); s.terms[k].ops.push(.ScrollTo(line)) }
 }
 
+/// Panes have changed size: none stays scrolled past its new end. Previews and terminals settle by
+/// themselves.
+fn hold_tops(mut s: State) {
+    let i = s.cur
+    if s.docs[i].term == 0u64 && s.docs[i].view_mode != .Markdown {
+        s.docs[i].top = std.f32.min(s.docs[i].top, max_top(s))
+    }
+    let boxes = pane_boxes(s)
+    for p in 0..s.panes.len() {
+        let d = pane_doc(s, p)
+        if p == s.pane || s.docs[d].term != 0u64 || s.docs[d].view_mode == .Markdown { continue }
+        s.panes[p].top = std.f32.min(s.panes[p].top, doc_max_top(s, d, boxes[p].w, text_h(boxes[p])))
+    }
+}
+
 /// Scroll by `dy` points on screen.
 fn scroll_by(mut s: State, dy: f32) {
-    let y = scrolled(s, s.cur, s.docs[s.cur].top, dy)
+    let y = scrolled(s, s.cur, s.docs[s.cur].top, dy, pane_w(s))
     scroll_to(mut s, y)
 }
 
@@ -39,11 +82,11 @@ fn scroll_by(mut s: State, dy: f32) {
 // measured whole: moving measures the lines passed, and the end measures the last screenful.
 
 /// Where document `d`, scrolled to `top`, is after moving `dy` points. Not held to its end.
-fn scrolled(s: State, d: u64, top: f32, dy: f32) -> f32 {
+fn scrolled(s: State, d: u64, top: f32, dy: f32, wide: f32) -> f32 {
     let n = s.docs[d].lines.len()
     if s.docs[d].view_mode != .Markdown || n == 0u64 { return top + dy }
     let lh = line_h(s)
-    let m = md_lay(s, pane_w(s))
+    let m = md_lay(s, wide)
     let at = top / lh
     let l = std.num.min(at.to_u64(), n - 1u64)
     let in_code = md_in_fence_at(s.docs[d], l)
@@ -67,11 +110,11 @@ fn scrolled(s: State, d: u64, top: f32, dy: f32) -> f32 {
 
 /// Measure where document `d`'s preview ends: the `top` that puts its last row at the bottom.
 /// Every message ends with this, so scrolling and drawing only read the result.
-fn settle_preview(mut s: State, d: u64) {
+fn settle_preview(mut s: State, d: u64, b: PaneBox) {
     if s.docs[d].view_mode != .Markdown { return }
     let lh = line_h(s)
-    let m = md_lay(s, pane_w(s))
-    let room = code_h(s)
+    let m = md_lay(s, b.w)
+    let room = text_h(b)
     let l = s.docs[d].lines.len()
     let in_code = md_in_fence_at(s.docs[d], l)
     let most: f32 = 0.0
@@ -86,23 +129,22 @@ fn settle_preview(mut s: State, d: u64) {
 }
 
 /// The scroll bar stands in where no minimap shows the place: without one, and in split panes.
-fn has_bar(s: State, d: u64) -> bool {
+fn has_bar(s: State, d: u64, wide: f32, tall: f32) -> bool {
     (!s.map || s.panes.len() > 1u64 || s.docs[d].view_mode != .Source) && !s.docs[d].blank
         && (s.docs[d].view_mode == .Hex || s.docs[d].view_mode == .Diff || s.docs[d].unopened.len() == 0u64)
-        && doc_max_top(s, d) > 0.0
+        && doc_max_top(s, d, wide, tall) > 0.0
 }
 
 /// Top and height of its thumb for document `d` scrolled to `top`.
-fn bar_thumb(s: State, d: u64, top: f32) -> [f32; 2] {
-    let h = code_h(s)
-    let most = std.f32.max(doc_max_top(s, d), 1.0)
-    let tall = std.f32.min(std.f32.max(h * h / (most + h), 28.0), h)
-    [(h - tall) * std.f32.min(top / most, 1.0), tall]
+fn bar_thumb(s: State, d: u64, top: f32, wide: f32, tall: f32) -> [f32; 2] {
+    let most = std.f32.max(doc_max_top(s, d, wide, tall), 1.0)
+    let long = std.f32.min(std.f32.max(tall * tall / (most + tall), 28.0), tall)
+    [(tall - long) * std.f32.min(top / most, 1.0), long]
 }
 
 fn grab_bar(mut s: State, y: f32) {
     let i = s.cur
-    let at = bar_thumb(s, i, s.docs[i].top)
+    let at = bar_thumb(s, i, s.docs[i].top, pane_w(s), code_h(s))
     // Off the thumb, bring its middle there first.
     if y < at[0u64] || y >= at[0u64] + at[1u64] {
         let to = (y - at[1u64] / 2.0) * max_top(s) / std.f32.max(code_h(s) - at[1u64], 1.0)
@@ -116,7 +158,7 @@ fn grab_bar(mut s: State, y: f32) {
 
 fn drag_bar(mut s: State, y: f32) {
     let i = s.cur
-    let tall = bar_thumb(s, i, s.docs[i].top)[1u64]
+    let tall = bar_thumb(s, i, s.docs[i].top, pane_w(s), code_h(s))[1u64]
     let to = s.grab_top + (y - s.grab_y) * max_top(s) / std.f32.max(code_h(s) - tall, 1.0)
     scroll_to(mut s, to)
 }
@@ -158,11 +200,12 @@ fn reveal_wrapped(mut s: State) {
         used += line_rows(s, visual_to_doc_line(s.docs[n], k), s.docs[n].text.len())
         k += 1u64
     }
-    while used >= room && first < at {
+    while used > room && first < at {
         used -= line_rows(s, visual_to_doc_line(s.docs[n], first), s.docs[n].text.len())
         first += 1u64
     }
-    let top = first.to_f32() * lh
+    // No further than the wheel goes: everything to the end is on screen there.
+    let top = std.f32.min(first.to_f32() * lh, max_top(s))
     if top > s.docs[n].top { s.docs[n].top = top }
 }
 
@@ -178,6 +221,8 @@ fn jump(mut s: State, l: u64) {
     let vl = doc_to_visual_line(s.docs[i], target)
     let y = vl.to_f32() * line_h(s) - code_h(s) / 2.0
     scroll_to(mut s, y)
+    // Wrapped lines above it can take more than the half.
+    if s.wrap { reveal(mut s) }
 }
 
 fn scroll_sideways(mut s: State, by: f32) {

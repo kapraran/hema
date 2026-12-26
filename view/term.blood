@@ -39,7 +39,7 @@ fn term_cluster(text: str, at: u64) -> [u64; 2] {
     [std.num.max(c.end, at + 1u64), std.num.max(c.width, 1u64)]
 }
 
-fn paint_term(mut v: ui.View<Msg>, s: State, n: u64, wide: f32, active: bool, cw: f32) {
+fn paint_term(mut v: ui.View<Msg>, s: State, n: u64, wide: f32, tall: f32, active: bool, cw: f32) {
     let t = term_at(s, n)
     if t == NONE { return }
     let th = theme(s.theme)
@@ -108,8 +108,8 @@ fn paint_term(mut v: ui.View<Msg>, s: State, n: u64, wide: f32, active: bool, cw
             else { fill(mut v, x, y, 2.0, lh, ink(th.accent)) }
         }
     }
-    if has_bar(s, n) {
-        let at = bar_thumb(s, n, s.docs[n].top)
+    if has_bar(s, n, wide, tall) {
+        let at = bar_thumb(s, n, s.docs[n].top, wide, tall)
         round_fill(mut v, wide - 7.0, at[0u64], 4.0, at[1u64], 2.0, ink(if active && s.bar_grab { faint(th) } else { edge(th) }))
     }
 }

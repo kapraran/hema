@@ -1029,10 +1029,14 @@ fn vim_tab_step(mut s: State, forward: bool) {
 
 fn vim_window_cmd(mut s: State, key: u8) {
     match key {
-        'h' => { if s.panes.len() > 1u64 && s.pane > 0u64 { focus_pane(mut s, s.pane - 1u64) } }
-        'l' => { if s.panes.len() > 1u64 && s.pane + 1u64 < s.panes.len() { focus_pane(mut s, s.pane + 1u64) } }
+        'h' => focus_beside(mut s, .Left)
+        'l' => focus_beside(mut s, .Right)
+        'k' => focus_beside(mut s, .Up)
+        'j' => focus_beside(mut s, .Down)
         'w' => { if s.panes.len() > 1u64 { focus_pane(mut s, (s.pane + 1u64) % s.panes.len()) } }
-        'v' => split_pane(mut s)
+        'v' => split_pane(mut s, false)
+        's' => split_pane(mut s, true)
+        '=' => { if s.panes.len() > 1u64 { s.grid = grid_of(s); s.grid.share = [0u16; 24]; unsettle_tabs(mut s) } }
         'c' => { if s.panes.len() > 1u64 { close_pane(mut s) } else { vim_close_checked(mut s) } }
         _ => {}
     }
@@ -1322,8 +1326,8 @@ fn vim_exec_ex(mut s: State, raw: str) {
         "wq" | "x" => vim_save_and_close(mut s)
         "qa" => request_quit(mut s)
         "noh" | "nohlsearch" => s.vim.lit = false
-        "vsp" | "vsplit" => split_pane(mut s)
-        "sp" | "split" => s.note = copy_str("horizontal splits are not supported (use :vsp)")
+        "vsp" | "vsplit" => split_pane(mut s, false)
+        "sp" | "split" => split_pane(mut s, true)
         "e" | "edit" => {
             if arg.len() > 0u64 {
                 s.open_next = arg

@@ -110,18 +110,119 @@ test "tabs are dragged between panes to a place in the strip, and into a third p
     // Between the two: the inner side of the first pane.
     drag_tab(mut s, across(s, 1u64, 0.0) + 10.0, 20.0, across(s, 0u64, 0.9), 400.0)
     assert layout_of(s) == "bd*|>c*|a*"
-    // With three panes a tab that has company only moves; a lone one takes its pane along.
     drag_tab(mut s, across(s, 0u64, 0.0) + 10.0, 20.0, across(s, 2u64, 0.9), 400.0)
-    assert layout_of(s) == "d*|c*|>ab*"
-    drag_tab(mut s, across(s, 0u64, 0.0) + 10.0, 20.0, across(s, 2u64, 0.9), 400.0)
-    assert layout_of(s) == "c*|ab*|>d*"
+    assert layout_of(s) == "d*|c*|a*|>b*"
+    // A lone tab takes its pane along.
+    drag_tab(mut s, across(s, 0u64, 0.0) + 10.0, 20.0, across(s, 3u64, 0.9), 400.0)
+    assert layout_of(s) == "c*|a*|b*|>d*"
+}
+
+/// The middle of the strip of pane `p`'s first tab, and a point in its text.
+fn first_tab(s: State, p: u64) -> [f32; 2] { let b = pane_box(s, p); [b.x + 20.0, b.y + 20.0] }
+fn inside(s: State, p: u64, x: f32, y: f32) -> [f32; 2] { let b = pane_box(s, p); [b.x + b.w * x, b.y + TAB_H + (b.h - TAB_H) * y] }
+fn drag_to(mut s: State, a: [f32; 2], b: [f32; 2]) { drag_tab(mut s, a[0u64], a[1u64], b[0u64], b[1u64]) }
+
+test "a tab dragged to the bottom or top of a pane opens one there, with its own strip" {
+    let s = four_tabs()
+    let a = first_tab(s, 0u64)
+    drag_to(mut s, a, inside(s, 0u64, 0.5, 0.9))
+    assert layout_of(s) == "bcd*|>a*" && grid_text(grid_of(s)) == "[pp)"
+    let low = pane_box(s, 1u64)
+    assert low.y > 300.0 && bar(s, 1u64).y == low.y && low.y + low.h == TAB_H + body_h(s)
+    // From the upper pane's strip into the lower one's.
+    let b = first_tab(s, 0u64)
+    let to = first_tab(s, 1u64)
+    drag_to(mut s, b, [to[0u64] - 15.0, to[1u64]])
+    assert layout_of(s) == "cd*|>b*a"
+    // From the lower strip to the right side of the upper pane.
+    let c = first_tab(s, 1u64)
+    let side = inside(s, 0u64, 0.9, 0.5)
+    drag_to(mut s, c, side)
+    assert layout_of(s) == "cd*|>b*|a*" && grid_text(grid_of(s)) == "[(pp)p)"
+    // A lone tab moves its pane, to the top of the whole left one.
+    let d = first_tab(s, 2u64)
+    let top = inside(s, 0u64, 0.5, 0.1)
+    drag_to(mut s, d, top)
+    assert layout_of(s) == ">a*|cd*|b*" && grid_text(grid_of(s)) == "([pp)p)"
+}
+
+test "tabs in a lower pane's strip are shown, closed and right clicked there" {
+    let s = four_tabs()
+    split_pane(mut s, true)
+    let k = s.panes[1u64].tabs.len()
+    focus_pane(mut s, 0u64)
+    let w = ui.Scene.open<Msg>(4096, 1200.0, 760.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let at = first_tab(s, 1u64)
+    w.input_with(mut s, .Move { x: at[0u64], y: at[1u64] }, draw, drag_on)
+    assert s.zone == .Tab(1u64, 0u64)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    w.input_with(mut s, .Down { x: at[0u64], y: at[1u64] }, draw, drag_on)
+    w.input_with(mut s, .Up { x: at[0u64], y: at[1u64] }, draw, drag_on)
+    assert s.pane == 1u64
+    // A press in its text lands on the line that is there.
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let b = pane_box(s, 1u64)
+    w.input_with(mut s, .Down { x: b.x + gutter(s) + 2.0, y: b.y + TAB_H + LINE_H * 1.5 }, draw, drag_on)
+    w.input_with(mut s, .Up { x: b.x + gutter(s) + 2.0, y: b.y + TAB_H + LINE_H * 1.5 }, draw, drag_on)
+    assert line_of(s.docs[s.cur], s.docs[s.cur].caret) == 1u64
+    focus_pane(mut s, 0u64)
+    update(mut s, .RightClick(at[0u64], at[1u64]))
+    assert s.pane == 1u64 && s.menu == .TabTitle
+    update(mut s, .ShowMenu(.Closed))
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let end = tabs_end(bar(s, 1u64))
+    w.input_with(mut s, .Down { x: end - TAB_CLOSE + 2.0, y: at[1u64] }, draw, drag_on)
+    assert s.docs.len() == 3u64 && (k > 1u64 || s.panes.is_empty())
+}
+
+test "the line between panes is dragged within its limits, and a double click evens it" {
+    for down in [false, true] {
+        let s = four_tabs()
+        split_pane(mut s, down)
+        let w = ui.Scene.open<Msg>(4096, 1200.0, 760.0)
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+        let even = pane_boxes(s)
+        let line = if down { even[1u64].y - 1.0 } else { even[1u64].x - 1.0 }
+        let all = split_box(s)
+        let far = if down { all.y + all.h - PANE_LEAST_H - 1.0 } else { all.x + all.w - PANE_LEAST_W - 1.0 }
+        let near = if down { PANE_LEAST_H } else { all.x + PANE_LEAST_W }
+        let still: f32 = 500.0
+        w.input_with(mut s, .Move { x: if down { still } else { line - 2.0 }, y: if down { line - 2.0 } else { still } }, draw, drag_on)
+        assert s.zone is .Seam(_, d) && d == down
+        assert s.pointer == (if down { ui.PointerCursor.ResizeNS } else { ui.PointerCursor.ResizeEW })
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+        w.input_with(mut s, .Down { x: if down { still } else { line - 2.0 }, y: if down { line - 2.0 } else { still } }, draw, drag_on)
+        for to in [[line + 48.0, line + 50.0], [5000.0f32, far], [0.0f32, near], [line - 102.0, line - 100.0]] {
+            let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+            w.input_with(mut s, .Move { x: if down { still } else { to[0u64] }, y: if down { to[0u64] } else { still } }, draw, drag_on)
+            let b = pane_boxes(s)
+            assert (if down { b[0u64].y + b[0u64].h } else { b[0u64].x + b[0u64].w }) == to[1u64]
+            assert (if down { b[1u64].y } else { b[1u64].x }) == to[1u64] + 1.0
+        }
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+        w.input_with(mut s, .Up { x: still, y: still }, draw, drag_on)
+        assert s.seam == 0u64 && !s.dragging
+        // The shares hold when the window changes, and the panes still fill it.
+        update(mut s, .Window(900.0, 600.0))
+        let b = pane_boxes(s)
+        let box = split_box(s)
+        assert b[1u64].x + b[1u64].w == box.x + box.w && b[1u64].y + b[1u64].h == box.y + box.h
+        assert if down { b[0u64].h < b[1u64].h } else { b[0u64].w < b[1u64].w }
+        update(mut s, .Window(1200.0, 760.0))
+        update(mut s, .SeamDown(2u64, 0.0, 2u32))
+        let again = pane_boxes(s)
+        assert again[0u64].w == even[0u64].w && again[0u64].h == even[0u64].h && s.seam == 0u64
+    }
 }
 
 test "the only tab can be split, and letting go outside or pressing Escape leaves tabs alone" {
     let s = four_tabs()
     update(mut s, .TabPress(0u64, 1u64, 300.0, 20.0))
-    update(mut s, .TabOver(.Side(1u64)))
-    assert drop_span(s)[1u64] > 0.0
+    update(mut s, .TabOver(.Side(0u64, .Right)))
+    assert drop_span(s).w > 0.0
     update(mut s, .Key(ui.KeyIn.Escape, ui.Mods {}))
     update(mut s, .Release)
     assert layout_of(s) == "ab*cd"
@@ -143,7 +244,7 @@ test "each pane keeps its own scroll place when a tab leaves" {
     s.docs[0u64].top = 100.0
     s.docs[1u64].top = 700.0
     update(mut s, .TabPress(0u64, 1u64, 0.0, 0.0))
-    update(mut s, .TabOver(.Side(1u64)))
+    update(mut s, .TabOver(.Side(0u64, .Right)))
     update(mut s, .Release)
     assert layout_of(s) == "a*|>b*"
     assert s.panes[0u64].top == 100.0 && s.panes[1u64].top == 700.0
@@ -154,7 +255,7 @@ test "pointer moves that change nothing draw nothing" {
     update(mut s, .TabPress(0u64, 0u64, SIDE_W + 20.0, 20.0))
     let m = drop_map(s)
     let first = drop_at(m, 1000.0, 300.0)
-    assert first == .Side(1u64)
+    assert first == .Side(0u64, .Right)
     for k in 0..100u64 { assert drop_at(m, 1000.0 + k.to_f32(), 300.0 + k.to_f32()) == first }
 }
 

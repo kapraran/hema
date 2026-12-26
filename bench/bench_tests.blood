@@ -325,7 +325,7 @@ pub fn bench_open_menu(mut b: std.perf.Bencher) -> u64 {
 pub fn bench_drag_move(mut b: std.perf.Bencher) -> u64 {
     let s = busy()
     show_doc(mut s, "other.js", big_js(200u64))
-    split_pane(mut s)
+    split_pane(mut s, false)
     update(mut s, .TabPress(0u64, 0u64, SIDE_W + 20.0, 20.0))
     let m = drop_map(s)
     let acc: u64 = 0
@@ -344,7 +344,7 @@ pub fn bench_drag_frame(mut b: std.perf.Bencher) -> u64 {
     update(mut s, .TabPress(0u64, 0u64, 300.0, 20.0))
     let acc: u64 = 0
     while b.step() {
-        update(mut s, .TabOver(.Side(acc % 2u64)))
+        update(mut s, .TabOver(.Side(0u64, if acc % 2u64 == 0u64 { .Left } else { .Right })))
         w.invalidate()
         let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
         acc += 1u64

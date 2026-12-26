@@ -96,7 +96,7 @@ fn menu_items(m: Menu) -> Vec<u64> {
             3u64 => [6u64, 39u64, 40u64, 20u64, SEP, 22u64, 46u64]
             4u64 => [4u64, 5u64, 28u64, 51u64, SEP, 77u64, 78u64, SEP, 79u64, 80u64, SEP, 52u64, 53u64]
             5u64 => [101u64, 90u64, 95u64, 96u64, 97u64, SEP, 98u64, 99u64, SEP, 85u64, 100u64, 104u64, 102u64, 103u64, SEP, 54u64, 55u64, SEP, 92u64, 94u64]
-            _ => [36u64, 71u64, SEP, 0u64, 38u64, 19u64, 58u64, 59u64, SEP, 60u64, 84u64, 82u64, 83u64, 72u64, SEP, 62u64, 63u64, 64u64, SEP, 56u64, 57u64, 75u64, SEP, 16u64, 17u64, 18u64]
+            _ => [36u64, 71u64, SEP, 0u64, 38u64, 19u64, 58u64, 59u64, SEP, 60u64, 84u64, 82u64, 83u64, 72u64, SEP, 62u64, 63u64, 64u64, SEP, 56u64, SPLIT_DOWN, 57u64, 75u64, SEP, 16u64, 17u64, 18u64]
         }
         .Text => [10u64, 11u64, 12u64, SEP, 51u64, 78u64, 23u64, SEP, 33u64, 32u64]
         .TextGit => [10u64, 11u64, 12u64, SEP, 51u64, 78u64, 23u64, SEP, 102u64, 104u64, 105u64, SEP, 33u64, 32u64]
@@ -177,6 +177,7 @@ fn menu_text(id: u64) -> [str; 2] {
         54u64 => ["Next Change", "Alt+F5"]
         55u64 => ["Previous Change", "Shift+Alt+F5"]
         56u64 => ["Split Right", "Ctrl+\\"]
+        SPLIT_DOWN => ["Split Down", "Ctrl+Alt+\\"]
         57u64 => ["Close Split Pane", "Ctrl+Shift+\\"]
         58u64 => ["Line Numbers", ""]
         59u64 => ["Indent Guides", ""]

@@ -367,7 +367,7 @@ fn paint_md_rows(mut v: ui.View<Msg>, m: MdLay, d: Doc, mut put: Vec<MdPut>, x0:
     }
 }
 
-fn paint_md_preview(mut v: ui.View<Msg>, s: State, n: u64, top: f32, wide: f32) {
+fn paint_md_preview(mut v: ui.View<Msg>, s: State, n: u64, top: f32, wide: f32, view_h: f32) {
     let th = theme(s.theme)
     let lh = line_h(s)
     let m = md_lay(s, wide)
@@ -378,7 +378,6 @@ fn paint_md_preview(mut v: ui.View<Msg>, s: State, n: u64, top: f32, wide: f32) 
     let past = top / lh - l.to_f32()
     let in_code = md_in_fence_at(s.docs[n], l)
     let mono = ui.Font.sized(s.size, ui.FACE_MONO)
-    let view_h = code_h(s)
     let y: f32 = 0.0
     let first = true
     let put: Vec<MdPut> = []
@@ -419,8 +418,8 @@ fn paint_md_preview(mut v: ui.View<Msg>, s: State, n: u64, top: f32, wide: f32) 
         y += tall
         l += 1u64
     }
-    if has_bar(s, n) {
-        let at = bar_thumb(s, n, top)
+    if has_bar(s, n, wide, view_h) {
+        let at = bar_thumb(s, n, top, wide, view_h)
         round_fill(mut v, wide - 7.0, at[0u64], 4.0, at[1u64], 2.0, ink(edge(th)))
     }
     if put.is_empty() { return }

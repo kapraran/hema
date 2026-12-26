@@ -150,9 +150,9 @@ test "the scroll bar stands in for a hidden minimap" {
     for _ in 0..2000u64 { text.push("abcdefghij\n") }
     show_doc(mut s, "a.js", move text)
     update(mut s, .Window(1200.0, 760.0))
-    assert !has_bar(s, 0u64)
+    assert !has_bar(s, 0u64, pane_w(s), code_h(s))
     s.map = false
-    assert has_bar(s, 0u64)
+    assert has_bar(s, 0u64, pane_w(s), code_h(s))
     let w = ui.Scene.open<Msg>(4096, 1200.0, 760.0)
     let sh = ui.FakeShell {}
     let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
@@ -223,7 +223,7 @@ test "a double click on a split pane's empty tab bar starts the tab in that pane
     show_doc(mut s, "a.js", "one\n")
     show_doc(mut s, "b.js", "two\n")
     update(mut s, .Window(1200.0, 760.0))
-    split_pane(mut s)
+    split_pane(mut s, false)
     assert s.pane == 1u64
     double_click(mut s, side_w(s) + pane_w(s) - 20.0, 20.0)
     assert s.pane == 0u64 && s.panes[0u64].tabs.len() == 2u64 && s.panes[1u64].tabs.len() == 1u64
@@ -265,7 +265,7 @@ test "a right click in a split pane acts on that pane" {
     show_doc(mut s, "a.js", "one\ntwo\nthree\n")
     show_doc(mut s, "b.js", "four\nfive\nsix\n")
     update(mut s, .Window(1200.0, 760.0))
-    split_pane(mut s)
+    split_pane(mut s, false)
     focus_pane(mut s, 0u64)
     let step = pane_w(s) + 1.0
     let there = pane_doc(s, 1u64)
@@ -389,7 +389,7 @@ test "a click in the gutter folds, in either pane" {
     show_doc(mut s, "a.js", "function a() {\n  one\n  two\n}\n")
     show_doc(mut s, "b.js", "function b() {\n  one\n}\n")
     update(mut s, .Window(1200.0, 760.0))
-    split_pane(mut s)
+    split_pane(mut s, false)
     focus_pane(mut s, 0u64)
     let w = ui.Scene.open<Msg>(4096, 1200.0, 760.0)
     let sh = ui.FakeShell {}

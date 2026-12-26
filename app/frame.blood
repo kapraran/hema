@@ -72,10 +72,9 @@ const WM_DROPFILES: u32 = 0x233
 const WM_NCMOUSELEAVE: u32 = 0x2A2
 const WM_SYSCOMMAND: u32 = 0x112
 
-/// Names of the window's properties: "hml" and "hmr" are the free parts of the bar, two to a word
+/// Names of the window's properties: "hm0" to "hm3" are the free parts of the bar, two to a word
 /// (`pack_span`).
-const PROP_LEFT: [u16; 4] = [104u16, 109u16, 108u16, 0u16]
-const PROP_RIGHT: [u16; 4] = [104u16, 109u16, 114u16, 0u16]
+const PROP_FREE: [[u16; 4]; 4] = [[104u16, 109u16, 48u16, 0u16], [104u16, 109u16, 49u16, 0u16], [104u16, 109u16, 50u16, 0u16], [104u16, 109u16, 51u16, 0u16]]
 /// What the pointer is doing in the caption: the bits below.
 const PROP_MOUSE: [u16; 4] = [104u16, 109u16, 109u16, 0u16]
 /// Files that were dropped and not opened yet.
@@ -88,23 +87,26 @@ const MOUSE_FREE: u64 = 65536
 const MOUSE_TWICE: u64 = 131072
 const MOUSE_SPAN: u64 = 262144
 
-/// The empty stretches of the bar, in points: beside the folder's name, then after each pane's tabs.
+/// The empty stretches of the bar, in points: beside the folder's name, then after each pane's tabs,
+/// two to a word. A pane that is not at the top of the window has none.
 @derive(Copy, Eq) pub struct FreeBar {
-    left: u64 = 0
-    right: u64 = 0
+    spans: [u64; 4] = [0u64; 4]
 }
+
+/// Make `v` its `k`-th stretch.
+fn put_span(mut b: FreeBar, k: u64, v: u64) { b.spans[k / 2u64] = b.spans[k / 2u64] | (v << (k % 2u64 * 32u64)) }
 
 fn pack_span(from: f32, to: f32) -> u64 {
     if to <= from { return 0u64 }
     std.f32.max(from, 0.0).to_u64() | (std.f32.min(to, 65535.0).to_u64() << 16u64)
 }
 
-/// Which free stretch `x` is in: 0 the left one, 1 to 3 a pane's, `NONE` none.
+/// Which free stretch `x` is in: 0 the left one, from 1 on a pane's, `NONE` none.
 fn free_at(b: FreeBar, x: f32) -> u64 {
     if x < 0.0 { return NONE }
     let at = x.to_u64()
-    for k in 0..4u64 {
-        let v = (if k < 2u64 { b.left } else { b.right }) >> (k % 2u64 * 32u64)
+    for k in 0..8u64 {
+        let v = b.spans[k / 2u64] >> (k % 2u64 * 32u64)
         let from = v & 65535u64
         let to = (v >> 16u64) & 65535u64
         if at >= from && at < to { return k }
@@ -134,7 +136,9 @@ fn has_caption(window: u64) -> bool needs { Frame } { (Frame.style(window, GWL_S
 fn scale_of(window: u64) -> f32 needs { Frame } { std.f32.max(Frame.dpi(window).to_f32() / 96.0, 0.5) }
 
 fn free_bar(window: u64) -> FreeBar needs { Frame } {
-    FreeBar { left: Frame.prop(window, PROP_LEFT[..]), right: Frame.prop(window, PROP_RIGHT[..]) }
+    let b = FreeBar {}
+    for k in 0..4u64 { let key = PROP_FREE[k]; b.spans[k] = Frame.prop(window, key[..]) }
+    b
 }
 
 /// Remember `now`, and have the editor look when what it shows depends on it.
@@ -242,7 +246,8 @@ pub fn frame_proc(window: u64, msg: u32, w: u64, l: i64, id: u64, host: u64) -> 
             return 0i64
         }
         WM_NCDESTROY => {
-            for key in [PROP_LEFT, PROP_RIGHT, PROP_MOUSE, PROP_DROP] { let _ = Frame.drop_prop(window, key[..]) }
+            for key in PROP_FREE { let _ = Frame.drop_prop(window, key[..]) }
+            for key in [PROP_MOUSE, PROP_DROP] { let _ = Frame.drop_prop(window, key[..]) }
             let _ = Frame.unsubclass(window, Frame.hook(), id)
         }
         _ => {}
@@ -262,8 +267,7 @@ fn frame_window(host: u64) -> bool needs { Dwm, Frame } {
 
 /// Tell the hook which parts of the bar are free.
 fn free_window(window: u64, b: FreeBar) needs { Frame } {
-    let _ = Frame.set_prop(window, PROP_LEFT[..], b.left)
-    let _ = Frame.set_prop(window, PROP_RIGHT[..], b.right)
+    for k in 0..4u64 { let key = PROP_FREE[k]; let _ = Frame.set_prop(window, key[..], b.spans[k]) }
 }
 
 /// The window button under the pointer (0 for none), and the pane whose empty bar was double
@@ -272,7 +276,7 @@ fn frame_mouse(window: u64) -> [u64; 2] needs { Frame } {
     let m = Frame.prop(window, PROP_MOUSE[..])
     if (m & MOUSE_TWICE) == 0u64 { return [m & 255u64, NONE] }
     let _ = Frame.set_prop(window, PROP_MOUSE[..], m & (MOUSE_TWICE - 1u64))
-    [m & 255u64, (m / MOUSE_SPAN) & 3u64]
+    [m & 255u64, (m / MOUSE_SPAN) & 7u64]
 }
 
 // ---- dropped files ----------------------------------------------------------
@@ -284,6 +288,7 @@ struct Dropped {
     paths: Vec<str> = []
     /// Where, in points.
     x: f32 = 0.0
+    y: f32 = 0.0
 }
 
 /// What was dropped on the window since the last look.
@@ -295,6 +300,7 @@ fn take_dropped(window: u64) -> Dropped needs { Frame } {
     let at: [i32; 2] = [0i32; 2]
     let _ = Frame.drop_point(files, mut at[..])
     out.x = at[0u64].to_f32() / scale_of(window)
+    out.y = at[1u64].to_f32() / scale_of(window)
     let count = Frame.drop_count(files, 0xFFFFFFFFu32, 0u64, 0u32)
     for k in 0..count {
         let size = Frame.drop_count(files, k, 0u64, 0u32) + 1u32
@@ -314,11 +320,11 @@ fn pick_dropped(paths: Vec<str>, folders: Vec<bool>) -> Vec<str> {
     out
 }
 
-/// The pane to open a file dropped at `x` in: the one that shows it already, or the one there.
-fn drop_pane(s: State, x: f32, path: str) -> u64 {
+/// The pane to open a file dropped at `(x, y)` in: the one that shows it already, or the one there.
+fn drop_pane(s: State, x: f32, y: f32, path: str) -> u64 {
     for p in 0..s.panes.len() {
         for t in s.panes[p].tabs { if t < s.docs.len() && s.docs[t].path == path { return p } }
     }
     if s.panes.len() < 2u64 || x < side_w(s) { return s.pane }
-    std.num.min(((x - side_w(s)) / (pane_w(s) + 1.0)).to_u64(), s.panes.len() - 1u64)
+    pane_at(pane_boxes(s), s.panes.len(), x, y)
 }

@@ -1,7 +1,8 @@
 namespace hema
 
-// The top bar: the icon, the folder and the side bar button over the sidebar, each pane's tabs over
-// that pane, and the window buttons. The menu titles take the tabs' place while a menu is open.
+// The top bar: the icon, the folder and the side bar button over the sidebar, the tabs of each pane at
+// the top of the window over that pane, and the window buttons. The menu titles take the tabs' place
+// while a menu is open. A pane below another has its tabs in a strip of its own (`paint_grid`).
 
 fn paint_top(mut v: ui.View<Msg>, s: State, m: TopMap, th: Theme) {
     let block = block_w(s)
@@ -20,7 +21,7 @@ fn paint_top(mut v: ui.View<Msg>, s: State, m: TopMap, th: Theme) {
     let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(at + 8.0, 13.0, 14.0, 12.0), fill: ui.Color.clear(), radius: 3.0, border_w: 1.0, border_color: line })
     if s.side { fill(mut v, at + 9.0, 14.0, 4.0, 10.0, line) } else { fill(mut v, at + 12.0, 13.0, 1.0, 12.0, line) }
     if open { paint_titles(mut v, s) }
-    else { for p in 0..m.n { paint_tabs(mut v, s, p, m.bars[p], th) } }
+    else { for p in 0..m.n { if m.bars[p].y > 0.0 { continue }; paint_tabs(mut v, s, p, m.bars[p], th) } }
     if s.caption.on { paint_caption(mut v, s, th) }
 }
 
@@ -36,7 +37,7 @@ fn paint_folder(mut v: ui.View<Msg>, s: State, end: f32, th: Theme) {
 /// Pane `p`'s tabs, laid out as `st`. The first pane stands for the whole editor when it is not split.
 fn paint_tabs(mut v: ui.View<Msg>, s: State, p: u64, st: Strip, th: Theme) {
     // The line between two panes goes on through the bar.
-    if p > 0u64 { fill(mut v, st.x - 1.0, 0.0, 1.0, TAB_H, ink(edge(th))) }
+    if p > 0u64 && st.y == 0.0 { fill(mut v, st.x - 1.0, 0.0, 1.0, TAB_H, ink(edge(th))) }
     let split = p < s.panes.len()
     let act = if split { s.panes[p].active } else { s.cur }
     let front = !split || p == s.pane

@@ -11,6 +11,7 @@ fn cursor_for(z: Zone) -> ui.PointerCursor {
         .Commit(k) => if k == GIT_BOX { ui.PointerCursor.Text } else { ui.PointerCursor.Pointer }
         .Card(k) => if k == NONE { ui.PointerCursor.Default } else { ui.PointerCursor.Pointer }
         .SideEdge => ui.PointerCursor.ResizeEW
+        .Seam(_, down) => if down { ui.PointerCursor.ResizeNS } else { ui.PointerCursor.ResizeEW }
         .Nowhere | .Map | .Panel | .SideBar => ui.PointerCursor.Default
     }
 }
@@ -28,8 +29,11 @@ fn right_click(mut s: State, x: f32, y: f32) {
     if y < 0.0 || y >= top + body_h(s) { close_menu(mut s); return }
     s.refocus = true
     close_palette(mut s)
-    if y < top {
-        match top_zone(top_map(s), x) {
+    // A lower pane has its tabs over its text.
+    let tops = top_map(s)
+    let strip = top_pane(tops, x, y)
+    if y < top || strip != NONE {
+        match top_zone(tops, x, y) {
             .Tab(p, k) | .TabClose(p, k) => {
                 // Choosing the current tab again would pin a preview.
                 if s.panes.is_empty() { s.cur = k }
@@ -37,7 +41,7 @@ fn right_click(mut s: State, x: f32, y: f32) {
                     if p != s.pane { focus_pane(mut s, p) }
                     if k != s.panes[p].active { select_pane_tab(mut s, p, k) }
                 }
-                open_menu(mut s, .TabTitle, x, top - 6.0)
+                open_menu(mut s, .TabTitle, x, tops.bars[p].y + TAB_H - 6.0)
             }
             _ => close_menu(mut s)
         }
@@ -68,14 +72,11 @@ fn right_click(mut s: State, x: f32, y: f32) {
         }
     } else if x < side_w(s) + code_w(s) {
         // The point inside the editor, or inside the split pane it falls in.
-        let px = x - side_w(s)
-        let py = y - top
-        if s.panes.len() > 1u64 {
-            let step = pane_w(s) + 1.0
-            let p = std.num.min((px / step).to_u64(), s.panes.len() - 1u64)
-            px -= p.to_f32() * step
-            focus_pane(mut s, p)
-        }
+        let boxes = pane_boxes(s)
+        let q = pane_at(boxes, pane_count(s), x, y)
+        let px = x - boxes[q].x
+        let py = y - boxes[q].y - TAB_H
+        if s.panes.len() > 1u64 { focus_pane(mut s, q) }
         let i = s.cur
         open_menu(mut s, if s.docs[i].term != 0u64 { .Term } else if s.branch.len() > 0u64 && in_repo(s.docs[i]) && can_edit(s.docs[i]) { .TextGit } else { .Text }, x, y)
         if s.docs[i].view_mode != .Source { return }
@@ -117,7 +118,7 @@ pub fn update(mut s: State, move msg: Msg) {
     let i = s.cur
     match move msg {
         .Init => s.request = .Start
-        .Window(w, h) => { s.w = w; s.h = h; unsettle_tabs(mut s) }
+        .Window(w, h) => { s.w = w; s.h = h; unsettle_tabs(mut s); hold_tops(mut s) }
         .Typed(t) => {
             close_menu(mut s)
             if s.mode != .Edit { type_query(mut s, t) }
@@ -247,8 +248,11 @@ pub fn update(mut s: State, move msg: Msg) {
                 scroll_by(mut s, dy)
             } else if p < s.panes.len() {
                 let d = pane_doc(s, p)
-                let to = scrolled(s, d, s.panes[p].top, dy)
-                s.panes[p].top = std.f32.min(std.f32.max(to, 0.0), doc_max_top(s, d))
+                let b = pane_box(s, p)
+                // The same preview may be in the pane in front, in another size.
+                settle_preview(mut s, d, b)
+                let to = scrolled(s, d, s.panes[p].top, dy, b.w)
+                s.panes[p].top = std.f32.min(std.f32.max(to, 0.0), doc_max_top(s, d, b.w, text_h(b)))
             }
         }
         .Drag(l, col) => {
@@ -262,7 +266,7 @@ pub fn update(mut s: State, move msg: Msg) {
             }
             reveal(mut s)
         }
-        .Release => { s.dragging = false; s.box_drag = false; s.map_grab = false; s.bar_grab = false; s.side_grab = false; side_rest(mut s); tidy_cursors(mut s.docs[i]); term_release(mut s); drop_dragged(mut s) }
+        .Release => { s.seam = 0u64; s.dragging = false;s.box_drag = false; s.map_grab = false; s.bar_grab = false; s.side_grab = false; side_rest(mut s); tidy_cursors(mut s.docs[i]); term_release(mut s); drop_dragged(mut s) }
         .Tab(t) => pick_tab(mut s, t)
         .TabPress(p, k, x, y) => {
             s.space_press = false
@@ -322,6 +326,17 @@ pub fn update(mut s: State, move msg: Msg) {
             else { s.side_sizing = true; s.side_off = off }
         }
         .SideSize(w) => if s.side_sizing { s.side_wide = side_fit(s, w); unsettle_tabs(mut s) }
+        .SeamDown(k, off, clicks) => {
+            s.refocus = true
+            // A double click makes everything in that row or stack the same size.
+            if clicks == 2u32 { s.grid = grid_even(grid_of(s), k); s.seam = 0u64; unsettle_tabs(mut s); hold_tops(mut s) }
+            else { s.seam = k; s.seam_off = off }
+        }
+        .SeamMove(to) => if s.seam != 0u64 {
+            s.grid = grid_pull(grid_of(s), pane_boxes(s), s.seam, to)
+            unsettle_tabs(mut s)
+            hold_tops(mut s)
+        }
         .MapDown(y, first) => {
             // Outside the viewport box, jump there first; inside it, just grab.
             let line = first.to_f32() + y / MAP_ROW
@@ -336,10 +351,14 @@ pub fn update(mut s: State, move msg: Msg) {
             s.grab_top = top
         }
         .MapDrag(y) => {
-            // The box travels `track` points while the file travels `max_top`.
-            let rows = std.f32.min(s.docs[i].lines.len().to_f32() * MAP_ROW, code_h(s))
-            let track = std.f32.max(rows - page(s).to_f32() * MAP_ROW, 1.0)
-            let to = s.grab_top + (y - s.grab_y) * max_top(s) / track
+            // The box travels `track` points while the file travels `max_top`. At the end it covers
+            // the lines that are left, which are fewer than a page of rows with word wrap.
+            let most = max_top(s)
+            let count = s.docs[i].lines.len()
+            let rows = std.f32.min(count.to_f32() * MAP_ROW, code_h(s))
+            let last = std.f32.min(page(s).to_f32(), std.f32.max(count.to_f32() - std.f32.floor(most / line_h(s)), 1.0))
+            let track = std.f32.max(rows - last * MAP_ROW, 1.0)
+            let to = s.grab_top + (y - s.grab_y) * most / track
             scroll_to(mut s, to)
         }
         .BarDown(p, y) => { s.refocus = true; focus_pane(mut s, p); grab_bar(mut s, y) }
@@ -426,16 +445,17 @@ pub fn update(mut s: State, move msg: Msg) {
     let c = s.cur
     let lh = line_h(s)
     let want = page(s) + 2u64
-    settle_preview(mut s, c)
+    let boxes = pane_boxes(s)
+    settle_preview(mut s, c, boxes[if s.panes.is_empty() { 0u64 } else { s.pane }])
     if s.docs[c].unopened.len() == 0u64 {
         ensure_ckpts(mut s.docs[c], lh)
         ensure_spans(mut s.docs[c], lh, want)
     }
     if !s.panes.is_empty() {
         let pk: u64 = 0
-        while pk < s.panes.len() {
+        while pk < std.num.min(s.panes.len(), MAX_PANES) {
             let pd = pane_doc(s, pk)
-            if pd != c { settle_preview(mut s, pd) }
+            if pd != c { settle_preview(mut s, pd, boxes[pk]) }
             if pd != c && pd < s.docs.len() && s.docs[pd].unopened.len() == 0u64 { ensure_ckpts(mut s.docs[pd], lh) }
             pk += 1u64
         }
