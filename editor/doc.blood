@@ -141,6 +141,19 @@ pub struct Doc {
     diff_hunks: Vec<u64> = []
     diff_added: u64 = 0
     diff_removed: u64 = 0
+    /// Monotonic document version bumped on every edit (`apply`).
+    lsp_ver: u64 = 0
+    /// True when the document changed since the last LSP sync.
+    lsp_dirty: bool = false
+    /// True once `textDocument/didOpen` has been sent for this tab.
+    lsp_open: bool = false
+    /// Sorted packed diagnostic spans for O(visible) L1-cache painting.
+    lsp_diags: Vec<DiagSpan> = []
+    /// Cold diagnostic text payloads indexed by `DiagSpan.msg_idx`.
+    lsp_diag_msgs: Vec<DiagText> = []
+    /// Precomputed counts for O(1) status bar display.
+    lsp_errs: u64 = 0
+    lsp_warns: u64 = 0
 }
 
 fn copy_str(a: str) -> str {
@@ -458,6 +471,8 @@ fn apply(mut d: Doc, at: u64, old_len: u64, ins: str) {
     d.anchor = d.caret
     d.dirty = true
     d.blank = false
+    d.lsp_ver += 1u64
+    d.lsp_dirty = true
     if d.git_loaded && !d.git_head.is_empty() { compute_git_diff(mut d) }
 }
 

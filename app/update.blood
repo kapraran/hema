@@ -6,7 +6,7 @@ namespace hema
 fn cursor_for(z: Zone) -> ui.PointerCursor {
     match z {
         .Code => ui.PointerCursor.Text
-        .Gutter | .Tab(_, _) | .TabClose(_, _) | .More(_) | .Side(_) | .Row | .Title(_) | .Folder | .SideToggle | .Flag(_) | .Hello(_) | .Unopened(_) | .Status(_) | .Branch => ui.PointerCursor.Pointer
+        .Gutter | .Tab(_, _) | .TabClose(_, _) | .More(_) | .Side(_) | .Row | .Title(_) | .Folder | .SideToggle | .Flag(_) | .Hello(_) | .Unopened(_) | .Status(_) | .Branch | .Lsp => ui.PointerCursor.Pointer
         .SideEdge => ui.PointerCursor.ResizeEW
         .Nowhere | .Map | .Panel | .SideBar => ui.PointerCursor.Default
     }
@@ -99,7 +99,7 @@ pub fn update(mut s: State, move msg: Msg) {
             if s.mode != .Edit { type_query(mut s, t) }
             else if s.docs[i].term != 0u64 { let k = term_at(s, i); if k != NONE { term_text(mut s, k, t) } }
             else if vim_typed(mut s, t) {}
-            else if can_edit(s.docs[i]) { s.armed = 0u64; type_text_paired(mut s.docs[i], t, s.settings.auto_pairs); reveal(mut s) }
+            else if can_edit(s.docs[i]) { s.armed = 0u64; hover_close(mut s); type_text_paired(mut s.docs[i], t, s.settings.auto_pairs); comp_sync_query(mut s); reveal(mut s) }
         }
         .Key(k, m) => {
             // Any key lets go of a dragged tab; Escape does nothing more than that.
@@ -107,7 +107,7 @@ pub fn update(mut s: State, move msg: Msg) {
             let_go(mut s)
             if !dropped { key_press(mut s, k, m) }
         }
-        .Wheel(dy) => scroll_by(mut s, dy)
+        .Wheel(dy) => { hover_close(mut s); scroll_by(mut s, dy) }
         .Zoom(step) => {
             if is_img_doc(s.docs[i]) { zoom_image(mut s, step) }
             else { let to = s.size + step; zoom_to(mut s, to) }
@@ -115,6 +115,8 @@ pub fn update(mut s: State, move msg: Msg) {
         .HScroll(dx) => scroll_sideways(mut s, dx)
         .Click(l, col, shift, clicks) => {
             close_palette(mut s)
+            comp_close(mut s)
+            hover_close(mut s)
             s.armed = 0u64
             s.dragging = true
             s.refocus = true
@@ -361,6 +363,12 @@ pub fn update(mut s: State, move msg: Msg) {
             s.refocus = true
             if s.mode == .Choose && s.choosing == .Branch { close_palette(mut s) } else { s.request = .ListBranches }
         }
+        .CompPick(idx) => { s.refocus = true; let _ = comp_accept(mut s, idx) }
+        .LspPick => {
+            s.refocus = true
+            if s.mode == .Choose && s.choosing == .Lsp { close_palette(mut s) } else { open_choice(mut s, .Lsp) }
+        }
+        .LspReady => {}
         .TermDown(p, row, col, shift, clicks) => { focus_pane(mut s, p); term_down(mut s, row, col, shift, clicks) }
         .TermDrag(row, col) => term_drag(mut s, row, col)
         .TermWheel(p, dy, row, col) => term_wheel(mut s, p, dy, row, col)

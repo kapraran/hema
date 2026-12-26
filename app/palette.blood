@@ -405,7 +405,7 @@ fn open_save_as(mut s: State) {
 
 // ---- commands ---------------------------------------------------------------
 
-const ACTION_COUNT: u64 = 77
+const ACTION_COUNT: u64 = 82
 
 /// Entry `i` of the command palette: editor actions, then one per color scheme.
 fn command_name(i: u64) -> str {
@@ -487,7 +487,12 @@ fn command_name(i: u64) -> str {
         73u64 => "View: Duplicate Tab"
         74u64 => "View: Open Markdown Preview in New Tab"
         75u64 => "View: Compare with Tab…"
-        _ => "Git: Switch Branch…"
+        76u64 => "Git: Switch Branch…"
+        77u64 => "Edit: Autocomplete"
+        78u64 => "LSP: Hover Info"
+        79u64 => "LSP: Next Diagnostic"
+        80u64 => "LSP: Previous Diagnostic"
+        _ => "LSP: Status & Actions…"
     }
     copy_str(n)
 }
@@ -596,7 +601,12 @@ fn run_command(mut s: State, k: u64) {
             }
         }
         75u64 => open_diff_picker(mut s)
-        _ => s.request = .ListBranches
+        76u64 => s.request = .ListBranches
+        77u64 => comp_open(mut s)
+        78u64 => hover_toggle(mut s)
+        79u64 => jump_diag(mut s, false)
+        80u64 => jump_diag(mut s, true)
+        _ => open_choice(mut s, .Lsp)
     }
 }
 

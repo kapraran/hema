@@ -40,6 +40,8 @@ pub struct Settings {
     pub find_regex: bool = false
     pub terminal_shell: str = "auto"
     pub terminal_scrollback: u64 = 10000
+    pub lsp_enabled: bool = false
+    pub lsp_max_file_kb: u64 = 2048
 }
 
 const DIRTY_THEME: u64 = 1
@@ -189,6 +191,8 @@ fn read_settings(text: str, mut out: Settings) -> str {
         set.find_regex = c.bool_or("search.regex", false)?
         set.terminal_shell = c.str_or("terminal.shell", "auto")?
         set.terminal_scrollback = std.num.clamp(c.u64_or("terminal.scrollback", 10000u64)?, 100u64, 1000000u64)
+        set.lsp_enabled = c.bool_or("lsp.enabled", false)?
+        set.lsp_max_file_kb = std.num.clamp(c.u64_or("lsp.maxFileKb", 2048u64)?, 64u64, 65536u64)
         out = move set
         copy_str("")
     } catch {

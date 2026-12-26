@@ -4,7 +4,7 @@ namespace hema
 // A pick wins over the file name, `.editorconfig` and the settings, and is kept in the session.
 
 /// What the prompt box offers in `.Choose` mode.
-@derive(Copy, Eq) pub enum Choice { Indent, Ending, Lang, Branch, DiffTab }
+@derive(Copy, Eq) pub enum Choice { Indent, Ending, Lang, Branch, DiffTab, Lsp }
 
 const LANG_COUNT: u64 = 35
 const LANGS: [Lang; 35] = [
@@ -14,6 +14,7 @@ const LANGS: [Lang; 35] = [
 ]
 
 const INDENT_COUNT: u64 = 8
+const LSP_CHOICE_COUNT: u64 = 5
 
 /// Indentation `k` of the list: spaces a step (0 for tabs), and columns a tab spans (0 keeps it).
 fn indent_choice(k: u64) -> [u64; 2] {
@@ -35,6 +36,7 @@ fn choice_count(s: State, c: Choice) -> u64 {
         .Lang => LANG_COUNT
         .Branch => s.branches.len()
         .DiffTab => s.diff_cands.len()
+        .Lsp => LSP_CHOICE_COUNT
     }
 }
 
@@ -55,6 +57,15 @@ fn choice_label(s: State, c: Choice, k: u64) -> str {
             let d = s.docs[idx]
             if d.path.len() == 0u64 { copy_str("untitled") } else { status_path(s.root, d.path) }
         }
+        .Lsp => {
+            match k {
+                0u64 => copy_str("Next Diagnostic (F8)")
+                1u64 => copy_str("Previous Diagnostic (Shift+F8)")
+                2u64 => copy_str("Autocomplete (Ctrl+Space)")
+                3u64 => copy_str("Hover Info (Alt+H)")
+                _ => "LSP Status: ${lsp_status_label(s.lsp_status)}"
+            }
+        }
     }
 }
 
@@ -72,6 +83,7 @@ fn choice_now(s: State) -> u64 {
             }
             .Branch => k < s.branches.len() && s.branches[k] == s.branch
             .DiffTab => false
+            .Lsp => false
         }
         if same { return k }
         k += 1u64
@@ -81,7 +93,7 @@ fn choice_now(s: State) -> u64 {
 
 /// Offer the choices, with the present one highlighted.
 fn open_choice(mut s: State, c: Choice) {
-    if c != .Branch && c != .DiffTab && (s.docs[s.cur].blank || !can_edit(s.docs[s.cur])) {
+    if c != .Branch && c != .DiffTab && c != .Lsp && (s.docs[s.cur].blank || !can_edit(s.docs[s.cur])) {
         s.note = copy_str("nothing to set for this view")
         return
     }
@@ -138,6 +150,18 @@ fn choose(mut s: State, k: u64) {
             if k < s.diff_cands.len() {
                 let other = s.diff_cands[k]
                 open_diff_tabs(mut s, i, other)
+            }
+        }
+        .Lsp => {
+            match k {
+                0u64 => jump_diag(mut s, false)
+                1u64 => jump_diag(mut s, true)
+                2u64 => comp_open(mut s)
+                3u64 => hover_toggle(mut s)
+                _ => {
+                    let msg = if s.lsp_note.len() > 0u64 { s.lsp_note } else { lsp_status_label(s.lsp_status) }
+                    s.note = "LSP: ${msg}"
+                }
             }
         }
     }

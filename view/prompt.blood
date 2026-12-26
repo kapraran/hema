@@ -96,6 +96,7 @@ fn invitation(s: State) -> str {
             .Ending => "Line endings"
             .Branch => "Switch branch"
             .DiffTab => "Compare with tab"
+            .Lsp => "LSP actions"
         }
         .Input => ""
         .Find => "Find"

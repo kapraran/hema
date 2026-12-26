@@ -221,6 +221,8 @@ fn paint_code_pane(mut v: ui.View<Msg>, s: State, n: u64, top: f32, view_left: u
     let hi_line = s.settings.highlight_line
     let has_git = s.settings.git_gutter && !s.docs[n].git_marks.is_empty()
     let has_folds = !s.docs[n].folds.is_empty()
+    let has_diags = !s.docs[n].lsp_diags.is_empty()
+    let diag_i: u64 = if has_diags && !rows.is_empty() { diag_lower_bound(s.docs[n].lsp_diags, rows[0u64].line) } else { 0u64 }
     let doc_bytes: [u8] = s.docs[n].text
     let doc_tab = s.docs[n].tab
     let mono_font = ui.Font.sized(s.size, ui.FACE_MONO)
@@ -350,6 +352,9 @@ fn paint_code_pane(mut v: ui.View<Msg>, s: State, n: u64, top: f32, view_left: u
             }
         }
         if done < row.end { col = paint_run(mut v, s.docs[n].text, doc_bytes, doc_tab, cw, gut, lh, left, limit, done, row.end, col, y + 1.0, fg_ink, mono_font) }
+        if has_diags {
+            paint_diags(mut v, s, n, gut, cw, lh, a, row, left, limit, y, mut diag_i)
+        }
         // How many lines are folded away, at the end of their header.
         if has_folds && row.start == a && fold_at_start(s.docs[n], row.line) is .Some(f) {
             if col >= left && col < limit {

@@ -1,0 +1,141 @@
+namespace hema
+
+// O(visible) diagnostic underlines/gutter dots, autocomplete popup, and hover card.
+//
+// Zero per-line widgets, zero animations, zero allocations during idle draws.
+
+const HOVER_W: f32 = 380.0
+const HOVER_MAX_H: f32 = 160.0
+
+fn diag_ink(th: Theme, sev: DiagSev) -> ui.Color {
+    match sev {
+        .Error => ink(ALARM_RED)
+        .Warning => ink(th.number)
+        .Info => ink(th.func)
+        .Hint => ink(faint(th))
+    }
+}
+
+/// Paint diagnostic underlines and gutter dots for `row`, advancing `diag_i` in place.
+/// Carries column forward with `column_from` so a line with many diagnostics stays O(line).
+fn paint_diags(mut v: ui.View<Msg>, s: State, n: u64, gut: f32, cw: f32, lh: f32, a: u64, row: Row, left: u64, limit: u64, y: f32, mut diag_i: u64) {
+    let diags = s.docs[n].lsp_diags
+    while diag_i < diags.len() && diags[diag_i].line < row.line { diag_i += 1u64 }
+    if diag_i >= diags.len() || diags[diag_i].line > row.line { return }
+    let th = theme(s.theme)
+    let text = s.docs[n].text
+    let tab = s.docs[n].tab
+    let scan_from = row.start
+    let at_col = if row.start == a { 0u64 } else { column(text, a, row.start, tab) }
+    let dot_shown = false
+    let k = diag_i
+    while k < diags.len() && diags[k].line == row.line {
+        let sp = diags[k]
+        let color = diag_ink(th, sp.sev)
+        if !dot_shown && row.start == a {
+            round_fill(mut v, 8.0, y + lh * 0.5 - 2.5, 5.0, 5.0, 2.5, color)
+            dot_shown = true
+        }
+        let sa = std.num.max(a + sp.start, row.start)
+        let sb = std.num.min(a + sp.end, row.end)
+        if sb <= sa && a + sp.start >= row.start && a + sp.start < row.end {
+            sb = next_char(text, sa)
+        }
+        if sb > sa && sa >= scan_from {
+            let c0 = column_from(text, scan_from, sa, at_col, tab)
+            let c1 = column_from(text, sa, sb, c0, tab)
+            scan_from = sb
+            at_col = c1
+            if c0 < limit && c1 > left {
+                let v0 = std.num.max(c0, left)
+                let v1 = std.num.min(c1, limit)
+                if v1 > v0 {
+                    let x = gut + (v0 - left).to_f32() * cw
+                    let w = std.f32.max((v1 - v0).to_f32() * cw, cw * 0.6)
+                    fill(mut v, x, y + lh - 2.0, w, 1.5, color)
+                }
+            }
+        }
+        k += 1u64
+    }
+    if row.end == shown_end(s.docs[n], row.line) { diag_i = k }
+}
+
+/// Compute `(x, y, w, h)` in window coordinates for the autocomplete popup anchored to the caret.
+fn comp_rect(s: State, cw: f32) -> [f32; 4] {
+    let i = s.cur
+    let d = s.docs[i]
+    let rows = std.num.min(s.comp_ui.hits.len(), COMP_SHOWN)
+    let h = rows.to_f32() * COMP_ROW_H + 8.0
+    let w = std.f32.min(COMP_W, std.f32.max(code_w(s) - 24.0, 180.0))
+    let l = line_of(d, d.caret)
+    let col = column(d.text, d.lines[l], d.caret, d.tab)
+    let vis_col = if col > d.left { col - d.left } else { 0u64 }
+    let lh = line_h(s)
+    let gut = gutter_for(s, i)
+    let x = side_w(s) + gut + vis_col.to_f32() * cw
+    let max_x = std.f32.max(s.w - w - 8.0, 8.0)
+    if x > max_x { x = max_x }
+    let row_y = TAB_H + l.to_f32() * lh - d.top
+    let y = row_y + lh + 2.0
+    if y + h > TAB_H + code_h(s) - 4.0 && row_y - h - 2.0 >= TAB_H {
+        y = row_y - h - 2.0
+    }
+    [x, y, w, h]
+}
+
+fn paint_comp_popup(mut v: ui.View<Msg>, s: State) {
+    let th = theme(s.theme)
+    let rows = std.num.min(s.comp_ui.hits.len(), COMP_SHOWN)
+    let y: f32 = 4.0
+    let mono = ui.Font.sized(std.f32.max(s.size - 0.5, 11.0), ui.FACE_MONO)
+    let k: u64 = 0
+    while k < rows {
+        let idx = s.comp_ui.first + k
+        if idx >= s.comp_ui.hits.len() { break }
+        let item = s.comp_ui.items[s.comp_ui.hits[idx]]
+        let active = idx == s.comp_ui.selected
+        if active {
+            round_fill(mut v, 4.0, y, COMP_W - 8.0, COMP_ROW_H, 4.0, ink(picked(th)))
+        }
+        let tag_ink = if item.from_lsp { ink(th.accent) } else { ink(dimmed(th)) }
+        label(mut v, comp_kind_tag(item.kind), 10.0, y, 16.0, COMP_ROW_H, tag_ink, mono)
+        label(mut v, item.label, 28.0, y, COMP_W - 110.0, COMP_ROW_H, ink(if active { th.fg } else { soft(th) }), mono)
+        if item.detail.len() > 0u64 {
+            label_end(mut v, item.detail, COMP_W - 108.0, y, 96.0, COMP_ROW_H, ink(faint(th)), sans())
+        }
+        y += COMP_ROW_H
+        k += 1u64
+    }
+}
+
+/// Compute `(x, y, w, h)` in window coordinates for the hover info card.
+fn hover_rect(s: State, cw: f32) -> [f32; 4] {
+    let i = s.cur
+    let d = s.docs[i]
+    let w = std.f32.min(HOVER_W, std.f32.max(code_w(s) - 24.0, 200.0))
+    let lines = std.num.max(1u64, (s.hover.body.len() / 46u64) + 1u64)
+    let h = std.f32.min(34.0 + lines.to_f32() * 18.0 + 12.0, HOVER_MAX_H)
+    let vis_col = if s.hover.col > d.left { s.hover.col - d.left } else { 0u64 }
+    let lh = line_h(s)
+    let gut = gutter_for(s, i)
+    let x = side_w(s) + gut + vis_col.to_f32() * cw
+    let max_x = std.f32.max(s.w - w - 8.0, 8.0)
+    if x > max_x { x = max_x }
+    let row_y = TAB_H + s.hover.line.to_f32() * lh - d.top
+    let y = row_y - h - 4.0
+    if y < TAB_H + 4.0 { y = row_y + lh + 4.0 }
+    [x, y, w, h]
+}
+
+fn paint_hover_card(mut v: ui.View<Msg>, s: State, w: f32, h: f32) {
+    let th = theme(s.theme)
+    let title_font = ui.Font.sized(12.0, FACE_MONO_BOLD)
+    label(mut v, s.hover.title, 12.0, 8.0, w - 24.0, 20.0, ink(th.fg), title_font)
+    fill(mut v, 10.0, 30.0, w - 20.0, 1.0, ink(seam(th)))
+    let _ = v.paint_text(s.hover.body, ui.PaintText {
+        at: ui.Rect.new(12.0, 36.0, w - 24.0, std.f32.max(h - 44.0, 20.0))
+        color: ink(soft(th))
+        font: sans()
+    })
+}

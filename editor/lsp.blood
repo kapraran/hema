@@ -1,0 +1,397 @@
+namespace hema
+
+// LSP core data types, cache-friendly diagnostics, and zero-drama protocol helpers.
+//
+// Design laws (PERF PERF PERF):
+// - Render hot path walks only packed `@derive(Copy)` `DiagSpan` values (no nested strings).
+// - Strings live in a parallel `Vec<DiagText>`, touched only for the caret line or hover.
+// - Precomputed `lsp_errs` / `lsp_warns` make status bar counts O(1).
+// - Coordinate translation uses an ASCII fast-path and stays single-pass.
+
+/// Severity levels matching LSP `DiagnosticSeverity`.
+@derive(Copy, Eq) pub enum DiagSev {
+    Error
+    Warning
+    Info
+    Hint
+}
+
+/// Packed diagnostic span for O(visible) painting in L1 cache.
+/// `start` and `end` are byte offsets relative to the start of `line`.
+@derive(Copy) pub struct DiagSpan {
+    line: u64 = 0
+    start: u64 = 0
+    end: u64 = 0
+    sev: DiagSev = .Error
+    msg_idx: u64 = 0
+}
+
+/// Cold payload for a diagnostic (touched only on caret echo / hover / picker).
+pub struct DiagText {
+    msg: str = ""
+    code: str = ""
+    source: str = ""
+}
+
+/// Completion item kind matching the core LSP subset.
+@derive(Copy, Eq) pub enum CompKind {
+    Text
+    Method
+    Function
+    Field
+    Variable
+    Class
+    Type
+    Keyword
+    Module
+    Snippet
+}
+
+/// One completion candidate shown in the autocomplete popup.
+pub struct CompItem {
+    label: str = ""
+    insert: str = ""
+    detail: str = ""
+    kind: CompKind = .Text
+    from_lsp: bool = false
+}
+
+/// State for the floating autocomplete popup.
+/// Filtering populates `hits`/`scores` indices without moving strings in `items`.
+pub struct CompState {
+    open: bool = false
+    /// Byte range `[from, end)` in the active document replaced on accept.
+    from: u64 = 0
+    end: u64 = 0
+    query: str = ""
+    items: Vec<CompItem> = []
+    hits: Vec<u64> = []
+    scores: Vec<i64> = []
+    selected: u64 = 0
+    first: u64 = 0
+    from_lsp: bool = false
+    req_id: u64 = 0
+}
+
+/// State for the lightweight hover documentation card.
+pub struct HoverState {
+    open: bool = false
+    line: u64 = 0
+    col: u64 = 0
+    title: str = ""
+    body: str = ""
+    req_id: u64 = 0
+}
+
+/// Lifecycle state for the active language server.
+@derive(Copy, Eq) pub enum LspStatus {
+    Off
+    Starting
+    Ready
+    Failed
+}
+
+/// Single-letter badge shown on the left of each completion row.
+fn comp_kind_tag(k: CompKind) -> str {
+    match k {
+        .Text => "t"
+        .Method => "m"
+        .Function => "f"
+        .Field => "p"
+        .Variable => "v"
+        .Class => "c"
+        .Type => "T"
+        .Keyword => "k"
+        .Module => "n"
+        .Snippet => "s"
+    }
+}
+
+/// Short human label for `LspStatus`.
+fn lsp_status_label(st: LspStatus) -> str {
+    match st {
+        .Off => "off"
+        .Starting => "starting…"
+        .Ready => "ready"
+        .Failed => "failed"
+    }
+}
+
+// ---- diagnostics (sorted, binary-searched, O(visible)) ----------------------
+
+/// Binary search for the first `DiagSpan` with `span.line >= line`.
+fn diag_lower_bound(diags: Vec<DiagSpan>, line: u64) -> u64 {
+    let lo: u64 = 0
+    let hi = diags.len()
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2u64
+        if diags[mid].line < line { lo = mid + 1u64 } else { hi = mid }
+    }
+    lo
+}
+
+/// Count `(errors, warnings)` in a single pass. Called once on ingest.
+fn diag_counts(diags: Vec<DiagSpan>) -> [u64; 2] {
+    let errs: u64 = 0
+    let warns: u64 = 0
+    for d in diags {
+        if d.sev == .Error { errs += 1u64 }
+        else if d.sev == .Warning { warns += 1u64 }
+    }
+    [errs, warns]
+}
+
+/// Replace a document's diagnostic buffers in O(1) and refresh precomputed counts.
+fn set_doc_diags(mut d: Doc, move spans: Vec<DiagSpan>, move msgs: Vec<DiagText>) {
+    let counts = diag_counts(spans)
+    d.lsp_diags = move spans
+    d.lsp_diag_msgs = move msgs
+    d.lsp_errs = counts[0u64]
+    d.lsp_warns = counts[1u64]
+}
+
+/// Return the highest-severity diagnostic index on `line`, or `NONE`.
+fn diag_on_line(d: Doc, line: u64) -> u64 {
+    if d.lsp_diags.is_empty() { return NONE }
+    let i = diag_lower_bound(d.lsp_diags, line)
+    let best = NONE
+    let best_rank: u64 = 99
+    while i < d.lsp_diags.len() && d.lsp_diags[i].line == line {
+        let rank: u64 = match d.lsp_diags[i].sev {
+            .Error => 0u64
+            .Warning => 1u64
+            .Info => 2u64
+            .Hint => 3u64
+        }
+        if rank < best_rank {
+            best_rank = rank
+            best = i
+        }
+        i += 1u64
+    }
+    best
+}
+
+/// Find the next (or previous) diagnostic index relative to `line`, wrapping around.
+fn next_diag_index(diags: Vec<DiagSpan>, line: u64, back: bool) -> u64 {
+    let n = diags.len()
+    if n == 0u64 { return NONE }
+    if !back {
+        let i = diag_lower_bound(diags, line + 1u64)
+        if i < n { i } else { 0u64 }
+    } else {
+        let i = diag_lower_bound(diags, line)
+        if i > 0u64 { i - 1u64 } else { n - 1u64 }
+    }
+}
+
+/// Insert `(span, text)` preserving `(line, start)` sort order (used by tests / incremental updates).
+fn insert_diag_sorted(mut spans: Vec<DiagSpan>, mut msgs: Vec<DiagText>, span: DiagSpan, move text: DiagText) {
+    let msg_idx = msgs.len()
+    msgs.push(move text)
+    let placed = DiagSpan { line: span.line, start: span.start, end: span.end, sev: span.sev, msg_idx }
+    let at = spans.len()
+    while at > 0u64 {
+        let prev = spans[at - 1u64]
+        if prev.line < placed.line || (prev.line == placed.line && prev.start <= placed.start) { break }
+        at -= 1u64
+    }
+    spans.push(placed)
+    let k = spans.len() - 1u64
+    while k > at {
+        spans.swap(k, k - 1u64)
+        k -= 1u64
+    }
+}
+
+// ---- UTF-16 <-> UTF-8 line column conversion --------------------------------
+
+/// Convert an LSP UTF-16 code-unit column to a UTF-8 byte offset within `line`.
+/// ASCII fast-path: skips full decoding for pure ASCII prefixes.
+fn utf16_to_byte(line: str, col16: u64) -> u64 {
+    let n = line.len()
+    let bytes: [u8] = line
+    let i: u64 = 0
+    let u16_pos: u64 = 0
+    while i < n && u16_pos < col16 {
+        let b = bytes[i]
+        if b < 128u8 {
+            i += 1u64
+            u16_pos += 1u64
+        } else if b < 224u8 {
+            i = std.num.min(i + 2u64, n)
+            u16_pos += 1u64
+        } else if b < 240u8 {
+            i = std.num.min(i + 3u64, n)
+            u16_pos += 1u64
+        } else {
+            // 4-byte UTF-8 sequence encodes as a UTF-16 surrogate pair (2 code units).
+            i = std.num.min(i + 4u64, n)
+            u16_pos += 2u64
+        }
+    }
+    i
+}
+
+/// Convert a UTF-8 byte offset within `line` to an LSP UTF-16 code-unit column.
+fn byte_to_utf16(line: str, byte_col: u64) -> u64 {
+    let limit = std.num.min(byte_col, line.len())
+    let bytes: [u8] = line
+    let i: u64 = 0
+    let u16_pos: u64 = 0
+    while i < limit {
+        let b = bytes[i]
+        if b < 128u8 {
+            i += 1u64
+            u16_pos += 1u64
+        } else if b < 224u8 {
+            i = std.num.min(i + 2u64, limit)
+            u16_pos += 1u64
+        } else if b < 240u8 {
+            i = std.num.min(i + 3u64, limit)
+            u16_pos += 1u64
+        } else {
+            i = std.num.min(i + 4u64, limit)
+            u16_pos += 2u64
+        }
+    }
+    u16_pos
+}
+
+// ---- Content-Length framing -------------------------------------------------
+
+/// Append an LSP `Content-Length: N\r\n\r\n<body>` frame directly into reusable buffer `out`.
+fn lsp_encode_frame(mut out: str, body: str) {
+    out.push("Content-Length: ")
+    out.push("${body.len()}")
+    out.push("\r\n\r\n")
+    out.push(body)
+}
+
+/// Parse an LSP header block from `buf`.
+/// Returns `[body_start, body_len]` when a complete `\r\n\r\n` header is present, else `.None`.
+fn lsp_decode_len(buf: str) -> Option<[u64; 2]> {
+    let n = buf.len()
+    let sep = std.bytes.find(buf, 0u64, n, "\r\n\r\n")
+    if sep >= n { return .None }
+    let header = buf[0u64..sep]
+    let bytes: [u8] = header
+    let key = "content-length:"
+    let pos: u64 = 0
+    while pos + key.len() <= header.len() {
+        let matched = true
+        let j: u64 = 0
+        while j < key.len() {
+            if lower(bytes[pos + j]) != key.byte(j) { matched = false; break }
+            j += 1u64
+        }
+        if matched {
+            let p = pos + key.len()
+            while p < header.len() && (bytes[p] == 32u8 || bytes[p] == 9u8) { p += 1u64 }
+            let val: u64 = 0
+            let any = false
+            while p < header.len() && bytes[p] >= '0' && bytes[p] <= '9' {
+                val = val * 10u64 + (bytes[p] - '0').to_u64()
+                any = true
+                p += 1u64
+            }
+            if any { return .Some([sep + 4u64, val]) }
+            return .None
+        }
+        let nl = std.bytes.find_byte(header, pos, header.len(), 10u8)
+        if nl >= header.len() { break }
+        pos = nl + 1u64
+    }
+    .None
+}
+
+// ---- file URI <-> Windows/POSIX path ----------------------------------------
+
+/// Percent-encode spaces and reserved URI chars for `file://` URIs.
+fn uri_encode_path(path: str) -> str {
+    let out = std.text.with_capacity(path.len() + 8u64)
+    let bytes: [u8] = path
+    let i: u64 = 0
+    while i < path.len() {
+        let c = bytes[i]
+        if c == '\\' { out.push("/") }
+        else if c == 32u8 { out.push("%20") }
+        else if c == '#' { out.push("%23") }
+        else if c == '%' { out.push("%25") }
+        else if c == '?' { out.push("%3F") }
+        else { out.push(std.text.from_scalar(c.to_u32())) }
+        i += 1u64
+    }
+    out
+}
+
+/// Convert a local file path to a canonical `file:///` URI.
+fn path_to_uri(path: str) -> str {
+    if path.len() == 0u64 { return copy_str("") }
+    let norm = uri_encode_path(path)
+    if norm.len() >= 2u64 && norm.byte(1u64) == ':' {
+        let drive = lower(norm.byte(0u64))
+        let out = "file:///"
+        out.push(std.text.from_scalar(drive.to_u32()))
+        out.push(norm[1u64..norm.len()])
+        return out
+    }
+    if norm.starts_with("/") { "file://${norm}" } else { "file:///${norm}" }
+}
+
+fn hex_val(c: u8) -> u8 {
+    if c >= '0' && c <= '9' { c - '0' }
+    else if c >= 'a' && c <= 'f' { c - 'a' + 10u8 }
+    else if c >= 'A' && c <= 'F' { c - 'A' + 10u8 }
+    else { 255u8 }
+}
+
+/// Convert a `file://` URI back to a normalized forward-slash path.
+fn uri_to_path(uri: str) -> str {
+    if !uri.starts_with("file://") { return copy_str(uri) }
+    let rest = uri[7u64..uri.len()]
+    if rest.len() >= 4u64 && rest.byte(0u64) == '/' && rest.byte(2u64) == ':' && rest.byte(3u64) == '/' {
+        rest = rest[1u64..rest.len()]
+    }
+    let out = std.text.with_capacity(rest.len())
+    let bytes: [u8] = rest
+    let i: u64 = 0
+    while i < rest.len() {
+        if bytes[i] == '%' && i + 2u64 < rest.len() {
+            let hi = hex_val(bytes[i + 1u64])
+            let lo = hex_val(bytes[i + 2u64])
+            if hi != 255u8 && lo != 255u8 {
+                let dec = (hi << 4u8) | lo
+                out.push(std.text.from_scalar(dec.to_u32()))
+                i += 3u64
+                continue
+            }
+        }
+        out.push(rest[i..i + 1u64])
+        i += 1u64
+    }
+    out
+}
+
+/// Jump to the next or previous diagnostic in the active document and echo its message.
+fn jump_diag(mut s: State, back: bool) {
+    let i = s.cur
+    if s.docs[i].lsp_diags.is_empty() {
+        s.note = copy_str("no diagnostics")
+        return
+    }
+    let cur_line = line_of(s.docs[i], s.docs[i].caret)
+    let idx = next_diag_index(s.docs[i].lsp_diags, cur_line, back)
+    if idx == NONE { return }
+    let sp = s.docs[i].lsp_diags[idx]
+    let target_line = std.num.min(sp.line, s.docs[i].lines.len() - 1u64)
+    let at = std.num.min(s.docs[i].lines[target_line] + sp.start, s.docs[i].text.len())
+    let msg = if sp.msg_idx < s.docs[i].lsp_diag_msgs.len() {
+        copy_str(s.docs[i].lsp_diag_msgs[sp.msg_idx].msg)
+    } else { copy_str("") }
+    s.docs[i].extra.clear()
+    s.docs[i].caret = at
+    s.docs[i].anchor = at
+    reveal(mut s)
+    if msg.len() > 0u64 { s.note = move msg }
+}

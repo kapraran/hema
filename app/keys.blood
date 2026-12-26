@@ -220,6 +220,10 @@ fn key_press(mut s: State, key: ui.KeyIn, mods: ui.Mods) {
         return
     }
     if s.mode == .Edit && key is .F { n } && n == 12u8 { s.request = .GotoDef; return }
+    if s.mode == .Edit && key is .F { n } && n == 8u8 { jump_diag(mut s, mods.shift); return }
+    if s.mode == .Edit && mods.cmd && !mods.opt && key is .Space { comp_open(mut s); return }
+    if s.mode == .Edit && mods.opt && !mods.cmd && key is .Char { ch } && (ch == 104u32 || ch == 72u32) { hover_toggle(mut s); return }
+    if s.mode == .Edit && comp_key(mut s, key, mods) { return }
     if s.mode == .Edit && mods.opt && !mods.cmd && key is .F { n } && n == 5u8 { next_git_hunk(mut s, mods.shift); return }
     if s.mode == .Edit && mods.opt && !mods.cmd && !mods.shift && key is .Left { nav_back(mut s); return }
     if s.mode == .Edit && mods.opt && !mods.cmd && !mods.shift && key is .Right { nav_forward(mut s); return }
@@ -253,18 +257,19 @@ fn key_press(mut s: State, key: ui.KeyIn, mods: ui.Mods) {
     s.armed = 0u64
     let i = s.cur
     if !can_edit(s.docs[i]) { return }
+    hover_close(mut s)
     let at = s.docs[i].caret
     let shift = mods.shift
     match key {
-        .Escape => { s.docs[i].anchor = at; s.docs[i].extra.clear() }
-        .Left => move_all(mut s, .Left, shift)
-        .Right => move_all(mut s, .Right, shift)
+        .Escape => { comp_close(mut s); s.docs[i].anchor = at; s.docs[i].extra.clear() }
+        .Left => { comp_close(mut s); move_all(mut s, .Left, shift) }
+        .Right => { comp_close(mut s); move_all(mut s, .Right, shift) }
         .Up => move_all(mut s, .Up(1u64), shift)
         .Down => move_all(mut s, .Down(1u64), shift)
         .PageUp => { let by = page(s); move_all(mut s, .Up(by), shift) }
         .PageDown => { let by = page(s); move_all(mut s, .Down(by), shift) }
-        .Home => move_all(mut s, .Home, shift)
-        .End => move_all(mut s, .End, shift)
+        .Home => { comp_close(mut s); move_all(mut s, .Home, shift) }
+        .End => { comp_close(mut s); move_all(mut s, .End, shift) }
         .Enter => { newline(mut s.docs[i]); reveal(mut s) }
         .Tab => {
             let blk = block(s.docs[i])
@@ -272,9 +277,9 @@ fn key_press(mut s: State, key: ui.KeyIn, mods: ui.Mods) {
             else if !complete(mut s) { insert_step(mut s.docs[i]) }
             reveal(mut s)
         }
-        .Space => { type_text_paired(mut s.docs[i], " ", s.settings.auto_pairs); reveal(mut s) }
-        .Backspace => { backspace_paired(mut s.docs[i], s.settings.auto_pairs); reveal(mut s) }
-        .Delete => { delete_ahead(mut s.docs[i]); reveal(mut s) }
+        .Space => { comp_close(mut s); type_text_paired(mut s.docs[i], " ", s.settings.auto_pairs); reveal(mut s) }
+        .Backspace => { backspace_paired(mut s.docs[i], s.settings.auto_pairs); comp_sync_query(mut s); reveal(mut s) }
+        .Delete => { delete_ahead(mut s.docs[i]); comp_sync_query(mut s); reveal(mut s) }
         _ => return
     }
 }

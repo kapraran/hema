@@ -31,6 +31,14 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
     let folders = folder_count(s)
     let marks = status_marks(mut v, s, width)
     let branch_w = status_branch_w(mut v, s)
+    let lsp_w = status_lsp_w(mut v, s)
+    let lsp_x: f32 = if branch_w > 0.0 { branch_w + 10.0 } else { 8.0 }
+    let comp_on = s.comp_ui.open && !s.comp_ui.hits.is_empty()
+    let comp_box: [f32; 4] = if comp_on { comp_rect(s, cw) } else { [0.0, 0.0, 0.0, 0.0] }
+    let comp_first = s.comp_ui.first
+    let comp_len = s.comp_ui.hits.len()
+    let hover_on = s.hover.open
+    let hover_box: [f32; 4] = if hover_on { hover_rect(s, cw) } else { [0.0, 0.0, 0.0, 0.0] }
     let top = s.docs[n].top
     let left = s.docs[n].left
     let dragging = s.dragging
@@ -199,6 +207,10 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                 let line = (std.f32.max(y + p_top, 0.0) / lh).to_u64()
                 let col = (std.f32.max(px - p_gut, 0.0) / cw + 0.5).to_u64() + p_left
                 let on_panel = palette && x >= pal_left_in && x < pal_left_in + pal_wide && y >= 0.0 && y < PAL_Y + pal_tall
+                let cx = comp_box[0u64] - side_now
+                let cy = comp_box[1u64] - body_top
+                let on_comp = comp_on && x >= cx && x < cx + comp_box[2u64] && y >= cy && y < cy + comp_box[3u64]
+                let comp_row = if on_comp && y >= cy + 4.0 { comp_first + ((y - cy - 4.0) / COMP_ROW_H).to_u64() } else { NONE }
                 let down = y - PAL_Y - PAL_HEAD
                 let on_row = on_panel && down >= 0.0 && down < rows.to_f32() * PAL_ROW
                 let row = first_row + (std.f32.max(down, 0.0) / PAL_ROW).to_u64()
@@ -211,7 +223,9 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                 let t_col = (std.f32.max(px - TERM_PAD, 0.0) / cw).to_u64()
                 match ev.kind {
                     .Down { clicks, .. } => {
-                        if on_row { .Send(.Pick(row)) }
+                        if on_comp && comp_row < comp_len { .Send(.CompPick(comp_row)) }
+                        else if on_comp { .Take }
+                        else if on_row { .Send(.Pick(row)) }
                         else if flag != NONE { .Send(.FindFlag(flag)) }
                         else if on_panel { .Take }
                         else if on_bar { .Send(.BarDown(hit_pane, y)) }
@@ -283,14 +297,15 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                 })
             }
         }
-        v.col("status", ui.Box { h: .Fixed(STATUS_H), style: chrome }) { mut v => paint_status(mut v, s, width, marks, branch_w) }
+        v.col("status", ui.Box { h: .Fixed(STATUS_H), style: chrome }) { mut v => paint_status(mut v, s, width, marks, branch_w, lsp_w) }
         v.on_input(|move ev| {
             let on_branch = branch_w > 0.0 && ev.x >= 6.0 && ev.x < 6.0 + branch_w
+            let on_lsp = lsp_w > 0.0 && ev.x >= lsp_x && ev.x < lsp_x + lsp_w
             let k: u64 = if ev.x < marks[0u64] || ev.x >= marks[3u64] { NONE } else if ev.x < marks[1u64] { 0u64 } else if ev.x < marks[2u64] { 1u64 } else { 2u64 }
             match ev.kind {
-                .Down { .. } => if on_branch { .Send(.BranchPick) } else if k == NONE { .Pass } else { .Send(.StatusPick(if k == 0u64 { .Indent } else if k == 1u64 { .Ending } else { .Lang })) }
+                .Down { .. } => if on_branch { .Send(.BranchPick) } else if on_lsp { .Send(.LspPick) } else if k == NONE { .Pass } else { .Send(.StatusPick(if k == 0u64 { .Indent } else if k == 1u64 { .Ending } else { .Lang })) }
                 .Move => {
-                    let z: Zone = if on_branch { .Branch } else if k == NONE { .Nowhere } else { .Status(k) }
+                    let z: Zone = if on_branch { .Branch } else if on_lsp { .Lsp } else if k == NONE { .Nowhere } else { .Status(k) }
                     if z != zone { .Send(.Over(z)) } else { .Pass }
                 }
                 .Leave => if zone != .Nowhere { .Send(.Over(.Nowhere)) } else { .Pass }
@@ -316,6 +331,32 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
             v.col("drop", ui.Box { w: .Fixed(pal_wide), h: .Fill }) { mut v =>
                 v.col("space", ui.Box { h: .Fixed(body_top + PAL_Y) }) { mut _v => }
                 v.col("panel", ui.Box { h: .Fixed(pal_tall), style: over }) { mut v => paint_prompt(mut v, s) }
+            }
+        }
+    }
+    if comp_on {
+        let cx = comp_box[0u64]
+        let cy = comp_box[1u64]
+        let cw_box = comp_box[2u64]
+        let ch_box = comp_box[3u64]
+        v.row("comp_ui", ui.Box { h: .Fixed(cy + ch_box) }) { mut v =>
+            v.col("gap", ui.Box { w: .Fixed(cx) }) { mut _v => }
+            v.col("drop", ui.Box { w: .Fixed(cw_box), h: .Fill }) { mut v =>
+                v.col("space", ui.Box { h: .Fixed(cy) }) { mut _v => }
+                v.col("panel", ui.Box { h: .Fixed(ch_box), style: over }) { mut v => paint_comp_popup(mut v, s) }
+            }
+        }
+    }
+    if hover_on {
+        let hx = hover_box[0u64]
+        let hy = hover_box[1u64]
+        let hw = hover_box[2u64]
+        let hh = hover_box[3u64]
+        v.row("hover_ui", ui.Box { h: .Fixed(hy + hh) }) { mut v =>
+            v.col("gap", ui.Box { w: .Fixed(hx) }) { mut _v => }
+            v.col("drop", ui.Box { w: .Fixed(hw), h: .Fill }) { mut v =>
+                v.col("space", ui.Box { h: .Fixed(hy) }) { mut _v => }
+                v.col("panel", ui.Box { h: .Fixed(hh), style: over }) { mut v => paint_hover_card(mut v, s, hw, hh) }
             }
         }
     }

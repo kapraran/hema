@@ -1,0 +1,332 @@
+namespace hema
+
+// Fast local-first floating autocomplete popup with LSP merge hook.
+//
+// Performance design:
+// - Bounded scan (`WORD_REACH`) collects at most `COMP_MAX` unique words around the caret.
+// - While the popup stays open, typing only refilters integer indices (`hits`/`scores`)
+//   against cached `items` — zero buffer re-scans per keystroke.
+// - When a language server responds, `comp_merge_lsp` prepends server items ahead of local
+//   words without closing the popup or losing the user's selection.
+
+const COMP_MAX: u64 = 64
+const COMP_SHOWN: u64 = 10
+const COMP_ROW_H: f32 = 24.0
+const COMP_W: f32 = 340.0
+
+fn comp_close(mut s: State) {
+    if !s.comp_ui.open { return }
+    s.comp_ui.open = false
+    s.comp_ui.items.clear()
+    s.comp_ui.hits.clear()
+    s.comp_ui.scores.clear()
+    s.comp_ui.selected = 0u64
+    s.comp_ui.first = 0u64
+    s.comp_ui.from_lsp = false
+}
+
+fn hover_close(mut s: State) {
+    if !s.hover.open { return }
+    s.hover.open = false
+    s.hover.title = copy_str("")
+    s.hover.body = copy_str("")
+}
+
+/// Find the start of the identifier immediately before `at`.
+fn comp_word_start(text: str, at: u64) -> u64 {
+    let from = at
+    let bytes: [u8] = text
+    while from > 0u64 && is_word(bytes[from - 1u64]) { from -= 1u64 }
+    from
+}
+
+fn comp_has_label(items: Vec<CompItem>, label: str) -> bool {
+    for it in items {
+        if it.label == label { return true }
+    }
+    false
+}
+
+/// Collect a word candidate starting at byte offset `a` if it differs from the caret word.
+fn comp_try_add(text: str, bytes: [u8], a: u64, from: u64, caret: u64, mut out: Vec<CompItem>) {
+    let n = text.len()
+    if a == from || (a > 0u64 && is_word(bytes[a - 1u64])) { return }
+    let len = caret - from
+    if a + len > n { return }
+    if len > 0u64 {
+        let j: u64 = 0
+        while j < len {
+            if lower(bytes[a + j]) != lower(bytes[from + j]) { return }
+            j += 1u64
+        }
+    }
+    let b = a + len
+    while b < n && b - a < 120u64 && is_word(bytes[b]) { b += 1u64 }
+    if b == a || (len > 0u64 && b == a + len) { return }
+    let w = text[a..b]
+    if comp_has_label(out, w) { return }
+    out.push(CompItem { label: copy_str(w), insert: copy_str(w), detail: "", kind: .Text, from_lsp: false })
+}
+
+/// Collect local buffer words around the caret, nearest first.
+fn comp_collect_local(d: Doc, from: u64, at: u64, mut out: Vec<CompItem>) {
+    let bytes: [u8] = d.text
+    let n = d.text.len()
+    let k: u64 = 1
+    while k < WORD_REACH && out.len() < COMP_MAX {
+        if k <= from { comp_try_add(d.text, bytes, from - k, from, at, mut out) }
+        if at + k < n && out.len() < COMP_MAX { comp_try_add(d.text, bytes, at + k, from, at, mut out) }
+        k += 1u64
+    }
+}
+
+/// Refilter `s.comp_ui.hits` / `scores` using only integer indices (no string moves).
+fn comp_refilter(mut s: State) {
+    s.comp_ui.hits.clear()
+    s.comp_ui.scores.clear()
+    let q = s.comp_ui.query
+    let total = s.comp_ui.items.len()
+    if q.len() == 0u64 {
+        let k: u64 = 0
+        while k < total {
+            s.comp_ui.hits.push(k)
+            s.comp_ui.scores.push(if s.comp_ui.items[k].from_lsp { 1000i64 } else { 0i64 })
+            k += 1u64
+        }
+    } else {
+        let ql = lower_str(q)
+        let c0 = ql.byte(0u64)
+        let u0 = if c0 >= 'a' && c0 <= 'z' { c0 - 32u8 } else { c0 }
+        let pc = ql.byte(pivot(ql))
+        let pu = if pc >= 'a' && pc <= 'z' { pc - 32u8 } else { pc }
+        let lc = ql.byte(ql.len() - 1u64)
+        let lu = if lc >= 'a' && lc <= 'z' { lc - 32u8 } else { lc }
+        let k: u64 = 0
+        while k < total {
+            let label = s.comp_ui.items[k].label
+            let sc = fuzzy_score(label, ql, c0, u0, pc, pu, lc, lu)
+            if sc >= 0i64 {
+                if s.comp_ui.items[k].from_lsp { sc += 64i64 }
+                if label.starts_with(q) { sc += 48i64 }
+                push_ranked(mut s.comp_ui.hits, mut s.comp_ui.scores, k, sc, COMP_MAX)
+            }
+            k += 1u64
+        }
+    }
+    if s.comp_ui.hits.is_empty() {
+        s.comp_ui.selected = 0u64
+        s.comp_ui.first = 0u64
+    } else {
+        if s.comp_ui.selected >= s.comp_ui.hits.len() { s.comp_ui.selected = 0u64 }
+        comp_clamp_scroll(mut s)
+    }
+}
+
+fn comp_clamp_scroll(mut s: State) {
+    if s.comp_ui.selected < s.comp_ui.first { s.comp_ui.first = s.comp_ui.selected }
+    if s.comp_ui.selected >= s.comp_ui.first + COMP_SHOWN {
+        s.comp_ui.first = s.comp_ui.selected - COMP_SHOWN + 1u64
+    }
+}
+
+/// Open the autocomplete popup at the caret (Ctrl+Space or command palette).
+fn comp_open(mut s: State) {
+    let i = s.cur
+    if !can_edit(s.docs[i]) { return }
+    hover_close(mut s)
+    let at = s.docs[i].caret
+    if at != s.docs[i].anchor || !s.docs[i].extra.is_empty() {
+        s.docs[i].anchor = at
+        s.docs[i].extra.clear()
+    }
+    let from = comp_word_start(s.docs[i].text, at)
+    s.comp_ui.items.clear()
+    comp_collect_local(s.docs[i], from, at, mut s.comp_ui.items)
+    if s.comp_ui.items.is_empty() {
+        s.note = copy_str("no completions")
+        comp_close(mut s)
+        return
+    }
+    s.comp_ui.open = true
+    s.comp_ui.from = from
+    s.comp_ui.end = at
+    s.comp_ui.query = copy_str(s.docs[i].text[from..at])
+    s.comp_ui.selected = 0u64
+    s.comp_ui.first = 0u64
+    s.comp_ui.from_lsp = false
+    s.comp_ui.req_id += 1u64
+    comp_refilter(mut s)
+    if s.comp_ui.hits.is_empty() {
+        s.note = copy_str("no completions")
+        comp_close(mut s)
+    }
+}
+
+fn comp_clone_item(it: CompItem) -> CompItem {
+    CompItem {
+        label: copy_str(it.label)
+        insert: copy_str(it.insert)
+        detail: copy_str(it.detail)
+        kind: it.kind
+        from_lsp: it.from_lsp
+    }
+}
+
+/// Merge incoming LSP completion items into the open popup without stalling or closing.
+/// Stale responses (`req_id != s.comp_ui.req_id`) are ignored immediately.
+fn comp_merge_lsp(mut s: State, req_id: u64, lsp_items: Vec<CompItem>) {
+    if !s.comp_ui.open || req_id != s.comp_ui.req_id { return }
+    let prev_label = if s.comp_ui.selected < s.comp_ui.hits.len() {
+        copy_str(s.comp_ui.items[s.comp_ui.hits[s.comp_ui.selected]].label)
+    } else { copy_str("") }
+    let merged: Vec<CompItem> = []
+    merged.reserve(std.num.min(lsp_items.len() + s.comp_ui.items.len(), COMP_MAX))
+    let i: u64 = 0
+    while i < lsp_items.len() && merged.len() < COMP_MAX {
+        merged.push(comp_clone_item(lsp_items[i]))
+        i += 1u64
+    }
+    let j: u64 = 0
+    while j < s.comp_ui.items.len() && merged.len() < COMP_MAX {
+        if !comp_has_label(merged, s.comp_ui.items[j].label) {
+            merged.push(comp_clone_item(s.comp_ui.items[j]))
+        }
+        j += 1u64
+    }
+    s.comp_ui.items = move merged
+    s.comp_ui.from_lsp = true
+    comp_refilter(mut s)
+    if prev_label.len() > 0u64 {
+        let k: u64 = 0
+        while k < s.comp_ui.hits.len() {
+            if s.comp_ui.items[s.comp_ui.hits[k]].label == prev_label {
+                s.comp_ui.selected = k
+                comp_clamp_scroll(mut s)
+                break
+            }
+            k += 1u64
+        }
+    }
+}
+
+/// Update popup query after typing or Backspace while open; closes when caret leaves word.
+fn comp_sync_query(mut s: State) {
+    if !s.comp_ui.open { return }
+    let i = s.cur
+    let at = s.docs[i].caret
+    if at < s.comp_ui.from || at > s.docs[i].text.len() || !s.docs[i].extra.is_empty() {
+        comp_close(mut s)
+        return
+    }
+    let slice = s.docs[i].text[s.comp_ui.from..at]
+    let bytes: [u8] = slice
+    let j: u64 = 0
+    while j < slice.len() {
+        if !is_word(bytes[j]) { comp_close(mut s); return }
+        j += 1u64
+    }
+    s.comp_ui.end = at
+    s.comp_ui.query = copy_str(slice)
+    comp_refilter(mut s)
+    if s.comp_ui.hits.is_empty() { comp_close(mut s) }
+}
+
+/// Accept the highlighted (or clicked) completion item in one undoable edit.
+fn comp_accept(mut s: State, idx: u64) -> bool {
+    if !s.comp_ui.open || idx >= s.comp_ui.hits.len() { return false }
+    let item_idx = s.comp_ui.hits[idx]
+    let ins = if s.comp_ui.items[item_idx].insert.len() > 0u64 {
+        copy_str(s.comp_ui.items[item_idx].insert)
+    } else {
+        copy_str(s.comp_ui.items[item_idx].label)
+    }
+    let i = s.cur
+    let from = std.num.min(s.comp_ui.from, s.docs[i].text.len())
+    let to = std.num.min(s.docs[i].caret, s.docs[i].text.len())
+    comp_close(mut s)
+    if !can_edit(s.docs[i]) { return false }
+    edit(mut s.docs[i], from, to, ins)
+    reveal(mut s)
+    true
+}
+
+/// Handle navigation/accept/dismiss keys when the autocomplete popup is open.
+/// Returns `true` when the key was consumed.
+fn comp_key(mut s: State, key: ui.KeyIn, mods: ui.Mods) -> bool {
+    if !s.comp_ui.open { return false }
+    if mods.cmd || mods.opt {
+        comp_close(mut s)
+        return false
+    }
+    match key {
+        .Escape => { comp_close(mut s); true }
+        .Down => {
+            if !s.comp_ui.hits.is_empty() {
+                s.comp_ui.selected = (s.comp_ui.selected + 1u64) % s.comp_ui.hits.len()
+                comp_clamp_scroll(mut s)
+            }
+            true
+        }
+        .Up => {
+            if !s.comp_ui.hits.is_empty() {
+                let n = s.comp_ui.hits.len()
+                s.comp_ui.selected = (s.comp_ui.selected + n - 1u64) % n
+                comp_clamp_scroll(mut s)
+            }
+            true
+        }
+        .Enter | .Tab => { let _ = comp_accept(mut s, s.comp_ui.selected); true }
+        .PageDown => {
+            if !s.comp_ui.hits.is_empty() {
+                s.comp_ui.selected = std.num.min(s.comp_ui.selected + COMP_SHOWN, s.comp_ui.hits.len() - 1u64)
+                comp_clamp_scroll(mut s)
+            }
+            true
+        }
+        .PageUp => {
+            s.comp_ui.selected = if s.comp_ui.selected > COMP_SHOWN { s.comp_ui.selected - COMP_SHOWN } else { 0u64 }
+            comp_clamp_scroll(mut s)
+            true
+        }
+        _ => false
+    }
+}
+
+/// Open a lightweight hover card showing the diagnostic on the caret line (if any)
+/// or symbol info placeholder when no LSP server is attached.
+fn hover_toggle(mut s: State) {
+    if s.hover.open { hover_close(mut s); return }
+    let i = s.cur
+    let d = s.docs[i]
+    if d.blank || !can_edit(d) { return }
+    comp_close(mut s)
+    let line = line_of(d, d.caret)
+    let col = column(d.text, d.lines[line], d.caret, d.tab)
+    let diag_i = diag_on_line(d, line)
+    if diag_i != NONE && d.lsp_diags[diag_i].msg_idx < d.lsp_diag_msgs.len() {
+        let sp = d.lsp_diags[diag_i]
+        let txt = d.lsp_diag_msgs[sp.msg_idx]
+        let sev_name = match sp.sev {
+            .Error => "Error"
+            .Warning => "Warning"
+            .Info => "Info"
+            .Hint => "Hint"
+        }
+        s.hover.open = true
+        s.hover.line = line
+        s.hover.col = col
+        s.hover.title = if txt.code.len() > 0u64 { "${sev_name} (${txt.code})" } else { copy_str(sev_name) }
+        s.hover.body = copy_str(txt.msg)
+        return
+    }
+    let word = word_at(d, d.caret)
+    if word.len() == 0u64 {
+        s.note = copy_str("no hover info here")
+        return
+    }
+    s.hover.open = true
+    s.hover.line = line
+    s.hover.col = col
+    s.hover.title = copy_str(word)
+    s.hover.body = if s.lsp_status == .Ready { copy_str("waiting for language server…") } else { copy_str("no language server attached") }
+}

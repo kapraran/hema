@@ -1,0 +1,110 @@
+namespace hema
+
+pub fn test_lsp_utf16_ascii_and_multibyte() {
+    let line = "abé😀z"
+    // byte offsets: a=0, b=1, é=2..4 (2 bytes, 1 u16), 😀=4..8 (4 bytes, 2 u16), z=8..9
+    assert utf16_to_byte(line, 0u64) == 0u64
+    assert utf16_to_byte(line, 2u64) == 2u64
+    assert utf16_to_byte(line, 3u64) == 4u64
+    assert utf16_to_byte(line, 5u64) == 8u64
+    assert utf16_to_byte(line, 6u64) == 9u64
+    assert byte_to_utf16(line, 0u64) == 0u64
+    assert byte_to_utf16(line, 2u64) == 2u64
+    assert byte_to_utf16(line, 4u64) == 3u64
+    assert byte_to_utf16(line, 8u64) == 5u64
+    assert byte_to_utf16(line, 9u64) == 6u64
+}
+
+pub fn test_lsp_frame_encode_decode() {
+    let buf = ""
+    let body = "{\"jsonrpc\":\"2.0\"}"
+    lsp_encode_frame(mut buf, body)
+    assert lsp_decode_len("Content-Length: 10") is .None
+    match lsp_decode_len(buf) {
+        .Some(info) => {
+            assert info[1u64] == body.len()
+            assert buf[info[0u64]..info[0u64] + info[1u64]] == body
+        }
+        .None => assert false
+    }
+    match lsp_decode_len("content-length:   42\r\nContent-Type: foo\r\n\r\n") {
+        .Some(info) => assert info[1u64] == 42u64
+        .None => assert false
+    }
+}
+
+pub fn test_lsp_uri_roundtrip() {
+    let win = "C:\\Users\\test\\my file.go"
+    let uri = path_to_uri(win)
+    assert uri == "file:///c:/Users/test/my%20file.go"
+    assert uri_to_path(uri) == "c:/Users/test/my file.go"
+    let posix = "/tmp/hello world.rs"
+    assert path_to_uri(posix) == "file:///tmp/hello%20world.rs"
+    assert uri_to_path("file:///tmp/hello%20world.rs") == posix
+}
+
+pub fn test_lsp_diags_sort_counts_and_nav() {
+    let d = new_doc("a.go", "line0\nline1\nline2\nline3\n")
+    let spans: Vec<DiagSpan> = []
+    let msgs: Vec<DiagText> = []
+    insert_diag_sorted(mut spans, mut msgs, DiagSpan { line: 2u64, start: 1u64, end: 3u64, sev: .Warning }, DiagText { msg: "warn2" })
+    insert_diag_sorted(mut spans, mut msgs, DiagSpan { line: 0u64, start: 0u64, end: 4u64, sev: .Info }, DiagText { msg: "info0" })
+    insert_diag_sorted(mut spans, mut msgs, DiagSpan { line: 2u64, start: 0u64, end: 2u64, sev: .Error }, DiagText { msg: "err2" })
+    set_doc_diags(mut d, move spans, move msgs)
+
+    assert d.lsp_errs == 1u64
+    assert d.lsp_warns == 1u64
+    assert diag_lower_bound(d.lsp_diags, 2u64) == 1u64
+    let best = diag_on_line(d, 2u64)
+    assert best != NONE
+    assert d.lsp_diags[best].sev == .Error
+    assert next_diag_index(d.lsp_diags, 0u64, false) == 1u64
+    assert next_diag_index(d.lsp_diags, 2u64, false) == 0u64
+    assert next_diag_index(d.lsp_diags, 0u64, true) == 2u64
+}
+
+pub fn test_autocomplete_local_merge_and_accept() {
+    let s = new_state()
+    s.docs[0u64] = new_doc("test.blood", "fn alpha_one() {}\nfn alpha_two() {}\nalp")
+    s.docs[0u64].caret = s.docs[0u64].text.len()
+    s.docs[0u64].anchor = s.docs[0u64].caret
+    comp_open(mut s)
+    assert s.comp_ui.open
+    assert s.comp_ui.hits.len() == 2u64
+
+    // Stale LSP merge must be ignored.
+    let stale: Vec<CompItem> = [CompItem { label: "alpha_stale", insert: "alpha_stale", detail: "fn", kind: .Function, from_lsp: true }]
+    comp_merge_lsp(mut s, s.comp_ui.req_id + 99u64, stale)
+    assert s.comp_ui.hits.len() == 2u64
+
+    // Current LSP merge prepends LSP candidate ahead of local words.
+    let fresh: Vec<CompItem> = [CompItem { label: "alpha_lsp", insert: "alpha_lsp", detail: "fn", kind: .Function, from_lsp: true }]
+    let req = s.comp_ui.req_id
+    comp_merge_lsp(mut s, req, fresh)
+    assert s.comp_ui.hits.len() == 3u64
+    assert s.comp_ui.items[s.comp_ui.hits[0u64]].label == "alpha_lsp"
+
+    let ver_before = s.docs[0u64].lsp_ver
+    assert comp_accept(mut s, 0u64)
+    assert !s.comp_ui.open
+    assert s.docs[0u64].text.ends_with("alpha_lsp")
+    assert s.docs[0u64].lsp_ver == ver_before + 1u64
+    assert s.docs[0u64].lsp_dirty
+}
+
+pub fn test_hover_toggle_on_diag_and_word() {
+    let s = new_state()
+    s.docs[0u64] = new_doc("main.go", "hello world\n")
+    let spans: Vec<DiagSpan> = []
+    let msgs: Vec<DiagText> = []
+    insert_diag_sorted(mut spans, mut msgs, DiagSpan { line: 0u64, start: 0u64, end: 5u64, sev: .Error }, DiagText { msg: "undefined: hello", code: "E1" })
+    set_doc_diags(mut s.docs[0u64], move spans, move msgs)
+    s.docs[0u64].caret = 2u64
+    s.docs[0u64].anchor = 2u64
+    hover_toggle(mut s)
+    assert s.hover.open
+    assert s.hover.title == "Error (E1)"
+    assert s.hover.body == "undefined: hello"
+    hover_toggle(mut s)
+    assert !s.hover.open
+}

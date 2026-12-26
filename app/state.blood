@@ -123,6 +123,8 @@ const ARMED_QUIT: u64 = 18446744073709551615
     Status(u64)
     /// The git branch button in the status bar.
     Branch
+    /// The LSP status / diagnostics chip in the status bar.
+    Lsp
 }
 
 /// The window buttons, which `app/frame` keeps up with.
@@ -224,6 +226,12 @@ pub enum Msg {
     StatusPick(Choice)
     /// Click on the git branch button in the status bar.
     BranchPick
+    /// Click on a row in the floating autocomplete popup.
+    CompPick(u64)
+    /// Click on the LSP status chip in the status bar.
+    LspPick
+    /// A language server pushed fresh diagnostics or completions.
+    LspReady
     /// In a terminal: pane, row, column, shift held, click count
     TermDown(u64, u64, u64, bool, u32)
     /// row, column
@@ -415,6 +423,14 @@ pub struct State {
     instance_lock: u64 = 0u64
     /// Opt-in Vim modal editing state (`editor.vim`).
     vim: Vim = Vim {}
+    /// Floating autocomplete popup state (local-first + LSP merge hook).
+    comp_ui: CompState = CompState {}
+    /// Lightweight hover documentation card state.
+    hover: HoverState = HoverState {}
+    /// Active language server status summary for the status bar.
+    lsp_status: LspStatus = .Off
+    lsp_name: str = ""
+    lsp_note: str = ""
 }
 
 pub fn new_state() -> State {

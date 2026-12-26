@@ -63,7 +63,43 @@ fn paint_branch_chip(mut v: ui.View<Msg>, s: State, bw: f32, th: Theme, base_col
     label(mut v, s.branch, 26.0, 0.0, bw - 28.0, STATUS_H, fg, sans())
 }
 
-fn paint_status(mut v: ui.View<Msg>, s: State, width: f32, marks: [f32; 4], branch_w: f32) {
+fn status_lsp_w(mut v: ui.View<Msg>, s: State) -> f32 {
+    let d = s.docs[s.cur]
+    if s.armed != 0u64 || d.conflict || d.gone || d.blank || (s.settings.vim && s.vim.line_on) {
+        return 0.0
+    }
+    let show = s.lsp_status != .Off || d.lsp_errs > 0u64 || d.lsp_warns > 0u64
+    if !show { return 0.0 }
+    let text = lsp_chip_text(s, d)
+    v.measure_text(text, sans()) + 26.0
+}
+
+fn lsp_chip_text(s: State, d: Doc) -> str {
+    let name = if s.lsp_name.len() > 0u64 { copy_str(s.lsp_name) } else { copy_str("LSP") }
+    if d.lsp_errs > 0u64 && d.lsp_warns > 0u64 { "${name}  ×${d.lsp_errs} !${d.lsp_warns}" }
+    else if d.lsp_errs > 0u64 { "${name}  ×${d.lsp_errs}" }
+    else if d.lsp_warns > 0u64 { "${name}  !${d.lsp_warns}" }
+    else if s.lsp_status == .Starting { "${name}…" }
+    else if s.lsp_status == .Failed { "${name} !" }
+    else { name }
+}
+
+fn paint_lsp_chip(mut v: ui.View<Msg>, s: State, d: Doc, x: f32, w: f32, th: Theme, base_color: ui.Color) {
+    let hover = s.zone == .Lsp
+    let active = s.mode == .Choose && s.choosing == .Lsp
+    if hover || active {
+        round_fill(mut v, x, 3.0, w, STATUS_H - 5.0, 4.0, ink(if active { raised(th) } else { hovered(th) }))
+    }
+    let dot_color = if d.lsp_errs > 0u64 || s.lsp_status == .Failed { ink(ALARM_RED) }
+        else if d.lsp_warns > 0u64 { ink(th.number) }
+        else if s.lsp_status == .Ready { ink(th.added) }
+        else { ink(faint(th)) }
+    round_fill(mut v, x + 7.0, 10.5, 5.0, 5.0, 2.5, dot_color)
+    let fg = if hover || active { ink(th.fg) } else { base_color }
+    label(mut v, lsp_chip_text(s, d), x + 17.0, 0.0, w - 20.0, STATUS_H, fg, sans())
+}
+
+fn paint_status(mut v: ui.View<Msg>, s: State, width: f32, marks: [f32; 4], branch_w: f32, lsp_w: f32) {
     let th = theme(s.theme)
     let n = s.cur
     if s.armed != 0u64 {
@@ -98,6 +134,11 @@ fn paint_status(mut v: ui.View<Msg>, s: State, width: f32, marks: [f32; 4], bran
         branch_w + 14.0
     } else {
         16.0
+    }
+    if lsp_w > 0.0 {
+        let chip_x = if branch_w > 0.0 { branch_w + 10.0 } else { 8.0 }
+        paint_lsp_chip(mut v, s, s.docs[n], chip_x, lsp_w, th, color)
+        left_x = chip_x + lsp_w + 10.0
     }
     if s.docs[n].blank {
         label(mut v, s.note, left_x, 0.0, std.f32.max(width - left_x - 16.0, 40.0), STATUS_H, color, sans())
@@ -169,7 +210,15 @@ fn paint_status(mut v: ui.View<Msg>, s: State, width: f32, marks: [f32; 4], bran
         let pk = pending_keys(s.vim)
         if pk.len() > 0u64 { "${mode_label(s.vim.mode)}  ${pk}     " } else { "${mode_label(s.vim.mode)}     " }
     } else { copy_str("") }
-    label(mut v, "${vim_tag}${crumb}${s.note}", left_x, 0.0, std.f32.max(at - left_x - 12.0, 60.0), STATUS_H, color, sans())
+    let status_note = if s.note.len() > 0u64 {
+        copy_str(s.note)
+    } else if !s.docs[n].lsp_diags.is_empty() {
+        let di = diag_on_line(s.docs[n], l)
+        if di != NONE && s.docs[n].lsp_diags[di].msg_idx < s.docs[n].lsp_diag_msgs.len() {
+            copy_str(s.docs[n].lsp_diag_msgs[s.docs[n].lsp_diags[di].msg_idx].msg)
+        } else { copy_str("") }
+    } else { copy_str("") }
+    label(mut v, "${vim_tag}${crumb}${status_note}", left_x, 0.0, std.f32.max(at - left_x - 12.0, 60.0), STATUS_H, color, sans())
     label(mut v, place, at, 0.0, wide, STATUS_H, color, sans())
     let names = [indent_name(s.docs[n]), ending_name(s.docs[n]), copy_str(s.docs[n].lang.label())]
     for k in 0..3u64 {
