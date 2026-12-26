@@ -157,7 +157,9 @@ fn enclosing_sym_near(d: Doc, caret_line: u64) -> str {
         if i < end {
             let c = tb[i]
             let hit = if md { i == a && c == '#' } else {
-                (c == 'f' || c == 'p' || c == 'c' || c == 't' || c == 's' || c == 'e' || c == 'i' || c == 'd' || c == 'm' || c == 'r' || c == 'n' || c == 'a' || c == 'l') && declares(d.text, i, end)
+                c >= 'a' && c <= 't' && i + 1u64 < end && tb[i + 1u64] >= 'a' && tb[i + 1u64] <= 'z'
+                    && ((DECL_SECOND[(c - 'a').to_u64()] >> (tb[i + 1u64] - 'a').to_u32()) & 1u32) != 0u32
+                    && declares(d.text, i, end)
             }
             if hit {
                 let b = std.num.min(end, i + 80u64)

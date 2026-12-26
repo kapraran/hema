@@ -106,10 +106,17 @@ fn lsp_doc_by_uri(s: State, uri: str) -> u64 {
     NONE
 }
 
-/// True when `path` is a `.blood` source file.
+/// True when `path` is a `.blood` source file (zero allocation).
 fn is_blood_file(path: str) -> bool {
-    let lo = lowered(path)
-    lo.ends_with(".blood")
+    let n = path.len()
+    if n < 6u64 { return false }
+    let b: [u8] = path
+    b[n - 6u64] == '.'
+        && lower(b[n - 5u64]) == 'b'
+        && lower(b[n - 4u64]) == 'l'
+        && lower(b[n - 3u64]) == 'o'
+        && lower(b[n - 2u64]) == 'o'
+        && lower(b[n - 1u64]) == 'd'
 }
 
 /// Find the folder containing `package.blood` for `file_path`, checking `root` first then walking up up to 8 parents.
@@ -475,15 +482,18 @@ fn lsp_sync_active(mut s: State, send_changes: bool) {
     if !s.settings.lsp_enabled || s.lsp_status != .Ready { return }
     let i = s.cur
     if i >= s.docs.len() || s.docs[i].blank || s.docs[i].term != 0u64 { return }
+    let need_open = !s.docs[i].lsp_open
+    let need_change = !need_open && send_changes && s.docs[i].lsp_dirty
+    if !need_open && !need_change { return }
     if !is_blood_file(s.docs[i].path) { return }
     let max_bytes = s.settings.lsp_max_file_kb * 1024u64
     if s.docs[i].text.len() > max_bytes { return }
     let uri = path_to_uri(s.docs[i].path)
-    if !s.docs[i].lsp_open {
+    if need_open {
         s.lsp_out.push(lsp_did_open_msg(uri, "blood", s.docs[i].lsp_ver, s.docs[i].text))
         s.docs[i].lsp_open = true
         s.docs[i].lsp_dirty = false
-    } else if send_changes && s.docs[i].lsp_dirty {
+    } else {
         s.lsp_out.push(lsp_did_change_msg(uri, s.docs[i].lsp_ver, s.docs[i].text))
         s.docs[i].lsp_dirty = false
     }
@@ -590,17 +600,16 @@ fn lsp_thread(move share: std.sync.Shared<std.sync.Mutex<LspBox>>, host: u64, in
         if got > 0u64 {
             rx.push_bytes(chunk.view_of()[0u64..got])
             let pushed = false
+            let off: u64 = 0
+            let rx_len = rx.len()
             loop {
-                let avail = std.text.from_utf8_lossy(rx.view_of())
-                match lsp_decode_len(avail) {
+                match lsp_decode_len_bytes(rx.view_of(), off) {
                     .Some(info) => {
                         let start = info[0u64]
                         let len = info[1u64]
-                        if rx.len() < start + len { break }
+                        if start + len > rx_len { break }
                         let body = std.text.from_utf8_lossy(rx.view_of()[start..start + len])
-                        let rest = std.bytes.Bytes.with_capacity(rx.len() - (start + len))
-                        rest.push_bytes(rx.view_of()[start + len..rx.len()])
-                        rx = move rest
+                        off = start + len
                         let ev = LspEvent {}
                         let ids = std.sync.Shared.with_mutex(share, |b| (b.hover_id, b.def_id))
                         if lsp_parse_message(body, init_id, ids.0, ids.1, mut ev) {
@@ -610,6 +619,14 @@ fn lsp_thread(move share: std.sync.Shared<std.sync.Mutex<LspBox>>, host: u64, in
                     }
                     .None => break
                 }
+            }
+            if off == rx_len {
+                rx.clear()
+            } else if off > 0u64 {
+                let rem = rx_len - off
+                let rest = std.bytes.Bytes.with_capacity(std.num.max(rem, 4096u64))
+                rest.push_bytes(rx.view_of()[off..rx_len])
+                rx = move rest
             }
             if pushed { let _ = Con.post_event(host, EV_TERM, 0u64, 0i64, 0i64) }
         }

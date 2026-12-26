@@ -261,7 +261,8 @@ fn grid_share(g: Grid, i: u64, a: PaneBox, mut out: [PaneBox; 6], mut leaf: u64)
         after = std.f32.max(after - least - 1.0, 0.0)
         // A hair over, so that a share of whole points comes out as those.
         let want = std.f32.floor(room * share_of(g, at).to_f32() / sum + 0.01)
-        let last = grid_end(g, at) < g.n && g.at[grid_end(g, at)] == ')'
+        let next_at = grid_end(g, at)
+        let last = next_at < g.n && g.at[next_at] == ')'
         let len = std.f32.max(if last { all - from } else { std.f32.min(want, all - from - after - 1.0) }, least)
         let part = if down { PaneBox { x: a.x, y: a.y + from, w: a.w, h: len } } else { PaneBox { x: a.x + from, y: a.y, w: len, h: a.h } }
         at = grid_share(g, at, part, mut out, mut leaf)

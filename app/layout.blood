@@ -72,8 +72,9 @@ fn caption_w(s: State) -> f32 { if s.caption.on { 3.0 * WIN_BTN + WIN_GRIP } els
 /// Lay out pane `p`'s tabs, over the pane itself. Each is as wide as its name; the longest give
 /// way first, and once they would drop under `TAB_MIN` the strip scrolls: from its `first`, moved
 /// only as far as brings the current tab into view when that is not the one last `seen`.
-fn bar(s: State, p: u64) -> Strip {
-    let b = pane_box(s, p)
+fn bar(s: State, p: u64) -> Strip { bar_in(s, p, pane_box(s, p)) }
+
+fn bar_in(s: State, p: u64, b: PaneBox) -> Strip {
     // Those at the top of the window share the bar with what is at its ends.
     let up = b.y == 0.0
     let x = if up && p == 0u64 { block_w(s) } else { b.x }
@@ -182,9 +183,11 @@ fn name_end(s: State) -> f32 {
     std.f32.min(NAME_X + std.f32.ceil(wide) + 34.0, toggle_x(s) - 4.0)
 }
 
-fn top_map(s: State) -> TopMap {
+fn top_map(s: State) -> TopMap { top_map_in(s, pane_boxes(s)) }
+
+fn top_map_in(s: State, boxes: [PaneBox; 6]) -> TopMap {
     let m = TopMap { name_end: name_end(s), toggle: toggle_x(s), n: std.num.min(pane_count(s), MAX_PANES) }
-    for p in 0..m.n { m.bars[p] = bar(s, p) }
+    for p in 0..m.n { m.bars[p] = bar_in(s, p, boxes[p]) }
     m
 }
 
@@ -407,6 +410,7 @@ fn visible_rows(s: State, first: u64, count: u64) -> Vec<Row> { visible_rows_for
 fn visible_rows_for(s: State, n: u64, first: u64, count: u64, wide: f32) -> Vec<Row> {
     let cols = cols_in(s, n, wide)
     let out: Vec<Row> = []
+    out.reserve(count)
     let l = visual_to_doc_line(s.docs[n], first)
     while l < s.docs[n].lines.len() && out.len() < count {
         let a = s.docs[n].lines[l]

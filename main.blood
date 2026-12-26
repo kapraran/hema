@@ -91,6 +91,7 @@ pub fn main() -> u8 {
         // Lazy background Blood LSP client (spawns only when lsp.enabled and a .blood file is open).
         let lsp_box = std.sync.Shared.new_mutex(LspBox {})
         let lsp_busy = false
+        let lsp_checked_path = copy_str("")
         // Where the pointer was at the last check, and whether what it rests on was looked up.
         let mouse_at: [f32; 2] = [0.0, 0.0]
         let asked = true
@@ -231,27 +232,30 @@ pub fn main() -> u8 {
                     let _ = r.send(mut state, ui.app.MAIN, .GitReady, |mut s, move msg, mut cmds| { update(mut s, move msg); perform(mut s, mut cmds, host) })
                 }
             }
-            if inited && state.settings.lsp_enabled && state.lsp_status == .Off && state.cur < state.docs.len() && is_blood_file(state.docs[state.cur].path) {
-                let pkg = blood_package_root(state.root, state.docs[state.cur].path)
-                if pkg.len() > 0u64 {
-                    let init_id = lsp_next_id(mut state)
-                    let root_uri = path_to_uri(pkg)
-                    state.lsp_status = .Starting
-                    state.lsp_root = copy_str(pkg)
-                    state.lsp_out.push(lsp_init_msg(init_id, root_uri))
-                    let exe = find_blood_exe()
-                    let started = std.sync.Shared.with_mutex(lsp_box, |mut b| {
-                        if b.running { return false }
-                        b.running = true
-                        b.stop = false
-                        b.root = copy_str(pkg)
-                        b.program = copy_str(exe)
-                        b.init_id = init_id
-                        true
-                    })
-                    if started {
-                        jobs.push(fork { lsp_thread(move lsp_box.share(), host, init_id) })
-                        lsp_busy = true
+            if inited && state.settings.lsp_enabled && state.lsp_status == .Off && state.cur < state.docs.len() && state.docs[state.cur].path != lsp_checked_path {
+                lsp_checked_path = copy_str(state.docs[state.cur].path)
+                if is_blood_file(lsp_checked_path) {
+                    let pkg = blood_package_root(state.root, lsp_checked_path)
+                    if pkg.len() > 0u64 {
+                        let init_id = lsp_next_id(mut state)
+                        let root_uri = path_to_uri(pkg)
+                        state.lsp_status = .Starting
+                        state.lsp_root = copy_str(pkg)
+                        state.lsp_out.push(lsp_init_msg(init_id, root_uri))
+                        let exe = find_blood_exe()
+                        let started = std.sync.Shared.with_mutex(lsp_box, |mut b| {
+                            if b.running { return false }
+                            b.running = true
+                            b.stop = false
+                            b.root = copy_str(pkg)
+                            b.program = copy_str(exe)
+                            b.init_id = init_id
+                            true
+                        })
+                        if started {
+                            jobs.push(fork { lsp_thread(move lsp_box.share(), host, init_id) })
+                            lsp_busy = true
+                        }
                     }
                 }
             }
@@ -259,7 +263,7 @@ pub fn main() -> u8 {
                 if state.lsp_status == .Ready {
                     lsp_sync_active(mut state, false)
                 }
-                if !state.lsp_out.is_empty() || state.lsp_hover_req != 0u64 || state.lsp_def_req != 0u64 {
+                if !state.lsp_out.is_empty() {
                     let send_now: Vec<str> = []
                     pour(mut state.lsp_out, mut send_now)
                     let hid = state.lsp_hover_req

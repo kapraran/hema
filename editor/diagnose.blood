@@ -78,54 +78,95 @@ fn checks_brackets(lang: Lang) -> bool {
     }
 }
 
+/// Byte class for `diagnose_brackets`: 0=skip, 1='/', 2=quote, 3=open, 4=close.
+const DIAG_CHAR: [u8; 128] = [
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 2, 0, 0, 0, 0, 2, 3, 4, 0, 0, 0, 0, 0, 1,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 4, 0, 0,
+    2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 4, 0, 0,
+]
+
 /// Single-pass bracket balance check skipping `//` line comments, `/* */` blocks, and strings.
-/// Uses a compact parallel stack; reports unmatched closers and remaining unclosed openers.
+/// Uses an inline 64-deep stack (zero heap alloc for normal nesting) + overflow Vec, and 128-byte LUT.
 fn diagnose_brackets(d: Doc, mut spans: Vec<DiagSpan>, mut msgs: Vec<DiagText>) {
     let bytes: [u8] = d.text
     let n = bytes.len()
-    let stack_ch: Vec<u8> = []
-    let stack_at: Vec<u64> = []
+    let st_ch: [u8; 64] = [0u8; 64]
+    let st_at: [u64; 64] = [0u64; 64]
+    let depth: u64 = 0
+    let over_ch: Vec<u8> = []
+    let over_at: Vec<u64> = []
     let i: u64 = 0
     while i < n && spans.len() < DIAG_MAX_COUNT {
         let c = bytes[i]
-        // Line comment `//`
-        if c == '/' && i + 1u64 < n && bytes[i + 1u64] == '/' {
-            i = std.bytes.find_byte(d.text, i + 2u64, n, 10u8)
+        if c >= 128u8 { i += 1u64; continue }
+        let kind = DIAG_CHAR[c.to_u64()]
+        if kind == 0u8 { i += 1u64; continue }
+        if kind == 1u8 {
+            if i + 1u64 < n {
+                let c2 = bytes[i + 1u64]
+                if c2 == '/' {
+                    i = std.bytes.find_byte(d.text, i + 2u64, n, 10u8)
+                    continue
+                }
+                if c2 == '*' {
+                    let end = std.bytes.find(d.text, i + 2u64, n, "*/")
+                    i = if end < n { end + 2u64 } else { n }
+                    continue
+                }
+            }
+            i += 1u64
             continue
         }
-        // Block comment `/* ... */`
-        if c == '/' && i + 1u64 < n && bytes[i + 1u64] == '*' {
-            let end = std.bytes.find(d.text, i + 2u64, n, "*/")
-            i = if end < n { end + 2u64 } else { n }
-            continue
-        }
-        // String or char literal
-        if c == '"' || c == '\'' || c == '`' {
+        if kind == 2u8 {
             let q = c
             i += 1u64
+            if q == '`' {
+                let end = std.bytes.find_byte(d.text, i, n, '`')
+                i = if end < n { end + 1u64 } else { n }
+                continue
+            }
             while i < n {
                 let sc = bytes[i]
-                if sc == '\\' && q != '`' { i += 2u64; continue }
-                if sc == q { i += 1u64; break }
-                if sc == 10u8 && q != '`' { i += 1u64; break }
+                if sc == '\\' { i += 2u64; continue }
+                if sc == q || sc == 10u8 { i += 1u64; break }
                 i += 1u64
             }
             continue
         }
-        if c == '(' || c == '[' || c == '{' {
-            stack_ch.push(c)
-            stack_at.push(i)
-        } else if c == ')' || c == ']' || c == '}' {
+        if kind == 3u8 {
+            if depth < 64u64 {
+                st_ch[depth] = c
+                st_at[depth] = i
+                depth += 1u64
+            } else {
+                over_ch.push(c)
+                over_at.push(i)
+            }
+        } else {
             let expect: u8 = if c == ')' { '(' } else if c == ']' { '[' } else { '{' }
-            if stack_ch.is_empty() {
+            if depth == 0u64 {
                 let lc = offset_to_line_col(d, i)
                 let msg = if c == ')' { "Unmatched ')'" } else if c == ']' { "Unmatched ']'" } else { "Unmatched '}'" }
                 insert_diag_sorted(mut spans, mut msgs, DiagSpan { line: lc[0u64], start: lc[1u64], end: lc[1u64] + 1u64, sev: .Error }, DiagText { msg: copy_str(msg), code: "bracket", source: "hema" })
-            } else {
-                let top = stack_ch[stack_ch.len() - 1u64]
+            } else if !over_ch.is_empty() {
+                let top = over_ch[over_ch.len() - 1u64]
                 if top == expect {
-                    stack_ch.truncate(stack_ch.len() - 1u64)
-                    stack_at.truncate(stack_at.len() - 1u64)
+                    over_ch.truncate(over_ch.len() - 1u64)
+                    over_at.truncate(over_at.len() - 1u64)
+                } else {
+                    let lc = offset_to_line_col(d, i)
+                    let msg = if c == ')' { "Unexpected ')'" } else if c == ']' { "Unexpected ']'" } else { "Unexpected '}'" }
+                    insert_diag_sorted(mut spans, mut msgs, DiagSpan { line: lc[0u64], start: lc[1u64], end: lc[1u64] + 1u64, sev: .Error }, DiagText { msg: copy_str(msg), code: "bracket", source: "hema" })
+                }
+            } else {
+                let top = st_ch[depth - 1u64]
+                if top == expect {
+                    depth -= 1u64
                 } else {
                     let lc = offset_to_line_col(d, i)
                     let msg = if c == ')' { "Unexpected ')'" } else if c == ']' { "Unexpected ']'" } else { "Unexpected '}'" }
@@ -137,12 +178,21 @@ fn diagnose_brackets(d: Doc, mut spans: Vec<DiagSpan>, mut msgs: Vec<DiagText>) 
     }
     // Report up to 8 remaining unclosed openers from the top of the stack.
     let reported: u64 = 0
-    while !stack_ch.is_empty() && spans.len() < DIAG_MAX_COUNT && reported < 8u64 {
-        let last = stack_ch.len() - 1u64
-        let op = stack_ch[last]
-        let at = stack_at[last]
-        stack_ch.truncate(last)
-        stack_at.truncate(last)
+    while !over_ch.is_empty() && spans.len() < DIAG_MAX_COUNT && reported < 8u64 {
+        let last = over_ch.len() - 1u64
+        let op = over_ch[last]
+        let at = over_at[last]
+        over_ch.truncate(last)
+        over_at.truncate(last)
+        let lc = offset_to_line_col(d, at)
+        let msg = if op == '(' { "Unclosed '('" } else if op == '[' { "Unclosed '['" } else { "Unclosed '{'" }
+        insert_diag_sorted(mut spans, mut msgs, DiagSpan { line: lc[0u64], start: lc[1u64], end: lc[1u64] + 1u64, sev: .Error }, DiagText { msg: copy_str(msg), code: "bracket", source: "hema" })
+        reported += 1u64
+    }
+    while depth > 0u64 && spans.len() < DIAG_MAX_COUNT && reported < 8u64 {
+        depth -= 1u64
+        let op = st_ch[depth]
+        let at = st_at[depth]
         let lc = offset_to_line_col(d, at)
         let msg = if op == '(' { "Unclosed '('" } else if op == '[' { "Unclosed '['" } else { "Unclosed '{'" }
         insert_diag_sorted(mut spans, mut msgs, DiagSpan { line: lc[0u64], start: lc[1u64], end: lc[1u64] + 1u64, sev: .Error }, DiagText { msg: copy_str(msg), code: "bracket", source: "hema" })

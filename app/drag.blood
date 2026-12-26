@@ -54,6 +54,12 @@ fn let_go(mut s: State) {
 }
 
 fn drop_map(s: State) -> DropMap {
+    if !s.grab.on { return DropMap {} }
+    let boxes = pane_boxes(s)
+    drop_map_in(s, boxes, top_map_in(s, boxes))
+}
+
+fn drop_map_in(s: State, boxes: [PaneBox; 6], tops: TopMap) -> DropMap {
     let m = DropMap {}
     if !s.grab.on { return m }
     m.grab = s.grab
@@ -61,9 +67,9 @@ fn drop_map(s: State) -> DropMap {
     m.all = split_box(s)
     m.grid = grid_of(s)
     m.n = std.num.min(pane_count(s), MAX_PANES)
-    m.boxes = pane_boxes(s)
+    m.boxes = boxes
     m.sole = s.grab.pane < s.panes.len() && s.panes[s.grab.pane].tabs.len() == 1u64
-    for p in 0..m.n { m.bars[p] = bar(s, p) }
+    m.bars = tops.bars
     m
 }
 

@@ -103,28 +103,19 @@ fn parse_i64_slice(s: str, a: u64, b: u64) -> i64 {
     val
 }
 
-/// True when `s` is 40 lowercase hex digits (a Git SHA-1 header line).
-fn is_hex40(rb: [u8], a: u64, b: u64) -> bool {
-    if b - a < 40u64 { return false }
-    let c0 = rb[a]
-    if !((c0 >= '0' && c0 <= '9') || (c0 >= 'a' && c0 <= 'f')) { return false }
-    if b - a > 40u64 && rb[a + 40u64] != 32u8 { return false }
-    let k: u64 = 1
-    while k < 40u64 {
-        let c = rb[a + k]
-        if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) { return false }
-        k += 1u64
-    }
-    true
-}
-
 /// 64-bit fingerprint of a 40-byte SHA header for 1-instruction lookup before full compare.
-@overflow(wrap) fn sha_key40(rb: [u8], pos: u64) -> u64 {
+@overflow(wrap) @inline
+fn sha_key40(rb: [u8], pos: u64) -> u64 {
     let h: u64 = 14695981039346656037u64
-    for i in [0u64, 1u64, 2u64, 3u64, 36u64, 37u64, 38u64, 39u64] {
-        h = (h ^ rb[pos + i].to_u64()) * 1099511628211u64
-    }
-    h
+    h = (h ^ rb[pos].to_u64()) * 1099511628211u64
+    h = (h ^ rb[pos + 1u64].to_u64()) * 1099511628211u64
+    h = (h ^ rb[pos + 2u64].to_u64()) * 1099511628211u64
+    h = (h ^ rb[pos + 3u64].to_u64()) * 1099511628211u64
+    h = (h ^ rb[pos + 36u64].to_u64()) * 1099511628211u64
+    h = (h ^ rb[pos + 37u64].to_u64()) * 1099511628211u64
+    h = (h ^ rb[pos + 38u64].to_u64()) * 1099511628211u64
+    h = (h ^ rb[pos + 39u64].to_u64()) * 1099511628211u64
+    h | 1u64
 }
 
 fn find_commit_idx(commits: Vec<CommitInfo>, keys: Vec<u64>, key: u64, sha: str) -> u32 {
@@ -150,11 +141,14 @@ fn parse_blame_porcelain(raw: str, max_lines: u64, mut commits: Vec<CommitInfo>,
     commits.reserve(32u64)
     let keys: Vec<u64> = []
     keys.reserve(32u64)
+    // Direct-mapped 64-slot SHA cache for O(1) commit lookup across interleaved blame hunks.
+    let cache_k: [u64; 64] = [0u64; 64]
+    let cache_v: [u32; 64] = [0u32; 64]
     let rb: [u8] = raw
     let pos: u64 = 0
     let cur_idx: u32 = NO_BLAME_IDX
-    let cur_key: u64 = 0
     let cur_is_new = false
+    let expect_header = true
     while pos < n && line_map.len() < max_lines {
         let nl = std.bytes.find_byte(raw, pos, n, 10u8)
         let e = if nl > pos && rb[nl - 1u64] == 13u8 { nl - 1u64 } else { nl }
@@ -164,6 +158,40 @@ fn parse_blame_porcelain(raw: str, max_lines: u64, mut commits: Vec<CommitInfo>,
                 // Content line terminates the current blame entry.
                 line_map.push(cur_idx)
                 cur_is_new = false
+                expect_header = true
+            } else if expect_header && e - pos >= 40u64 && (e - pos == 40u64 || rb[pos + 40u64] == 32u8) {
+                expect_header = false
+                let sha = raw[pos..pos + 40u64]
+                if b0 == '0' && sha == ZERO_SHA {
+                    cur_idx = UNCOMMITTED_IDX
+                    cur_is_new = false
+                } else {
+                    let key = sha_key40(rb, pos)
+                    let slot = (key >> 1u64) & 63u64
+                    if cache_k[slot] == key && commits[cache_v[slot].to_u64()].sha == sha {
+                        cur_idx = cache_v[slot]
+                        cur_is_new = false
+                    } else {
+                        let found = find_commit_idx(commits, keys, key, sha)
+                        if found != NO_BLAME_IDX {
+                            cur_idx = found
+                            cache_k[slot] = key
+                            cache_v[slot] = found
+                            cur_is_new = false
+                        } else {
+                            let c = CommitInfo {
+                                sha: copy_str(sha)
+                                short_sha: copy_str(sha[0u64..7u64])
+                            }
+                            cur_idx = commits.len().to_u32()
+                            keys.push(key)
+                            commits.push(move c)
+                            cache_k[slot] = key
+                            cache_v[slot] = cur_idx
+                            cur_is_new = true
+                        }
+                    }
+                }
             } else if cur_is_new && (b0 == 'a' || b0 == 's') && cur_idx < commits.len().to_u32() {
                 let ci = cur_idx.to_u64()
                 let len = e - pos
@@ -173,35 +201,6 @@ fn parse_blame_porcelain(raw: str, max_lines: u64, mut commits: Vec<CommitInfo>,
                     commits[ci].author_time = parse_i64_slice(raw, pos + 12u64, e)
                 } else if b0 == 's' && len > 8u64 && raw[pos..pos + 8u64] == "summary " {
                     commits[ci].summary = copy_str(raw[pos + 8u64..e])
-                }
-            } else if e - pos >= 40u64 && (e - pos == 40u64 || rb[pos + 40u64] == 32u8) && is_hex40(rb, pos, e) {
-                let sha = raw[pos..pos + 40u64]
-                if b0 == '0' && sha == ZERO_SHA {
-                    cur_idx = UNCOMMITTED_IDX
-                    cur_key = 0u64
-                    cur_is_new = false
-                } else {
-                    let key = sha_key40(rb, pos)
-                    if key == cur_key && cur_idx < commits.len().to_u32() && commits[cur_idx.to_u64()].sha == sha {
-                        cur_is_new = false
-                    } else {
-                        let found = find_commit_idx(commits, keys, key, sha)
-                        if found != NO_BLAME_IDX {
-                            cur_idx = found
-                            cur_key = key
-                            cur_is_new = false
-                        } else {
-                            let c = CommitInfo {
-                                sha: copy_str(sha)
-                                short_sha: copy_str(sha[0u64..7u64])
-                            }
-                            cur_idx = commits.len().to_u32()
-                            cur_key = key
-                            keys.push(key)
-                            commits.push(move c)
-                            cur_is_new = true
-                        }
-                    }
                 }
             }
         }

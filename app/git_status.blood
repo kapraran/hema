@@ -85,6 +85,7 @@ fn parse_status(raw: str, mut out: GitStatus) {
     out.ahead = 0u64
     out.behind = 0u64
     let n = raw.len()
+    if n > 256u64 { out.loose.reserve(std.num.min(n / 64u64 + 8u64, CHANGED_MAX)) }
     let p: u64 = 0
     while p + 2u64 < n {
         let e = std.bytes.find_byte(raw, p, n, 0u8)
@@ -135,14 +136,18 @@ fn parse_numstat(raw: str, mut files: Vec<ChangedFile>) {
             if from >= n { break }
             end = std.bytes.find_byte(raw, from, n, 0u8)
         }
+        let flen = files.len()
         let tries: u64 = 0
-        while tries < files.len() {
+        while tries < flen {
             if files[at].path.len() == end - from && raw[from..end] == files[at].path {
                 files[at].added = parse_i64_slice(raw, p, t1).to_u64()
                 files[at].removed = parse_i64_slice(raw, t1 + 1u64, t2).to_u64()
+                at += 1u64
+                if at >= flen { at = 0u64 }
                 break
             }
-            at = (at + 1u64) % files.len()
+            at += 1u64
+            if at >= flen { at = 0u64 }
             tries += 1u64
         }
         p = end + 1u64

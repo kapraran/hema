@@ -268,29 +268,37 @@ fn lsp_encode_frame(mut out: str, body: str) {
     out.push(body)
 }
 
-/// Parse an LSP header block from `buf`.
-/// Returns `[body_start, body_len]` when a complete `\r\n\r\n` header is present, else `.None`.
-fn lsp_decode_len(buf: str) -> Option<[u64; 2]> {
-    let n = buf.len()
-    let sep = std.bytes.find(buf, 0u64, n, "\r\n\r\n")
+/// Parse an LSP header block from raw bytes starting at `from`.
+/// Returns `[body_start, body_len]` (absolute offsets in `bytes`) when a complete `\r\n\r\n` header is present, else `.None`.
+fn lsp_decode_len_bytes(bytes: [u8], from: u64) -> Option<[u64; 2]> {
+    let n = bytes.len()
+    if from + 16u64 > n { return .None }
+    let sep = n
+    let i = from
+    while i + 3u64 < n {
+        if bytes[i] == 13u8 && bytes[i + 1u64] == 10u8 && bytes[i + 2u64] == 13u8 && bytes[i + 3u64] == 10u8 {
+            sep = i
+            break
+        }
+        i += 1u64
+    }
     if sep >= n { return .None }
-    let header = buf[0u64..sep]
-    let bytes: [u8] = header
-    let key = "content-length:"
-    let pos: u64 = 0
-    while pos + key.len() <= header.len() {
+    let key: [u8] = "content-length:"
+    let klen = key.len()
+    let pos = from
+    while pos + klen <= sep {
         let matched = true
         let j: u64 = 0
-        while j < key.len() {
-            if lower(bytes[pos + j]) != key.byte(j) { matched = false; break }
+        while j < klen {
+            if lower(bytes[pos + j]) != key[j] { matched = false; break }
             j += 1u64
         }
         if matched {
-            let p = pos + key.len()
-            while p < header.len() && (bytes[p] == 32u8 || bytes[p] == 9u8) { p += 1u64 }
+            let p = pos + klen
+            while p < sep && (bytes[p] == 32u8 || bytes[p] == 9u8) { p += 1u64 }
             let val: u64 = 0
             let any = false
-            while p < header.len() && bytes[p] >= '0' && bytes[p] <= '9' {
+            while p < sep && bytes[p] >= '0' && bytes[p] <= '9' {
                 val = val * 10u64 + (bytes[p] - '0').to_u64()
                 any = true
                 p += 1u64
@@ -298,30 +306,44 @@ fn lsp_decode_len(buf: str) -> Option<[u64; 2]> {
             if any { return .Some([sep + 4u64, val]) }
             return .None
         }
-        let nl = std.bytes.find_byte(header, pos, header.len(), 10u8)
-        if nl >= header.len() { break }
+        let nl = pos
+        while nl < sep && bytes[nl] != 10u8 { nl += 1u64 }
+        if nl >= sep { break }
         pos = nl + 1u64
     }
     .None
+}
+
+/// Parse an LSP header block from `buf`.
+/// Returns `[body_start, body_len]` when a complete `\r\n\r\n` header is present, else `.None`.
+fn lsp_decode_len(buf: str) -> Option<[u64; 2]> {
+    let bytes: [u8] = buf
+    lsp_decode_len_bytes(bytes, 0u64)
 }
 
 // ---- file URI <-> Windows/POSIX path ----------------------------------------
 
 /// Percent-encode spaces and reserved URI chars for `file://` URIs.
 fn uri_encode_path(path: str) -> str {
-    let out = std.text.with_capacity(path.len() + 8u64)
+    let n = path.len()
+    let out = std.text.with_capacity(n + 8u64)
     let bytes: [u8] = path
+    let run: u64 = 0
     let i: u64 = 0
-    while i < path.len() {
+    while i < n {
         let c = bytes[i]
-        if c == '\\' { out.push("/") }
-        else if c == 32u8 { out.push("%20") }
-        else if c == '#' { out.push("%23") }
-        else if c == '%' { out.push("%25") }
-        else if c == '?' { out.push("%3F") }
-        else { out.push(std.text.from_scalar(c.to_u32())) }
+        if c == '\\' || c == 32u8 || c == '#' || c == '%' || c == '?' {
+            if i > run { out.push(path[run..i]) }
+            if c == '\\' { out.push("/") }
+            else if c == 32u8 { out.push("%20") }
+            else if c == '#' { out.push("%23") }
+            else if c == '%' { out.push("%25") }
+            else { out.push("%3F") }
+            run = i + 1u64
+        }
         i += 1u64
     }
+    if run < n { out.push(path[run..n]) }
     out
 }
 
@@ -353,23 +375,29 @@ fn uri_to_path(uri: str) -> str {
     if rest.len() >= 4u64 && rest.byte(0u64) == '/' && rest.byte(2u64) == ':' && rest.byte(3u64) == '/' {
         rest = rest[1u64..rest.len()]
     }
-    let out = std.text.with_capacity(rest.len())
+    let n = rest.len()
+    let pct = std.bytes.find_byte(rest, 0u64, n, '%')
+    if pct >= n { return copy_str(rest) }
+    let out = std.text.with_capacity(n)
     let bytes: [u8] = rest
-    let i: u64 = 0
-    while i < rest.len() {
-        if bytes[i] == '%' && i + 2u64 < rest.len() {
+    let run: u64 = 0
+    let i = pct
+    while i < n {
+        if bytes[i] == '%' && i + 2u64 < n {
             let hi = hex_val(bytes[i + 1u64])
             let lo = hex_val(bytes[i + 2u64])
             if hi != 255u8 && lo != 255u8 {
+                if i > run { out.push(rest[run..i]) }
                 let dec = (hi << 4u8) | lo
                 out.push(std.text.from_scalar(dec.to_u32()))
                 i += 3u64
+                run = i
                 continue
             }
         }
-        out.push(rest[i..i + 1u64])
         i += 1u64
     }
+    if run < n { out.push(rest[run..n]) }
     out
 }
 

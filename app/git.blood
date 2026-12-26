@@ -32,17 +32,22 @@ fn read_git_branch() -> str needs { std.sys.Fs } {
 }
 
 /// 64-bit hash of a single line (32-bit FNV-1a + line length, ignoring trailing `\r`).
-fn hash_line_64(t: str, a: u64, b: u64) -> u64 {
-    let tb: [u8] = t
+@overflow(wrap) @inline
+fn hash_line_64_bytes(tb: [u8], a: u64, b: u64) -> u64 {
     let end = b
     if end > a && tb[end - 1u64] == 13u8 { end -= 1u64 }
     let h: u64 = 2166136261u64
     let i = a
     while i < end {
-        h = ((h ^ tb[i].to_u64()) * 16777619u64) & 0xFFFFFFFFu64
+        h = (h ^ tb[i].to_u64()) * 16777619u64
         i += 1u64
     }
-    ((end - a) << 32u64) | h
+    ((end - a) << 32u64) | (h & 0xFFFFFFFFu64)
+}
+
+fn hash_line_64(t: str, a: u64, b: u64) -> u64 {
+    let tb: [u8] = t
+    hash_line_64_bytes(tb, a, b)
 }
 
 /// Populate `d.git_head` from a HEAD file's text and compute initial gutter marks.
@@ -57,10 +62,12 @@ fn set_git_head_text(mut d: Doc, head_text: str, max_bytes: u64) {
         return
     }
     d.git_head_text = copy_str(head_text)
+    d.git_head.reserve(n / 40u64 + 16u64)
+    let hb: [u8] = head_text
     let pos: u64 = 0
     while pos <= n {
         let nl = std.bytes.find_byte(head_text, pos, n, 10u8)
-        d.git_head.push(hash_line_64(head_text, pos, nl))
+        d.git_head.push(hash_line_64_bytes(hb, pos, nl))
         if nl >= n { break }
         pos = nl + 1u64
     }
@@ -102,11 +109,15 @@ fn compute_git_diff(mut d: Doc) {
     d.git_marks.clear()
     if n_old == 0u64 || n_cur == 0u64 { return }
     // Hash current lines.
+    let tb: [u8] = d.text
+    let tlen = tb.len()
     let cur_h: Vec<u64> = []
     cur_h.reserve(n_cur)
     let l: u64 = 0
     while l < n_cur {
-        cur_h.push(hash_line_64(d.text, d.lines[l], line_end(d, l)))
+        let a = d.lines[l]
+        let b = if l + 1u64 < n_cur { d.lines[l + 1u64] - 1u64 } else { tlen }
+        cur_h.push(hash_line_64_bytes(tb, a, b))
         l += 1u64
     }
     // Initialize all marks to CLEAN.

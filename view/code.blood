@@ -231,6 +231,8 @@ fn paint_code_pane(mut v: ui.View<Msg>, s: State, n: u64, top: f32, view_left: u
     let out: Vec<TokSpan> = []
     let raw: Vec<syntax.Span> = []
     if !cached {
+        out.reserve(64u64)
+        raw.reserve(64u64)
         let l = k * STRIDE
         while l < first && l < s.docs[n].lines.len() {
             out.clear()

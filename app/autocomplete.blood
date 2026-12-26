@@ -46,8 +46,10 @@ fn comp_word_start(text: str, at: u64) -> u64 {
 }
 
 fn comp_has_label(items: Vec<CompItem>, label: str) -> bool {
+    let n = label.len()
+    let b0: u8 = if n > 0u64 { label.byte(0u64) } else { 0u8 }
     for it in items {
-        if it.label == label { return true }
+        if it.label.len() == n && (n == 0u64 || it.label.byte(0u64) == b0) && it.label == label { return true }
     }
     false
 }
@@ -77,11 +79,11 @@ fn comp_try_add(text: str, bytes: [u8], a: u64, from: u64, caret: u64, mut out: 
 fn comp_collect_local(d: Doc, from: u64, at: u64, mut out: Vec<CompItem>) {
     let bytes: [u8] = d.text
     let n = d.text.len()
-    let k: u64 = 1
     if at > from {
         // Nearly every byte is turned away by the first letter alone.
         let lo = lower(bytes[from])
         let up = if lo >= 'a' && lo <= 'z' { lo - 32u8 } else { lo }
+        let k: u64 = 1
         while k < WORD_REACH && out.len() < COMP_MAX {
             if k <= from { let c = bytes[from - k]; if c == lo || c == up { comp_try_add(d.text, bytes, from - k, from, at, mut out) } }
             if at + k < n && out.len() < COMP_MAX { let c = bytes[at + k]; if c == lo || c == up { comp_try_add(d.text, bytes, at + k, from, at, mut out) } }
@@ -90,21 +92,85 @@ fn comp_collect_local(d: Doc, from: u64, at: u64, mut out: Vec<CompItem>) {
         }
         return
     }
-    while k < WORD_REACH && out.len() < COMP_MAX {
-        if k <= from { comp_try_add(d.text, bytes, from - k, from, at, mut out) }
-        if at + k < n && out.len() < COMP_MAX { comp_try_add(d.text, bytes, at + k, from, at, mut out) }
-        k += 1u64
+    // Empty prefix: step word-by-word outward from `from` so each byte is visited once.
+    let lo_bound = if from > WORD_REACH { from - WORD_REACH } else { 0u64 }
+    let hi_bound = std.num.min(at + WORD_REACH, n)
+    let left = from
+    let right = at
+    while (left > lo_bound || right < hi_bound) && out.len() < COMP_MAX {
+        if left > lo_bound {
+            while left > lo_bound && !is_word(bytes[left - 1u64]) { left -= 1u64 }
+            if left > lo_bound {
+                let wb = left
+                while left > lo_bound && is_word(bytes[left - 1u64]) { left -= 1u64 }
+                let wa = left
+                if wa != from && wb - wa < 120u64 {
+                    let w = d.text[wa..wb]
+                    if !comp_has_label(out, w) {
+                        out.push(CompItem { label: copy_str(w), insert: copy_str(w), detail: "", kind: .Text, from_lsp: false })
+                    }
+                }
+            }
+        }
+        if right < hi_bound && out.len() < COMP_MAX {
+            while right < hi_bound && !is_word(bytes[right]) { right += 1u64 }
+            if right < hi_bound {
+                let wa = right
+                while right < hi_bound && is_word(bytes[right]) { right += 1u64 }
+                let wb = right
+                if wa != from && wb - wa < 120u64 {
+                    let w = d.text[wa..wb]
+                    if !comp_has_label(out, w) {
+                        out.push(CompItem { label: copy_str(w), insert: copy_str(w), detail: "", kind: .Text, from_lsp: false })
+                    }
+                }
+            }
+        }
     }
 }
 
 /// What a keyword declares, if it is one that a name follows.
 fn declared_by(tok: str) -> Option<CompKind> {
-    if tok == "fn" || tok == "func" || tok == "function" || tok == "def" || tok == "rpc" { return .Some(.Function) }
-    if tok == "struct" || tok == "enum" || tok == "type" || tok == "trait" || tok == "interface" || tok == "service" || tok == "message" { return .Some(.Type) }
-    if tok == "class" || tok == "impl" { return .Some(.Class) }
-    if tok == "module" || tok == "namespace" { return .Some(.Module) }
-    if tok == "const" || tok == "var" || tok == "let" { return .Some(.Variable) }
-    .None
+    let n = tok.len()
+    if n < 2u64 || n > 9u64 { return .None }
+    let c = tok.byte(0u64)
+    match n {
+        2u64 => if c == 'f' && tok == "fn" { .Some(.Function) } else { .None }
+        3u64 => {
+            if c == 'd' && tok == "def" { .Some(.Function) }
+            else if c == 'r' && tok == "rpc" { .Some(.Function) }
+            else if (c == 'v' && tok == "var") || (c == 'l' && tok == "let") { .Some(.Variable) }
+            else { .None }
+        }
+        4u64 => {
+            if c == 'f' && tok == "func" { .Some(.Function) }
+            else if (c == 'e' && tok == "enum") || (c == 't' && tok == "type") { .Some(.Type) }
+            else if c == 'i' && tok == "impl" { .Some(.Class) }
+            else { .None }
+        }
+        5u64 => {
+            if c == 't' && tok == "trait" { .Some(.Type) }
+            else if c == 'c' && tok == "class" { .Some(.Class) }
+            else if c == 'c' && tok == "const" { .Some(.Variable) }
+            else { .None }
+        }
+        6u64 => {
+            if c == 's' && tok == "struct" { .Some(.Type) }
+            else if c == 'm' && tok == "module" { .Some(.Module) }
+            else { .None }
+        }
+        7u64 => {
+            if (c == 's' && tok == "service") || (c == 'm' && tok == "message") { .Some(.Type) }
+            else { .None }
+        }
+        8u64 => if c == 'f' && tok == "function" { .Some(.Function) } else { .None }
+        9u64 => {
+            if c == 'i' && tok == "interface" { .Some(.Type) }
+            else if c == 'n' && tok == "namespace" { .Some(.Module) }
+            else { .None }
+        }
+        _ => .None
+    }
 }
 
 /// A declaration as it is shown, without the brace that opens its body.
@@ -251,21 +317,27 @@ fn find_decl_info(d: Doc, word: str) -> Option<(str, str)> {
     if d.blank || d.term != 0u64 || d.text.len() > DIAG_MAX_BYTES { return .None }
     let tb: [u8] = d.text
     let n = tb.len()
+    let wlen = word.len()
     let at: u64 = 0
     // Jump from one place the word stands to the next. Only after another word can it be declared.
     loop {
         at = std.bytes.find(d.text, at, n, word)
         if at >= n { return .None }
-        let e = at + word.len()
-        let p = at
-        while p > 0u64 && (tb[p - 1u64] == 32u8 || tb[p - 1u64] == 9u8) { p -= 1u64 }
-        let w = p
-        if p < at && (e >= n || !is_word(tb[e])) { while w > 0u64 && p - w < 10u64 && is_word(tb[w - 1u64]) { w -= 1u64 } }
-        if w < p && declared_by(d.text[w..p]) is .Some(_) {
-            let l = line_of(d, at)
-            let span = decl_span(d, l)
-            if span[0u64] < span[1u64] && decl_name(d.text[span[0u64]..span[1u64]]) is .Some(nm) && span[0u64] + nm.from == at {
-                return .Some((decl_head(d.text[span[0u64]..span[1u64]]), doc_comment_above(d, l)))
+        let e = at + wlen
+        if at > 1u64 && (tb[at - 1u64] == 32u8 || tb[at - 1u64] == 9u8) && (e >= n || !is_word(tb[e])) {
+            let p = at - 1u64
+            while p > 0u64 && (tb[p - 1u64] == 32u8 || tb[p - 1u64] == 9u8) { p -= 1u64 }
+            // Quick reject before scanning the keyword: every declaration keyword ends in a lowercase letter.
+            if p >= 2u64 && tb[p - 1u64] >= 'a' && tb[p - 1u64] <= 'z' {
+                let w = p - 1u64
+                while w > 0u64 && p - w < 10u64 && is_word(tb[w - 1u64]) { w -= 1u64 }
+                if declared_by(d.text[w..p]) is .Some(_) {
+                    let l = line_of(d, at)
+                    let span = decl_span(d, l)
+                    if span[0u64] < span[1u64] && decl_name(d.text[span[0u64]..span[1u64]]) is .Some(nm) && span[0u64] + nm.from == at {
+                        return .Some((decl_head(d.text[span[0u64]..span[1u64]]), doc_comment_above(d, l)))
+                    }
+                }
             }
         }
         at = e

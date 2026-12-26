@@ -13,6 +13,15 @@ fn paint_alarm(mut v: ui.View<Msg>, what: str, width: f32) {
 fn status_path(root: str, path: str) -> str {
     let p_has_bs = std.bytes.find_byte(path, 0u64, path.len(), 92u8) < path.len()
     let r_has_bs = std.bytes.find_byte(root, 0u64, root.len(), 92u8) < root.len()
+    if !p_has_bs && !r_has_bs {
+        if root.len() > 0u64 && path.len() > root.len() + 1u64 && path.starts_with(root) && path.byte(root.len()) == '/' {
+            return copy_str(path[root.len() + 1u64..path.len()])
+        }
+        if path.len() <= 48u64 { return copy_str(path) }
+        let from = path.len() - 46u64
+        while from < path.len() && is_cont(path.byte(from)) { from += 1u64 }
+        return "…${path[from..path.len()]}"
+    }
     let p = if p_has_bs { slashes(path) } else { copy_str(path) }
     let r = if r_has_bs { slashes(root) } else { copy_str(root) }
     if r.len() > 0u64 && p.len() > r.len() + 1u64 && p.starts_with(r) && p.byte(r.len()) == '/' {
@@ -36,7 +45,13 @@ fn status_marks(mut v: ui.View<Msg>, s: State, width: f32) -> [f32; 4] {
 }
 
 fn ending_name(d: Doc) -> str { if is_crlf(d) { "CRLF" } else { "LF" } }
-fn indent_name(d: Doc) -> str { if d.unit == 0u64 { "Tabs: ${d.tab}" } else { "Spaces: ${d.unit}" } }
+fn indent_name(d: Doc) -> str {
+    if d.unit == 0u64 {
+        match d.tab { 2u64 => "Tabs: 2", 4u64 => "Tabs: 4", 8u64 => "Tabs: 8", _ => "Tabs: ${d.tab}" }
+    } else {
+        match d.unit { 2u64 => "Spaces: 2", 4u64 => "Spaces: 4", 8u64 => "Spaces: 8", _ => "Spaces: ${d.unit}" }
+    }
+}
 
 /// The whole bar shows a warning, a question or Vim's command line.
 fn bar_taken(s: State) -> bool {
@@ -260,7 +275,7 @@ fn paint_status(mut v: ui.View<Msg>, s: State, width: f32, marks: [f32; 4], bran
     } else { copy_str("") }
     label(mut v, "${vim_tag}${crumb}${s.note}", left_x, 0.0, std.f32.max(at - left_x - 12.0, 60.0), STATUS_H, color, sans())
     label(mut v, place, at, 0.0, wide, STATUS_H, color, sans())
-    let names = [indent_name(s.docs[n]), ending_name(s.docs[n]), copy_str(s.docs[n].lang.label())]
+    let names = [indent_name(s.docs[n]), ending_name(s.docs[n]), s.docs[n].lang.label()]
     for k in 0..3u64 {
         let wide = marks[k + 1u64] - marks[k]
         let hover = s.zone == .Status(k)
