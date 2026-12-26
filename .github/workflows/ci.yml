@@ -14,7 +14,7 @@ jobs:
     name: Test
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: ./.github/actions/setup
         with:
           nsis: 'false'
@@ -29,7 +29,7 @@ jobs:
     name: Bench
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: ./.github/actions/setup
         with:
           nsis: 'false'
@@ -41,7 +41,7 @@ jobs:
     name: Package
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: ./.github/actions/setup
         with:
           nsis: 'true'
@@ -60,7 +60,7 @@ jobs:
           Move-Item dist\hema-*-setup.exe "dist\$name.exe"
           "name=$name" >> $env:GITHUB_OUTPUT
       - name: Upload installer
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: ${{ steps.installer.outputs.name }}
           path: dist\${{ steps.installer.outputs.name }}.exe
