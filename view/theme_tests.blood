@@ -35,3 +35,12 @@ test "every scheme has a name of its own" {
         for j in 0..i { assert theme_name(i) != theme_name(j) }
     }
 }
+
+test "every scheme defines distinct added and removed diff colors" {
+    for i in 0..THEME_COUNT {
+        let th = theme(i)
+        assert th.added <= 0xffffffu32
+        assert th.removed <= 0xffffffu32
+        assert th.added != th.removed
+    }
+}

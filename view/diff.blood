@@ -75,12 +75,12 @@ fn paint_diff_view(mut v: ui.View<Msg>, s: State, n: u64, top: f32, view_left: u
     let total = d.diff_rows.len()
     let side_by_side = wide >= DIFF_SIDE_MIN
 
-    let add_bg = ink(mix(th.bg, th.string, 28u32))
-    let del_bg = ink(mix(th.bg, th.op, 28u32))
-    let add_hi = ink(mix(th.bg, th.string, 58u32))
-    let del_hi = ink(mix(th.bg, th.op, 58u32))
-    let add_fg = ink(th.string)
-    let del_fg = ink(th.op)
+    let add_bg = ink(mix(th.bg, th.added, 28u32))
+    let del_bg = ink(mix(th.bg, th.removed, 28u32))
+    let add_hi = ink(mix(th.bg, th.added, 58u32))
+    let del_hi = ink(mix(th.bg, th.removed, 58u32))
+    let add_fg = ink(th.added)
+    let del_fg = ink(th.removed)
     let fg_ink = ink(th.fg)
     let num_ink = ink(faint(th))
     let dim_ink = ink(dimmed(th))

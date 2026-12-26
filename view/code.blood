@@ -6,8 +6,9 @@ fn tone_ink(th: Theme, t: Tok) -> ui.Color {
     match t {
         .Keyword => ink(th.keyword)
         .Heading => ink(th.func)
-        .Deleted => ink(th.op)
-        .StringLit | .Code | .Added => ink(th.string)
+        .Added => ink(th.added)
+        .Deleted => ink(th.removed)
+        .StringLit | .Code => ink(th.string)
         .Comment | .Quote | .Muted => ink(th.comment)
         .Number | .Constant => ink(th.number)
         .Type => ink(th.kind)

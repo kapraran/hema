@@ -198,7 +198,7 @@ fn icon_color(k: FileIcon, th: Theme) -> u32 {
         .Image => th.prop
         .Pkg => faint(th)
         .Docker => th.op
-        .Diff => th.op
+        .Diff => th.removed
         .Plain => faint(th)
     }
 }
