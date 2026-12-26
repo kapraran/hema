@@ -5,21 +5,46 @@ on:
     branches: [master]
   pull_request:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
+
 jobs:
-  windows:
+  test:
+    name: Test
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup
+        with:
+          nsis: 'false'
       - name: Check
         shell: pwsh
         run: blood check
       - name: Test
         shell: pwsh
         run: blood test
+
+  bench:
+    name: Bench
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
+        with:
+          nsis: 'false'
       - name: Bench
         shell: pwsh
         run: blood bench
+
+  package:
+    name: Package
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
+        with:
+          nsis: 'true'
       - name: Build and package
         shell: pwsh
         run: .\build.ps1 -Installer

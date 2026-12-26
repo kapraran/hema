@@ -1,24 +1,50 @@
 name: Setup Blood
 description: Install the pinned Blood compiler, NSIS and LLVM on PATH
+inputs:
+  version:
+    description: Blood compiler version to install
+    default: '0.0.23'
+  nsis:
+    description: Install NSIS (only needed to build the installer)
+    default: 'true'
 runs:
   using: composite
   steps:
-    - name: Install Blood 0.0.23
+    - name: Cache Blood compiler
+      id: blood-cache
+      uses: actions/cache@v4
+      with:
+        path: ~/AppData/Local/Programs/Blood
+        key: blood-${{ inputs.version }}-${{ runner.os }}
+    - name: Install Blood ${{ inputs.version }}
       shell: pwsh
+      env:
+        BLOOD_VERSION: ${{ inputs.version }}
+        CACHE_HIT: ${{ steps.blood-cache.outputs.cache-hit }}
       run: |
         $ErrorActionPreference = 'Stop'
-        $v = '0.0.23'
-        Invoke-WebRequest -Uri "https://raw.githubusercontent.com/anomalyco/blood/v$v/tools/install/install.ps1" -OutFile "$env:RUNNER_TEMP\install-blood.ps1"
-        pwsh -NoProfile -File "$env:RUNNER_TEMP\install-blood.ps1" -Version $v -NoPathUpdate -SkipDoctor
+        if ($env:CACHE_HIT -ne 'true') {
+          Invoke-WebRequest -Uri "https://raw.githubusercontent.com/anomalyco/blood/v$env:BLOOD_VERSION/tools/install/install.ps1" -OutFile "$env:RUNNER_TEMP\install-blood.ps1"
+          pwsh -NoProfile -File "$env:RUNNER_TEMP\install-blood.ps1" -Version $env:BLOOD_VERSION -NoPathUpdate -SkipDoctor
+        }
         "$env:LOCALAPPDATA\Programs\Blood\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
         $llvm = 'C:\Program Files\LLVM\bin'
         if (-not (Test-Path (Join-Path $llvm 'clang.exe'))) { choco install llvm --no-progress -y }
         $llvm | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+    - name: Cache Blood packages
+      id: pkgs-cache
+      uses: actions/cache@v4
+      with:
+        path: ~/AppData/Local/blood/pkgs
+        key: blood-pkgs-${{ runner.os }}-${{ hashFiles('package.lock') }}
     - name: Fetch Blood packages
+      if: steps.pkgs-cache.outputs.cache-hit != 'true'
       shell: pwsh
       run: blood pkg fetch
     - name: Install NSIS
+      if: inputs.nsis == 'true'
       shell: pwsh
       run: |
-        choco install nsis --no-progress -y
-        'C:\Program Files (x86)\NSIS' | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+        $nsis = 'C:\Program Files (x86)\NSIS'
+        if (-not (Test-Path (Join-Path $nsis 'makensis.exe'))) { choco install nsis --no-progress -y }
+        $nsis | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
