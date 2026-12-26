@@ -532,6 +532,8 @@ pub struct State {
     vim: Vim = Vim {}
     /// Floating autocomplete popup state (local-first + LSP merge hook).
     comp_ui: CompState = CompState {}
+    /// Floating signature help popup state (LSP + local fallback).
+    sig: SigState = SigState {}
     /// Lightweight hover documentation card state.
     hover: HoverState = HoverState {}
     /// How wide a column of code is, as the painter last measured it, 0 before the first time.
@@ -547,6 +549,8 @@ pub struct State {
     lsp_hover_path: str = ""
     lsp_def_req: u64 = 0u64
     lsp_comp_req: u64 = 0u64
+    lsp_sig_req: u64 = 0u64
+    lsp_sig_path: str = ""
     lsp_server_name: str = ""
     lsp_root: str = ""
 }

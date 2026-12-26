@@ -190,7 +190,7 @@ fn reveal_wrapped(mut s: State) {
     let l = line_of(s.docs[n], s.docs[n].caret)
     let at = doc_to_visual_line(s.docs[n], l)
     let y = at.to_f32() * lh
-    if y <= s.docs[n].top { s.docs[n].top = y; return }
+    if y < s.docs[n].top { s.docs[n].top = y; return }
     let room = std.num.max(page(s), 2u64)
     let first = (s.docs[n].top / lh).to_u64()
     if at > first + room { first = at - room + 1u64 }
@@ -230,7 +230,10 @@ fn scroll_sideways(mut s: State, by: f32) {
     let n = s.cur
     let step: u64 = std.num.max((std.f32.abs(by) / 8.0).to_u64(), 1u64)
     let most = widest(s) + 4u64
-    let cols = text_cols(s)
+    let cols = if s.docs[n].view_mode == .Diff && pane_w(s) >= DIFF_SIDE_MIN {
+        let half = std.f32.floor((pane_w(s) - 1.0) / 2.0)
+        (std.f32.max(half - 64.0, 40.0) / (s.size * 0.6)).to_u64()
+    } else { text_cols(s) }
     let end = if most > cols { most - cols } else { 0u64 }
     let left = s.docs[n].left
     s.docs[n].left = if by > 0.0 { std.num.min(left + step, std.num.max(end, left)) }

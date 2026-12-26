@@ -5,9 +5,11 @@ namespace hema
 fn paint_titles(mut v: ui.View<Msg>, s: State) {
     let th = theme(s.theme)
     let left = block_w(s)
+    let limit = if s.caption.on { s.w - 3.0 * WIN_BTN } else { s.w }
     let k: u64 = 0
     while k < MENU_TITLES {
         let x = title_x(left, k)
+        if x + title_w(k) > limit { break }
         let open = s.menu is .Bar(o) && o == k
         if open { round_fill(mut v, x, 5.0, title_w(k), TAB_H - 10.0, 6.0, ink(raised(th))) }
         label_mid(mut v, title(k), x, 0.0, title_w(k), TAB_H, ink(if open { th.fg } else { soft(th) }), sans())

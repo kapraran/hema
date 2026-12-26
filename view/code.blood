@@ -83,7 +83,7 @@ fn paint_mark(mut v: ui.View<Msg>, s: State, gut: f32, cw: f32, left: u64, c0: u
 
 /// What the open find or replace box (or Vim search) is looking for, or nothing.
 fn sought_now(s: State) -> str {
-    if s.mode == .Find { return copy_str(s.query) }
+    if s.mode == .Find || s.mode == .Replace { return copy_str(s.query) }
     if s.mode == .ReplaceWith { return copy_str(s.needle) }
     vim_sought_now(s)
 }
@@ -262,7 +262,7 @@ fn paint_code_pane(mut v: ui.View<Msg>, s: State, n: u64, top: f32, view_left: u
     let has_git = s.settings.git_gutter && !s.docs[n].git_marks.is_empty()
     let peek_on = active && s.peek.open
     let has_folds = !s.docs[n].folds.is_empty()
-    let has_diags = !s.docs[n].lsp_diags.is_empty()
+    let has_diags = s.settings.diagnostics && !s.docs[n].lsp_diags.is_empty()
     let diag_i: u64 = if has_diags && !rows.is_empty() { diag_lower_bound(s.docs[n].lsp_diags, rows[0u64].line) } else { 0u64 }
     let caretw = if active && plain && !finding && s.settings.highlight_word && s.docs[n].extra.is_empty() {
         word_at(s.docs[n], caret)
@@ -276,12 +276,14 @@ fn paint_code_pane(mut v: ui.View<Msg>, s: State, n: u64, top: f32, view_left: u
     let heavy = if s.docs[n].lang == .Markdown && std.f32.abs(v.measure_text("00000000000000000000000000000000", ui.Font.sized(s.size, FACE_MONO_BOLD)) / 32.0 - cw) < 0.02 { FACE_MONO_BOLD } else { ui.FACE_MONO }
     let bold_font = if heavy == ui.FACE_MONO { mono_font } else { ui.Font.sized(s.size, heavy) }
     let y = first.to_f32() * lh - top
+    let prev_lex = if cached { 0u64 } else { first }
+    let have_lex = false
     for row in rows {
         let a = s.docs[n].lines[row.line]
         let b = shown_end(s.docs[n], row.line)
         if !cached && row.start == a {
-            if !s.docs[n].folds.is_empty() {
-                // Re-sync lex state from nearest checkpoint if a fold jumped over lines.
+            if !s.docs[n].folds.is_empty() && (!have_lex || row.line != prev_lex + 1u64) {
+                // Re-sync lex state from nearest checkpoint only when a fold actually jumped lines.
                 let ck = std.num.min(row.line / STRIDE, s.docs[n].ckpts.len() - 1u64)
                 st = s.docs[n].ckpts[ck]
                 let sl = ck * STRIDE
@@ -293,6 +295,8 @@ fn paint_code_pane(mut v: ui.View<Msg>, s: State, n: u64, top: f32, view_left: u
             }
             out.clear()
             lex_line(mut st, s.docs[n].lang, s.docs[n].text[a..b], mut out, mut raw)
+            prev_lex = row.line
+            have_lex = true
         }
         let start_col = if row.start == a { 0u64 } else { column(s.docs[n].text, a, row.start, s.docs[n].tab) }
         let left = if s.wrap { start_col } else { view_left }
@@ -383,7 +387,7 @@ fn paint_code_pane(mut v: ui.View<Msg>, s: State, n: u64, top: f32, view_left: u
                     at_col = column_from(s.docs[n].text, prev_j, hit, at_col, doc_tab)
                     if at_col >= limit { break }
                     let end_col = column_from(s.docs[n].text, hit, hit + caretw_len, at_col, doc_tab)
-                    if end_col > at_col && hit != caret {
+                    if end_col > at_col && !(caret >= hit && caret <= hit + caretw_len) {
                         paint_mark(mut v, s, gut, cw, left, at_col, end_col, y, paired(th), false)
                     }
                     prev_j = hit + caretw_len
@@ -429,7 +433,9 @@ fn paint_code_pane(mut v: ui.View<Msg>, s: State, n: u64, top: f32, view_left: u
         if has_diags {
             paint_diags(mut v, s, n, gut, cw, lh, a, row, left, limit, y, mut diag_i)
         }
+        let line_has_inline_diag = false
         if has_diags && row.end == shown_end(s.docs[n], row.line) {
+            line_has_inline_diag = s.settings.inline_diagnostics && diag_on_line(s.docs[n], row.line) != NONE
             paint_diag_inline(mut v, s, n, gut, cw, lh, left, limit, row.line, col, y)
         }
         // How many lines are folded away, at the end of their header.
@@ -443,7 +449,7 @@ fn paint_code_pane(mut v: ui.View<Msg>, s: State, n: u64, top: f32, view_left: u
             }
         }
         if active {
-            if row.line == caret_line && plain && row.end == shown_end(s.docs[n], row.line) {
+            if row.line == caret_line && plain && !line_has_inline_diag && row.end == shown_end(s.docs[n], row.line) {
                 paint_blame_ghost(mut v, s, n, gut, cw, lh, left, limit, row.line, col, y)
             }
             paint_caret(mut v, s, n, gut, cw, a, row, left, y, caret, mono_font)

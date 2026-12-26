@@ -1,14 +1,18 @@
 namespace hema
 
 // Virtualized O(visible) diff viewer: side-by-side when wide, unified when narrow.
-// Draws only rows on screen through `paint_rect` / `paint_text` — zero per-line widgets.
+// Draws only rows strictly below the pinned header so scrolled lines never overlap it,
+// and syntax-highlights visible rows using the document's detected `Lang`.
 
 const DIFF_TOP: f32 = 28.0
 const DIFF_SIDE_MIN: f32 = 560.0
 
-/// Paint `[a, b)` clipped to `[left, left + cols)` with tab expansion.
+/// Paint `[a, b)` syntax-highlighted and clipped to `[left, limit)` with tab expansion.
 fn paint_diff_line(
     mut v: ui.View<Msg>,
+    th: Theme,
+    lang: Lang,
+    mut st: LexState,
     text: str,
     bytes: [u8],
     tab: u64,
@@ -20,40 +24,34 @@ fn paint_diff_line(
     a: u64,
     b: u64,
     y: f32,
-    color: ui.Color,
-    font: ui.Font
+    fg_ink: ui.Color,
+    font: ui.Font,
+    mut out: Vec<TokSpan>,
+    mut raw: Vec<syntax.Span>
 ) {
-    let i = a
+    if a >= b { return }
+    if lang == .Plain {
+        let _ = paint_run(mut v, text, bytes, tab, cw, x0, lh, left, limit, a, b, 0u64, y, fg_ink, font)
+        return
+    }
+    out.clear()
+    lex_line(mut st, lang, text[a..b], mut out, mut raw)
     let col: u64 = 0
-    while i < b && col < limit {
-        if bytes[i] == 9u8 {
-            col = (col / tab + 1u64) * tab
-            i += 1u64
-            continue
+    let pos = a
+    for sp in out {
+        if col >= limit { break }
+        let sa = a + sp.start
+        let sb = std.num.min(a + sp.end, b)
+        if sa > pos {
+            col = paint_run(mut v, text, bytes, tab, cw, x0, lh, left, limit, pos, sa, col, y, fg_ink, font)
         }
-        let j = i
-        let chars: u64 = 0
-        while j < b && bytes[j] != 9u8 {
-            if !is_cont(bytes[j]) {
-                if col + chars >= limit { break }
-                chars += 1u64
-            }
-            j += 1u64
+        if sb > sa && col < limit {
+            col = paint_run(mut v, text, bytes, tab, cw, x0, lh, left, limit, sa, sb, col, y, tone_ink(th, sp.tone), font)
         }
-        let from = i
-        let c = col
-        if c < left {
-            while c < left && from < j {
-                from = next_char(text, from)
-                c += 1u64
-            }
-        }
-        if from < j {
-            let x = x0 + (c - left).to_f32() * cw
-            let _ = v.paint_text(text[from..j], ui.PaintText { at: ui.Rect.new(x, y, (col + chars - c).to_f32() * cw + 12.0, lh), color, font })
-        }
-        col += chars
-        i = j
+        pos = sb
+    }
+    if pos < b && col < limit {
+        let _ = paint_run(mut v, text, bytes, tab, cw, x0, lh, left, limit, pos, b, col, y, fg_ink, font)
     }
 }
 
@@ -73,6 +71,7 @@ fn paint_diff_view(mut v: ui.View<Msg>, s: State, n: u64, top: f32, view_left: u
     let lh = line_h(s)
     let total = d.diff_rows.len()
     let side_by_side = wide >= DIFF_SIDE_MIN
+    let lang = if d.lang != .Plain { d.lang } else if d.diff_path.len() > 0u64 { Lang.from_name(d.diff_path) } else { Lang.Plain }
 
     let add_bg = ink(mix(th.bg, th.added, 28u32))
     let del_bg = ink(mix(th.bg, th.removed, 28u32))
@@ -88,6 +87,14 @@ fn paint_diff_view(mut v: ui.View<Msg>, s: State, n: u64, top: f32, view_left: u
 
     let left_bytes: [u8] = d.diff_left
     let right_bytes: [u8] = d.diff_right
+    let st_l = LexState.start(lang)
+    let st_r = LexState.start(lang)
+    let out: Vec<TokSpan> = []
+    let raw: Vec<syntax.Span> = []
+    if lang != .Plain {
+        out.reserve(64u64)
+        raw.reserve(64u64)
+    }
 
     if side_by_side {
         let half = std.f32.floor((wide - 1.0) / 2.0)
@@ -102,14 +109,14 @@ fn paint_diff_view(mut v: ui.View<Msg>, s: State, n: u64, top: f32, view_left: u
         fill(mut v, half, DIFF_TOP, 1.0, std.f32.max(h - DIFF_TOP, 0.0), ink(seam(th)))
 
         if total > 0u64 {
-            let start_y = std.f32.max(top - DIFF_TOP, 0.0)
-            let first = (start_y / lh).to_u64()
+            let first = (std.f32.max(top, 0.0) / lh).to_u64()
             let count = rows_in(s, h) + 3u64
             let last = std.num.min(first + count, total)
             let y = DIFF_TOP + first.to_f32() * lh - top
             let r = first
             while r < last {
-                if y + lh >= DIFF_TOP {
+                // Only draw rows strictly below the pinned header (prevents text bleed over Before/After).
+                if y >= DIFF_TOP && y < h {
                     let row = d.diff_rows[r]
                     let k = row.kind
                     // Row backgrounds.
@@ -139,7 +146,7 @@ fn paint_diff_view(mut v: ui.View<Msg>, s: State, n: u64, top: f32, view_left: u
                         }
                     }
 
-                    // Left side line number, sign, and text.
+                    // Left side line number, sign, and syntax-highlighted text.
                     if row.la > 0u64 {
                         let nw = digits(row.la).to_f32() * cw
                         let lc = if k == DIFF_DEL || k == DIFF_CHG { del_fg } else { num_ink }
@@ -147,10 +154,10 @@ fn paint_diff_view(mut v: ui.View<Msg>, s: State, n: u64, top: f32, view_left: u
                         if k == DIFF_DEL || k == DIFF_CHG {
                             let _ = v.paint_text("-", ui.PaintText { at: ui.Rect.new(num_w + 1.0, y + 1.0, 12.0, lh), color: del_fg, font: mono })
                         }
-                        paint_diff_line(mut v, d.diff_left, left_bytes, tab, cw, gut_w, lh, view_left, limit, row.a0, row.a1, y + 1.0, fg_ink, mono)
+                        paint_diff_line(mut v, th, lang, mut st_l, d.diff_left, left_bytes, tab, cw, gut_w, lh, view_left, limit, row.a0, row.a1, y + 1.0, fg_ink, mono, mut out, mut raw)
                     }
 
-                    // Right side line number, sign, and text.
+                    // Right side line number, sign, and syntax-highlighted text.
                     if row.lb > 0u64 {
                         let nw = digits(row.lb).to_f32() * cw
                         let rc = if k == DIFF_ADD || k == DIFF_CHG { add_fg } else { num_ink }
@@ -158,7 +165,7 @@ fn paint_diff_view(mut v: ui.View<Msg>, s: State, n: u64, top: f32, view_left: u
                         if k == DIFF_ADD || k == DIFF_CHG {
                             let _ = v.paint_text("+", ui.PaintText { at: ui.Rect.new(rx + num_w + 1.0, y + 1.0, 12.0, lh), color: add_fg, font: mono })
                         }
-                        paint_diff_line(mut v, d.diff_right, right_bytes, tab, cw, rx + gut_w, lh, view_left, limit, row.b0, row.b1, y + 1.0, fg_ink, mono)
+                        paint_diff_line(mut v, th, lang, mut st_r, d.diff_right, right_bytes, tab, cw, rx + gut_w, lh, view_left, limit, row.b0, row.b1, y + 1.0, fg_ink, mono, mut out, mut raw)
                     }
                 }
                 y += lh
@@ -166,43 +173,58 @@ fn paint_diff_view(mut v: ui.View<Msg>, s: State, n: u64, top: f32, view_left: u
             }
         }
 
-        // Pinned header bar (drawn last so scrolled lines pass cleanly beneath it).
+        // Pinned header bar.
         fill(mut v, 0.0, 0.0, wide, DIFF_TOP, ink(th.side))
         fill(mut v, half, 0.0, 1.0, DIFF_TOP, ink(seam(th)))
         fill(mut v, 0.0, DIFF_TOP - 1.0, wide, 1.0, ink(edge(th)))
         label(mut v, d.diff_name_a, 14.0, 0.0, std.f32.max(half - 90.0, 40.0), DIFF_TOP, dim_ink, sans())
         if d.diff_removed > 0u64 {
-            label_end(mut v, "-${d.diff_removed}", half - 76.0, 0.0, 64.0, DIFF_TOP, del_fg, sans())
+            label_end(mut v, "−${d.diff_removed}", half - 76.0, 0.0, 64.0, DIFF_TOP, del_fg, sans())
         }
         label(mut v, d.diff_name_b, rx + 14.0, 0.0, std.f32.max(wide - rx - 100.0, 40.0), DIFF_TOP, dim_ink, sans())
         let stats = if d_is_equal(d) { copy_str("identical") } else { "+${d.diff_added}" }
         label_end(mut v, stats, wide - 88.0, 0.0, 72.0, DIFF_TOP, if d_is_equal(d) { dim_ink } else { add_fg }, sans())
     } else {
-        // Compact unified fallback for narrow panes.
+        // Compact unified fallback for narrow panes: shows BOTH `-` and `+` lines for modified rows.
         let num_w = std.f32.round(std.f32.max((digits(total) + 2u64).to_f32() * cw + 12.0, 42.0))
         let gut_w = num_w + 16.0
         let cols = (std.f32.max(wide - gut_w - 8.0, 20.0) / cw).to_u64()
         let limit = view_left + cols
         if total > 0u64 {
-            let start_y = std.f32.max(top - DIFF_TOP, 0.0)
-            let first = (start_y / lh).to_u64()
+            let first = (std.f32.max(top, 0.0) / lh).to_u64()
             let last = std.num.min(first + rows_in(s, h) + 3u64, total)
             let y = DIFF_TOP + first.to_f32() * lh - top
             let r = first
-            while r < last {
-                if y + lh >= DIFF_TOP {
-                    let row = d.diff_rows[r]
-                    let k = row.kind
+            while r < last && y < h {
+                let row = d.diff_rows[r]
+                let k = row.kind
+                if k == DIFF_CHG {
+                    if y >= DIFF_TOP {
+                        fill(mut v, 0.0, y, wide, lh, del_bg)
+                        let nw = digits(row.la).to_f32() * cw
+                        let _ = v.paint_text("${row.la}", ui.PaintText { at: ui.Rect.new(num_w - nw - 6.0, y + 1.0, nw + 8.0, lh), color: del_fg, font: mono })
+                        let _ = v.paint_text("-", ui.PaintText { at: ui.Rect.new(num_w + 1.0, y + 1.0, 12.0, lh), color: del_fg, font: mono })
+                        paint_diff_line(mut v, th, lang, mut st_l, d.diff_left, left_bytes, tab, cw, gut_w, lh, view_left, limit, row.a0, row.a1, y + 1.0, fg_ink, mono, mut out, mut raw)
+                    }
+                    y += lh
+                    if y >= DIFF_TOP && y < h {
+                        fill(mut v, 0.0, y, wide, lh, add_bg)
+                        let nw = digits(row.lb).to_f32() * cw
+                        let _ = v.paint_text("${row.lb}", ui.PaintText { at: ui.Rect.new(num_w - nw - 6.0, y + 1.0, nw + 8.0, lh), color: add_fg, font: mono })
+                        let _ = v.paint_text("+", ui.PaintText { at: ui.Rect.new(num_w + 1.0, y + 1.0, 12.0, lh), color: add_fg, font: mono })
+                        paint_diff_line(mut v, th, lang, mut st_r, d.diff_right, right_bytes, tab, cw, gut_w, lh, view_left, limit, row.b0, row.b1, y + 1.0, fg_ink, mono, mut out, mut raw)
+                    }
+                } else if y >= DIFF_TOP {
                     if k == DIFF_DEL {
                         fill(mut v, 0.0, y, wide, lh, del_bg)
                         let _ = v.paint_text("-", ui.PaintText { at: ui.Rect.new(num_w + 1.0, y + 1.0, 12.0, lh), color: del_fg, font: mono })
-                        paint_diff_line(mut v, d.diff_left, left_bytes, tab, cw, gut_w, lh, view_left, limit, row.a0, row.a1, y + 1.0, fg_ink, mono)
-                    } else if k == DIFF_ADD || k == DIFF_CHG {
+                        paint_diff_line(mut v, th, lang, mut st_l, d.diff_left, left_bytes, tab, cw, gut_w, lh, view_left, limit, row.a0, row.a1, y + 1.0, fg_ink, mono, mut out, mut raw)
+                    } else if k == DIFF_ADD {
                         fill(mut v, 0.0, y, wide, lh, add_bg)
                         let _ = v.paint_text("+", ui.PaintText { at: ui.Rect.new(num_w + 1.0, y + 1.0, 12.0, lh), color: add_fg, font: mono })
-                        paint_diff_line(mut v, d.diff_right, right_bytes, tab, cw, gut_w, lh, view_left, limit, row.b0, row.b1, y + 1.0, fg_ink, mono)
+                        paint_diff_line(mut v, th, lang, mut st_r, d.diff_right, right_bytes, tab, cw, gut_w, lh, view_left, limit, row.b0, row.b1, y + 1.0, fg_ink, mono, mut out, mut raw)
                     } else {
-                        paint_diff_line(mut v, d.diff_right, right_bytes, tab, cw, gut_w, lh, view_left, limit, row.b0, row.b1, y + 1.0, fg_ink, mono)
+                        paint_diff_line(mut v, th, lang, mut st_r, d.diff_right, right_bytes, tab, cw, gut_w, lh, view_left, limit, row.b0, row.b1, y + 1.0, fg_ink, mono, mut out, mut raw)
                     }
                     let ln = if row.lb > 0u64 { row.lb } else { row.la }
                     let nw = digits(ln).to_f32() * cw
@@ -215,7 +237,7 @@ fn paint_diff_view(mut v: ui.View<Msg>, s: State, n: u64, top: f32, view_left: u
         fill(mut v, 0.0, 0.0, wide, DIFF_TOP, ink(th.side))
         fill(mut v, 0.0, DIFF_TOP - 1.0, wide, 1.0, ink(edge(th)))
         label(mut v, d.title, 14.0, 0.0, std.f32.max(wide - 130.0, 40.0), DIFF_TOP, dim_ink, sans())
-        let summary = if d_is_equal(d) { copy_str("identical") } else { "+${d.diff_added} -${d.diff_removed}" }
+        let summary = if d_is_equal(d) { copy_str("identical") } else { "+${d.diff_added} −${d.diff_removed}" }
         label_end(mut v, summary, wide - 120.0, 0.0, 104.0, DIFF_TOP, dim_ink, sans())
     }
 }

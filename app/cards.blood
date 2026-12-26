@@ -396,7 +396,10 @@ fn leave_name(mut s: State, x: f32, y: f32) -> bool {
     let b = card_box(s, .Name, s.cell_w)
     if x >= b[0u64] - 8.0 && x < b[0u64] + b[2u64] + 8.0 && y >= b[1u64] - 8.0 && y < b[1u64] + b[3u64] + 8.0 { return false }
     let at = byte_under(s, x, y)
-    if at != NONE && at >= s.hover.at && at <= s.hover.at + s.hover.word.len() { return false }
+    if at == NONE { hover_close(mut s); return true }
+    if s.hover.is_diag {
+        if line_of(s.docs[s.cur], at) == s.hover.line { return false }
+    } else if at >= s.hover.at && at <= s.hover.at + s.hover.word.len() { return false }
     hover_close(mut s)
     true
 }

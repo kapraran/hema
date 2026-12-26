@@ -1,6 +1,7 @@
 namespace hema
 
-// The minimap: one short bar per line.
+// The minimap: one short bar per line, O(visible) with zero per-line allocations.
+// Colors added/modified/deleted Git lines and highlights problematic diagnostic lines.
 
 /// First line the minimap shows: it glides so the whole file maps onto the scroll range.
 fn map_first(s: State, height: f32) -> u64 {
@@ -8,32 +9,73 @@ fn map_first(s: State, height: f32) -> u64 {
     let rows = (height / MAP_ROW).to_u64()
     let total = s.docs[n].lines.len()
     if total <= rows { return 0u64 }
-    let at = std.f32.min(s.docs[n].top / max_top(s), 1.0)
+    let mt = max_top(s)
+    if mt <= 0.0 { return 0u64 }
+    let at = std.f32.min(s.docs[n].top / mt, 1.0)
     ((total - rows).to_f32() * at).to_u64()
 }
 
 fn paint_map(mut v: ui.View<Msg>, s: State, height: f32) {
     let th = theme(s.theme)
     let n = s.cur
-    if s.docs[n].blank || is_readonly_doc(s.docs[n]) { return }
+    let d = s.docs[n]
+    if d.blank || is_readonly_doc(d) { return }
     let first = map_first(s, height)
-    let view_first = (s.docs[n].top / line_h(s)).to_u64()
+    let view_slot = (d.top / line_h(s)).to_u64()
+    let view_first = if d.folds.is_empty() { view_slot } else { visual_to_doc_line(d, view_slot) }
+    let nlines = d.lines.len()
     let box_y = view_first.to_f32() * MAP_ROW - first.to_f32() * MAP_ROW
     let on = s.map_grab || s.zone == .Map
-    // Wrapped lines fill the screen with fewer of them, so the box would hang over the end.
-    let shown = std.num.min(page(s), std.num.max(s.docs[n].lines.len(), view_first + 1u64) - view_first)
+    let shown = std.num.min(page(s), std.num.max(nlines, view_first + 1u64) - view_first)
     round_fill(mut v, 0.0, box_y, MAP_W - 6.0, shown.to_f32() * MAP_ROW, 4.0, ink(mix(th.bg, th.fg, if on { 28u32 } else { 16u32 })))
+
+    // Diagnostic background row tints (painted behind line bars, O(visible) via binary search).
+    let has_diags = s.settings.diagnostics && !d.lsp_diags.is_empty()
+    let err_ink = ink(ALARM_RED)
+    let warn_ink = ink(th.number)
+    let info_ink = ink(th.func)
+    let err_bg = ink(mix(th.bg, ALARM_RED, 28u32))
+    let warn_bg = ink(mix(th.bg, th.number, 24u32))
+    if has_diags {
+        let max_line = std.num.min(first + (height / MAP_ROW).to_u64() + 1u64, nlines)
+        let dt = diag_lower_bound(d.lsp_diags, first)
+        let last_tinted = max_line + 1u64
+        while dt < d.lsp_diags.len() && d.lsp_diags[dt].line < max_line {
+            let sp = d.lsp_diags[dt]
+            if sp.line != last_tinted && (sp.sev == .Error || sp.sev == .Warning) {
+                fill(mut v, 4.0, (sp.line - first).to_f32() * MAP_ROW, MAP_W - 10.0, 3.0, if sp.sev == .Error { err_bg } else { warn_bg })
+                last_tinted = sp.line
+            }
+            dt += 1u64
+        }
+    }
+
+    // Hoist all colors and flags outside the per-line loop.
     let code = ink(mix(th.bg, th.fg, 72u32))
     let note = ink(mix(th.bg, th.fg, 38u32))
-    let tab = s.docs[n].tab
-    let bytes: [u8] = s.docs[n].text
-    let nlines = s.docs[n].lines.len()
+    let add_bar = ink(mix(th.bg, th.added, 185u32))
+    let mod_bar = ink(mix(th.bg, th.number, 185u32))
+    let add_edge = ink(th.added)
+    let mod_edge = ink(th.number)
+    let del_edge = ink(th.removed)
+    let has_git = s.settings.git_gutter && !d.git_marks.is_empty()
+    let g_len = d.git_marks.len()
+    let tab = d.tab
+    let bytes: [u8] = d.text
     let l = first
     while l < nlines {
         let y = (l - first).to_f32() * MAP_ROW
         if y > height { break }
-        let a = s.docs[n].lines[l]
-        let e = std.num.min(line_end(s.docs[n], l), a + 68u64)
+        let gm: u8 = if has_git && l < g_len { d.git_marks[l] } else { GIT_CLEAN }
+        if gm == GIT_ADDED {
+            fill(mut v, 0.0, y, 3.0, 3.0, add_edge)
+        } else if gm == GIT_MODIFIED {
+            fill(mut v, 0.0, y, 3.0, 3.0, mod_edge)
+        } else if gm == GIT_DELETED {
+            fill(mut v, 0.0, y + 1.5, 4.0, 2.0, del_edge)
+        }
+        let a = d.lines[l]
+        let e = std.num.min(line_end(d, l), a + 68u64)
         let i = a
         let indent: u64 = 0
         while i < e && (bytes[i] == 9u8 || bytes[i] == 32u8) {
@@ -42,37 +84,47 @@ fn paint_map(mut v: ui.View<Msg>, s: State, height: f32) {
         }
         if i < e {
             let c = bytes[i]
-            fill(mut v, 6.0 + indent.to_f32(), y, (e - i).to_f32(), 2.0, if c == '/' || c == '#' { note } else { code })
+            let bar_col = if gm == GIT_ADDED { add_bar }
+                else if gm == GIT_MODIFIED { mod_bar }
+                else if c == '/' || c == '#' { note }
+                else { code }
+            let bar_x = 6.0 + indent.to_f32()
+            let bar_w = std.f32.min((e - i).to_f32(), std.f32.max(MAP_W - bar_x - 8.0, 2.0))
+            fill(mut v, bar_x, y, bar_w, 2.0, bar_col)
         }
         l += 1u64
     }
-    // The caret's line on the left, lines with a match on the right.
+
+    // The caret's line on the left.
     let mark = ink(th.accent)
-    let at = line_of(s.docs[n], s.docs[n].caret)
-    if at >= first && at < l { fill(mut v, 0.0, (at - first).to_f32() * MAP_ROW, 4.0, 2.0, mark) }
-    // Diagnostic markers on the right edge (errors/warnings only, O(visible)).
-    if s.settings.diagnostics && !s.docs[n].lsp_diags.is_empty() {
-        let di = diag_lower_bound(s.docs[n].lsp_diags, first)
-        while di < s.docs[n].lsp_diags.len() && s.docs[n].lsp_diags[di].line < l {
-            let sp = s.docs[n].lsp_diags[di]
-            if sp.sev == .Error || sp.sev == .Warning {
-                let dc = if sp.sev == .Error { ink(ALARM_RED) } else { ink(th.number) }
-                fill(mut v, MAP_W - 5.0, (sp.line - first).to_f32() * MAP_ROW, 4.0, 2.5, dc)
+    let at = line_of(d, d.caret)
+    if at >= first && at < l { fill(mut v, 0.0, (at - first).to_f32() * MAP_ROW, 4.0, 2.5, mark) }
+
+    // Diagnostic markers on the right edge (Error, Warning, Info — O(visible)).
+    if has_diags {
+        let di = diag_lower_bound(d.lsp_diags, first)
+        while di < d.lsp_diags.len() && d.lsp_diags[di].line < l {
+            let sp = d.lsp_diags[di]
+            if sp.sev == .Error || sp.sev == .Warning || sp.sev == .Info {
+                let dc = if sp.sev == .Error { err_ink } else if sp.sev == .Warning { warn_ink } else { info_ink }
+                fill(mut v, MAP_W - 6.0, (sp.line - first).to_f32() * MAP_ROW, 5.0, 2.5, dc)
             }
             di += 1u64
         }
     }
+
     let wanted = sought_now(s)
     // One pass over the bytes shown. A regular expression is too slow to run over this many lines.
-    if wanted.len() == 0u64 || s.find_regex || l == first { return }
-    let opts = find_opts(s)
+    if wanted.len() == 0u64 || l == first { return }
+    let opts = if s.mode == .Find || s.mode == .ReplaceWith { find_opts(s) } else { vim_search_opts(s) }
+    if opts.regex { return }
     let piv = pivot(wanted)
-    let end = shown_end(s.docs[n], l - 1u64)
+    let end = shown_end(d, l - 1u64)
     let k = first
     while k < l {
-        let hit = scan_match(s.docs[n].text, s.docs[n].lines[k], end, wanted, opts, piv)
+        let hit = scan_match(d.text, d.lines[k], end, wanted, opts, piv)
         let m = if hit is .Some(m) { m.anchor } else { break }
-        while k + 1u64 < l && s.docs[n].lines[k + 1u64] <= m { k += 1u64 }
+        while k + 1u64 < l && d.lines[k + 1u64] <= m { k += 1u64 }
         fill(mut v, MAP_W - 5.0, (k - first).to_f32() * MAP_ROW, 4.0, 2.0, mark)
         k += 1u64
     }

@@ -423,9 +423,8 @@ fn comp_typed(mut s: State) {
     let prev = bytes[at - 1u64]
     if s.lsp_status == .Ready && s.lsp_caps.completion && (prev == '.' || prev == ':' || prev == '>') {
         let trig = if prev == '.' { "." } else if prev == ':' { ":" } else { ">" }
-        comp_gather(mut s)
+        comp_gather_with(mut s, trig)
         s.comp_ui.auto = true
-        let _ = lsp_request_comp(mut s, trig)
         return
     }
     if at < COMP_AUTO { return }
@@ -437,7 +436,9 @@ fn comp_typed(mut s: State) {
 }
 
 /// Gather what could stand at the caret and show it, if there is anything.
-fn comp_gather(mut s: State) {
+fn comp_gather(mut s: State) { comp_gather_with(mut s, "") }
+
+fn comp_gather_with(mut s: State, trigger: str) {
     let i = s.cur
     if !can_edit(s.docs[i]) { return }
     close_cards(mut s)
@@ -463,7 +464,7 @@ fn comp_gather(mut s: State) {
     s.comp_ui.first = 0u64
     s.comp_ui.from_lsp = false
     s.comp_ui.req_id += 1u64
-    let _ = lsp_request_comp(mut s, "")
+    let _ = lsp_request_comp(mut s, trigger)
     comp_refilter(mut s)
     if s.comp_ui.hits.is_empty() { comp_close(mut s) }
 }
@@ -687,4 +688,213 @@ fn open_hover(mut s: State, at: u64, move title: str, move body: str, move word:
     s.hover.is_diag = false
     s.hover.code = copy_str("")
     s.hover.source = copy_str("")
+}
+
+// ---- signature help (parameter hints, LSP + local fallback) -----------------
+
+/// Max bytes scanned backward from caret when locating an enclosing function call.
+const SIG_SCAN_MAX: u64 = 2048
+/// Floating signature help card max width.
+const SIG_W: f32 = 520.0
+
+@derive(Copy) struct CallCtx {
+    open_at: u64 = 0
+    name_a: u64 = 0
+    name_b: u64 = 0
+    param_idx: u64 = 0
+}
+
+fn sig_close(mut s: State) {
+    if !s.sig.open { return }
+    s.sig.open = false
+    s.sig.label = copy_str("")
+    s.sig.doc = copy_str("")
+    s.sig.param_starts.clear()
+    s.sig.param_ends.clear()
+    s.sig.active = 0u64
+    s.sig.from_lsp = false
+}
+
+/// Walk backward from `at` to locate the innermost unclosed `(` and count top-level commas.
+/// Ignores balanced `()`, `[]`, `{}` and quoted strings so nested calls work naturally.
+fn find_call_context(text: str, at: u64) -> Option<CallCtx> {
+    let n = text.len()
+    let pos = std.num.min(at, n)
+    if pos == 0u64 { return .None }
+    let bytes: [u8] = text
+    let limit = if pos > SIG_SCAN_MAX { pos - SIG_SCAN_MAX } else { 0u64 }
+    let depth_p: u64 = 0
+    let depth_b: u64 = 0
+    let depth_c: u64 = 0
+    let commas: u64 = 0
+    let i = pos
+    while i > limit {
+        i -= 1u64
+        let c = bytes[i]
+        // Skip string literal backward (best effort, handles \" escapes).
+        if c == '"' || c == '\'' {
+            let q = c
+            while i > limit {
+                i -= 1u64
+                if bytes[i] == q {
+                    let bs: u64 = 0
+                    let j = i
+                    while j > limit && bytes[j - 1u64] == '\\' { bs += 1u64; j -= 1u64 }
+                    if bs % 2u64 == 0u64 { break }
+                }
+            }
+            continue
+        }
+        if c == ')' { depth_p += 1u64 }
+        else if c == ']' { depth_b += 1u64 }
+        else if c == '}' { depth_c += 1u64 }
+        else if c == '[' { if depth_b > 0u64 { depth_b -= 1u64 } }
+        else if c == '{' { if depth_c > 0u64 { depth_c -= 1u64 } else if depth_p == 0u64 { return .None } }
+        else if c == ';' && depth_p == 0u64 && depth_b == 0u64 && depth_c == 0u64 { return .None }
+        else if c == ',' && depth_p == 0u64 && depth_b == 0u64 && depth_c == 0u64 { commas += 1u64 }
+        else if c == '(' {
+            if depth_p > 0u64 {
+                depth_p -= 1u64
+            } else {
+                // Found enclosing `(`; extract callee identifier immediately before it.
+                let nb = i
+                while nb > 0u64 && (bytes[nb - 1u64] == 32u8 || bytes[nb - 1u64] == 9u8) { nb -= 1u64 }
+                let na = nb
+                while na > 0u64 && is_word(bytes[na - 1u64]) { na -= 1u64 }
+                if na == nb { return .None }
+                // Skip keywords that look like calls (`if (`, `while (`, `for (`, `match (`, `return (`).
+                let kw = text[na..nb]
+                if kw == "if" || kw == "while" || kw == "for" || kw == "switch" || kw == "catch" || kw == "match" || kw == "return" || kw == "fn" || kw == "func" || kw == "def" {
+                    return .None
+                }
+                return .Some(CallCtx { open_at: i, name_a: na, name_b: nb, param_idx: commas })
+            }
+        }
+    }
+    .None
+}
+
+/// Find a signature for `name` in the active document or other open tabs.
+fn find_sig_local(s: State, name: str) -> Option<(str, str)> {
+    let i = s.cur
+    if find_decl_info(s.docs[i], name) is .Some(info) {
+        if info.0.contains("(") { return .Some(move info) }
+    }
+    let lim = std.num.min(s.docs.len(), DESCRIBE_TABS)
+    let t: u64 = 0
+    while t < lim {
+        if t != i && find_decl_info(s.docs[t], name) is .Some(info) {
+            if info.0.contains("(") { return .Some(move info) }
+        }
+        t += 1u64
+    }
+    .None
+}
+
+/// Open or refresh signature help for the function call enclosing the caret.
+fn sig_open_at_caret(mut s: State, force: bool) {
+    let i = s.cur
+    if !can_edit(s.docs[i]) || s.docs[i].blank { sig_close(mut s); return }
+    let at = s.docs[i].caret
+    if at != s.docs[i].anchor || !s.docs[i].extra.is_empty() {
+        sig_close(mut s)
+        return
+    }
+    let ctx = match find_call_context(s.docs[i].text, at) {
+        .Some(c) => c
+        .None => {
+            sig_close(mut s)
+            if force { s.note = copy_str("Place the cursor inside a function call") }
+            return
+        }
+    }
+    let name = copy_str(s.docs[i].text[ctx.name_a..ctx.name_b])
+    let same_call = s.sig.open && s.sig.call_at == ctx.open_at
+    if same_call {
+        s.sig.active = ctx.param_idx
+        if s.lsp_caps.signature && s.lsp_status == .Ready {
+            let _ = lsp_request_sig(mut s)
+        }
+        return
+    }
+    let line = line_of(s.docs[i], ctx.open_at)
+    let col = ctx.open_at - s.docs[i].lines[line]
+    let found = find_sig_local(s, name)
+    let asked_lsp = lsp_request_sig(mut s)
+    match found {
+        .Some(info) => {
+            let starts: Vec<u64> = []
+            let ends: Vec<u64> = []
+            sig_parse_params(info.0, mut starts, mut ends)
+            s.sig.open = true
+            s.sig.label = copy_str(info.0)
+            s.sig.doc = copy_str(info.1)
+            s.sig.param_starts = move starts
+            s.sig.param_ends = move ends
+            s.sig.active = ctx.param_idx
+            s.sig.call_at = ctx.open_at
+            s.sig.line = line
+            s.sig.col = col
+            s.sig.from_lsp = false
+            s.sig.req_id += 1u64
+        }
+        .None => {
+            if asked_lsp {
+                // Keep placeholder open so the incoming LSP response can populate it immediately.
+                s.sig.open = true
+                s.sig.label = copy_str("")
+                s.sig.doc = copy_str("")
+                s.sig.param_starts.clear()
+                s.sig.param_ends.clear()
+                s.sig.active = ctx.param_idx
+                s.sig.call_at = ctx.open_at
+                s.sig.line = line
+                s.sig.col = col
+                s.sig.from_lsp = true
+                s.sig.req_id += 1u64
+            } else {
+                sig_close(mut s)
+                if force { s.note = "No signature found for ${name}" }
+            }
+        }
+    }
+}
+
+/// Update active parameter index (or dismiss) while the caret moves inside a call.
+fn sig_sync(mut s: State) {
+    if !s.sig.open { return }
+    let i = s.cur
+    let at = s.docs[i].caret
+    if at != s.docs[i].anchor || !s.docs[i].extra.is_empty() {
+        sig_close(mut s)
+        return
+    }
+    match find_call_context(s.docs[i].text, at) {
+        .Some(ctx) => {
+            if ctx.open_at == s.sig.call_at {
+                s.sig.active = ctx.param_idx
+            } else {
+                sig_open_at_caret(mut s, false)
+            }
+        }
+        .None => sig_close(mut s)
+    }
+}
+
+/// Trigger or update signature help after text is typed.
+fn sig_typed(mut s: State, t: str) {
+    let i = s.cur
+    if s.docs[i].lang == .Markdown || s.docs[i].lang == .Plain || !can_edit(s.docs[i]) { return }
+    if t.len() == 1u64 {
+        let ch = t.byte(0u64)
+        if ch == '(' || ch == ',' {
+            sig_open_at_caret(mut s, false)
+            return
+        }
+        if ch == ')' {
+            sig_sync(mut s)
+            return
+        }
+    }
+    if s.sig.open { sig_sync(mut s) }
 }

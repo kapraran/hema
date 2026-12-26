@@ -13,6 +13,7 @@ fn paint_side_tabs(mut v: ui.View<Msg>, s: State, th: Theme, side: f32) {
         let on = (k == 1u64) == s.side_changes
         let hover = s.zone == .SideTabs(k)
         if on || hover { round_fill(mut v, x, SIDE_HEAD, half, SIDE_ROW, 6.0, ink(if on { raised(th) } else { hovered(th) })) }
+        if on { round_fill(mut v, x + 12.0, SIDE_HEAD + SIDE_ROW - 2.0, half - 24.0, 2.0, 1.0, ink(th.accent)) }
         label_mid(mut v, names[k], x, SIDE_HEAD, half, SIDE_ROW, ink(if on || hover { th.fg } else { soft(th) }), sans())
     }
 }
@@ -28,11 +29,36 @@ fn change_name(path: str) -> str {
     if path.ends_with("/") { "${base_name(path[0u64..path.len() - 1u64])}/" } else { base_name(path) }
 }
 
+/// The directory prefix of a changed file path, empty when at the repo root.
+fn change_dir(path: str) -> str {
+    let trimmed = if path.ends_with("/") && path.len() > 1u64 { path[0u64..path.len() - 1u64] } else { path }
+    let i = trimmed.len()
+    while i > 0u64 && trimmed.byte(i - 1u64) != '/' && trimmed.byte(i - 1u64) != '\\' { i -= 1u64 }
+    if i == 0u64 { copy_str("") } else { copy_str(trimmed[0u64..i - 1u64]) }
+}
+
+/// Single-letter Git status badge (`M`, `A`, `D`, `R`, `U`, `?`).
+fn change_badge(kind: u8) -> str {
+    if kind == '?' { "U" }
+    else if kind == 'A' { "A" }
+    else if kind == 'D' { "D" }
+    else if kind == 'R' { "R" }
+    else if kind == 'U' { "C" }
+    else { "M" }
+}
+
+fn change_badge_color(th: Theme, kind: u8) -> u32 {
+    if kind == 'A' || kind == '?' { th.added }
+    else if kind == 'D' || kind == 'U' { th.removed }
+    else { th.number }
+}
+
 fn paint_changes(mut v: ui.View<Msg>, s: State, height: f32) {
     let th = theme(s.theme)
     let side = side_w(s)
     let right = side - 16.0
     let shown = copy_str(s.docs[s.cur].diff_path)
+    let shown_staged = s.docs[s.cur].view_mode == .Diff && s.docs[s.cur].diff_name_b.ends_with(", staged")
     let k = (s.change_top / SIDE_ROW).to_u64()
     while k < s.git_rows.len() {
         let y = CHANGE_HEAD + k.to_f32() * SIDE_ROW - s.change_top
@@ -40,12 +66,18 @@ fn paint_changes(mut v: ui.View<Msg>, s: State, height: f32) {
         let over = s.zone == .Change(k) || s.zone == .ChangeAct(k)
         match s.git_rows[k] {
             .Head(g) => {
-                let name: str = if g == 0u64 { "Staged" } else if g == 1u64 { "Not staged" } else { "Stashes" }
+                let name = if g == 0u64 { "Staged  ${s.git.staged.len()}" }
+                    else if g == 1u64 { "Not staged  ${s.git.loose.len()}" }
+                    else { "Stashes  ${s.stashes.len()}" }
                 label(mut v, name, 16.0, y, right - 90.0, SIDE_ROW, ink(dimmed(th)), sans())
-                if g == 1u64 { label_end(mut v, "Stage all", right - 80.0, y, 80.0, SIDE_ROW, ink(if s.zone == .ChangeAct(k) { th.fg } else { soft(th) }), sans()) }
+                if g == 0u64 {
+                    label_end(mut v, "Unstage all", right - 82.0, y, 82.0, SIDE_ROW, ink(if s.zone == .ChangeAct(k) { th.fg } else { soft(th) }), sans())
+                } else if g == 1u64 {
+                    label_end(mut v, "Stage all", right - 80.0, y, 80.0, SIDE_ROW, ink(if s.zone == .ChangeAct(k) { th.fg } else { soft(th) }), sans())
+                }
             }
-            .Staged(f) => paint_changed(mut v, s, th, s.git.staged[f], k, y, side, over, s.git.staged[f].path == shown)
-            .Loose(f) => paint_changed(mut v, s, th, s.git.loose[f], k, y, side, over, s.git.loose[f].path == shown)
+            .Staged(f) => paint_changed(mut v, s, th, s.git.staged[f], k, y, side, over, s.git.staged[f].path == shown && shown_staged)
+            .Loose(f) => paint_changed(mut v, s, th, s.git.loose[f], k, y, side, over, s.git.loose[f].path == shown && !shown_staged)
             .Kept(f) => {
                 if over { round_fill(mut v, 8.0, y + 1.0, side - 16.0, SIDE_ROW - 2.0, 6.0, ink(hovered(th))) }
                 label(mut v, stash_name(s.stashes[f]), 16.0, y, right - 24.0, SIDE_ROW, ink(if over { th.fg } else { soft(th) }), sans())
@@ -53,8 +85,9 @@ fn paint_changes(mut v: ui.View<Msg>, s: State, height: f32) {
         }
         k += 1u64
     }
-    if s.git.ready && s.git_rows.is_empty() { label(mut v, "No changes", 16.0, CHANGE_HEAD, right - 16.0, SIDE_ROW, ink(faint(th)), sans()) }
-    paint_side_scroll(mut v, s, height, side)
+    if s.git.ready && s.git_rows.is_empty() {
+        label_mid(mut v, "Working tree clean", 8.0, CHANGE_HEAD + 18.0, side - 16.0, SIDE_ROW, ink(faint(th)), sans())
+    }
     // The rows scroll away under these.
     fill(mut v, 0.0, 0.0, side - 1.0, CHANGE_HEAD - 6.0, ink(th.side))
     paint_side_tabs(mut v, s, th, side)
@@ -72,7 +105,8 @@ fn paint_changes(mut v: ui.View<Msg>, s: State, height: f32) {
     if s.commit_text.len() == 0u64 { label(mut v, "Commit message", if s.commit_on { 22.0 } else { 18.0 }, COMMIT_Y, room, COMMIT_H, ink(faint(th)), sans()) }
     else { label(mut v, typed, 18.0, COMMIT_Y, room + 8.0, COMMIT_H, ink(th.fg), sans()) }
     if s.commit_on { fill(mut v, 18.0 + v.measure_text(typed, sans()), COMMIT_Y + 8.0, 2.0, COMMIT_H - 16.0, ink(th.accent)) }
-    let can = s.git.count > 0u64
+    let busy = s.git_busy.len() > 0u64
+    let can = s.git.count > 0u64 && !busy
     let lit = s.zone == .Commit(GIT_GO)
     round_fill(mut v, 8.0, COMMIT_GO_Y, wide, COMMIT_H, 6.0, ink(if !can { raised(th) } else if lit { mix(th.fg, th.bg, 30u32) } else { th.fg }))
     label_mid(mut v, commit_label(s), 8.0, COMMIT_GO_Y, wide, COMMIT_H, ink(if can { th.bg } else { faint(th) }), sans())
@@ -86,8 +120,9 @@ fn paint_changes(mut v: ui.View<Msg>, s: State, height: f32) {
     ]
     let w = foot_w(side)
     for b in 0..3u64 {
-        side_button(mut v, th, names[b], 8.0 + b.to_f32() * (w + 8.0), y + 8.0, w, 30.0, s.zone == .Commit(GIT_PUSH + b), true)
+        side_button(mut v, th, names[b], 8.0 + b.to_f32() * (w + 8.0), y + 8.0, w, 30.0, s.zone == .Commit(GIT_PUSH + b), !busy)
     }
+    paint_side_scroll(mut v, s, height, side)
 }
 
 fn paint_changed(mut v: ui.View<Msg>, s: State, th: Theme, f: ChangedFile, k: u64, y: f32, side: f32, over: bool, on: bool) {
@@ -96,29 +131,41 @@ fn paint_changed(mut v: ui.View<Msg>, s: State, th: Theme, f: ChangedFile, k: u6
     let end = right
     if over {
         let act = change_act(s, k)
+        let aw = v.measure_text(act, sans())
         label_end(mut v, act, right - 70.0, y, 70.0, SIDE_ROW, ink(if s.zone == .ChangeAct(k) { th.fg } else { soft(th) }), sans())
-        end = right - v.measure_text(act, sans())
-    } else if f.kind == '?' {
-        end = right - v.measure_text("New", sans())
-        label(mut v, "New", end, y, 40.0, SIDE_ROW, ink(th.added), sans())
-    } else if f.kind == 'D' {
-        end = right - v.measure_text("Deleted", sans())
-        label(mut v, "Deleted", end, y, 60.0, SIDE_ROW, ink(th.removed), sans())
+        end = right - aw - 6.0
     } else {
+        // Right-aligned color-coded Git status letter (`M`, `A`, `D`, `R`, `C`, `U`).
+        let badge = change_badge(f.kind)
+        let bw = v.measure_text(badge, ui.Font.sized(11.5, FACE_SANS_BOLD))
+        end -= bw
+        label(mut v, badge, end, y, bw + 4.0, SIDE_ROW, ink(change_badge_color(th, f.kind)), ui.Font.sized(11.5, FACE_SANS_BOLD))
+        end -= 8.0
         if f.removed > 0u64 {
             let t = "−${f.removed}"
-            end -= v.measure_text(t, sans())
-            label(mut v, t, end, y, right - end + 4.0, SIDE_ROW, ink(th.removed), sans())
+            let rw = v.measure_text(t, sans())
+            end -= rw
+            label(mut v, t, end, y, rw + 4.0, SIDE_ROW, ink(th.removed), sans())
             end -= 6.0
         }
         if f.added > 0u64 {
             let t = "+${f.added}"
-            let w = v.measure_text(t, sans())
-            end -= w
-            label(mut v, t, end, y, w + 4.0, SIDE_ROW, ink(th.added), sans())
+            let aw = v.measure_text(t, sans())
+            end -= aw
+            label(mut v, t, end, y, aw + 4.0, SIDE_ROW, ink(th.added), sans())
+            end -= 6.0
         }
     }
-    label(mut v, change_name(f.path), 16.0, y, std.f32.max(end - 24.0, 20.0), SIDE_ROW, ink(if on || over { th.fg } else { soft(th) }), sans())
+    let name = change_name(f.path)
+    let name_room = std.f32.max(end - 22.0, 20.0)
+    let name_w = v.measure_text(name, sans())
+    label(mut v, name, 16.0, y, name_room, SIDE_ROW, ink(if on || over { th.fg } else { soft(th) }), sans())
+    // Show dimmed parent directory path when there is room so same-named files are distinct.
+    let dir = change_dir(f.path)
+    if dir.len() > 0u64 && name_w + 28.0 < name_room {
+        let dx = 16.0 + name_w + 8.0
+        label(mut v, dir, dx, y, std.f32.max(end - dx - 6.0, 10.0), SIDE_ROW, ink(faint(th)), sans())
+    }
 }
 
 /// The commits of a history tab.

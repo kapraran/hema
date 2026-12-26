@@ -315,10 +315,12 @@ pub fn main() -> u8 {
                     let hid = state.lsp_hover_req
                     let did = state.lsp_def_req
                     let cid = state.lsp_comp_req
+                    let sid = state.lsp_sig_req
                     std.sync.Shared.with_mutex(lsp_box, |mut b| {
                         if hid != 0u64 { b.hover_id = hid }
                         if did != 0u64 { b.def_id = did }
                         if cid != 0u64 { b.comp_id = cid }
+                        if sid != 0u64 { b.sig_id = sid }
                         pour(mut send_now, mut b.out)
                     })
                 }
@@ -342,8 +344,7 @@ pub fn main() -> u8 {
                 }
                 if !still_running {
                     lsp_busy = false
-                    // Allow reopening/switching a file to restart a crashed server cleanly.
-                    lsp_checked_path = copy_str("")
+                    // Only allow retrying after switching to a different file/root; don't spin-respawn a crashing server.
                 }
             }
             let now = clock.elapsed_ns()
@@ -362,6 +363,11 @@ pub fn main() -> u8 {
                 }
                 if lsp_busy && state.lsp_status == .Ready {
                     lsp_sync_active(mut state, true)
+                    if !state.lsp_out.is_empty() {
+                        let send_now: Vec<str> = []
+                        pour(mut state.lsp_out, mut send_now)
+                        std.sync.Shared.with_mutex(lsp_box, |mut b| pour(mut send_now, mut b.out))
+                    }
                 }
                 if state.settings.diagnostics && state.lsp_status != .Ready && state.cur < state.docs.len() {
                     let cur = state.cur

@@ -99,6 +99,73 @@ pub struct HoverState {
     req_id: u64 = 0
 }
 
+/// State for the floating signature help (parameter hint) popup.
+pub struct SigState {
+    open: bool = false
+    /// Full signature line (e.g. `fn foo(a: u64, b: str) -> bool`).
+    label: str = ""
+    /// Optional documentation body.
+    doc: str = ""
+    /// Byte ranges `[start, end)` inside `label` for each parameter.
+    param_starts: Vec<u64> = []
+    param_ends: Vec<u64> = []
+    /// 0-based active parameter index.
+    active: u64 = 0
+    /// Byte offset of the opening `(` of the call in the active document.
+    call_at: u64 = 0
+    /// Line/col anchor in the active document.
+    line: u64 = 0
+    col: u64 = 0
+    from_lsp: bool = false
+    req_id: u64 = 0
+}
+
+/// Split a signature's parameter list inside the first balanced `(...)` into byte ranges `[start, end)` relative to `label`.
+fn sig_parse_params(label: str, mut starts: Vec<u64>, mut ends: Vec<u64>) {
+    starts.clear()
+    ends.clear()
+    let bytes: [u8] = label
+    let n = label.len()
+    let open = std.bytes.find_byte(label, 0u64, n, '(')
+    if open >= n { return }
+    let depth: u64 = 0
+    let p_start = open + 1u64
+    let i = open + 1u64
+    while i < n {
+        let c = bytes[i]
+        if c == '(' || c == '[' || c == '{' || c == '<' {
+            depth += 1u64
+        } else if c == ')' || c == ']' || c == '}' || c == '>' {
+            // Skip `->` and `=>` arrows inside callback/return types.
+            if c == '>' && i > open + 1u64 && (bytes[i - 1u64] == '-' || bytes[i - 1u64] == '=') {
+                i += 1u64
+                continue
+            }
+            if depth == 0u64 && c == ')' {
+                let a = p_start
+                let b = i
+                while a < b && (bytes[a] == 32u8 || bytes[a] == 9u8) { a += 1u64 }
+                while b > a && (bytes[b - 1u64] == 32u8 || bytes[b - 1u64] == 9u8) { b -= 1u64 }
+                if b > a {
+                    starts.push(a)
+                    ends.push(b)
+                }
+                return
+            }
+            if depth > 0u64 { depth -= 1u64 }
+        } else if c == ',' && depth == 0u64 {
+            let a = p_start
+            let b = i
+            while a < b && (bytes[a] == 32u8 || bytes[a] == 9u8) { a += 1u64 }
+            while b > a && (bytes[b - 1u64] == 32u8 || bytes[b - 1u64] == 9u8) { b -= 1u64 }
+            starts.push(a)
+            ends.push(b)
+            p_start = i + 1u64
+        }
+        i += 1u64
+    }
+}
+
 /// Lifecycle state for the active language server.
 @derive(Copy, Eq) pub enum LspStatus {
     Off
@@ -174,6 +241,12 @@ fn shift_diags(mut d: Doc, at: u64, removed: u64, added: u64) {
                 if sp.end_line <= end_old { sp.end_line = at }
                 else { sp.end_line = sp.end_line - removed + added }
             }
+            if sp.sev == .Error { errs += 1u64 } else if sp.sev == .Warning { warns += 1u64 }
+            d.lsp_diags[write] = sp
+            write += 1u64
+        } else if sp.line >= at && removed == 0u64 && added > 0u64 {
+            sp.line += added
+            sp.end_line += added
             if sp.sev == .Error { errs += 1u64 } else if sp.sev == .Warning { warns += 1u64 }
             d.lsp_diags[write] = sp
             write += 1u64
@@ -420,7 +493,7 @@ fn uri_to_path(uri: str) -> str {
     let n = rest.len()
     let pct = std.bytes.find_byte(rest, 0u64, n, '%')
     if pct >= n { return copy_str(rest) }
-    let out = std.text.with_capacity(n)
+    let raw = std.bytes.Bytes.with_capacity(n)
     let bytes: [u8] = rest
     let run: u64 = 0
     let i = pct
@@ -429,9 +502,9 @@ fn uri_to_path(uri: str) -> str {
             let hi = hex_val(bytes[i + 1u64])
             let lo = hex_val(bytes[i + 2u64])
             if hi != 255u8 && lo != 255u8 {
-                if i > run { out.push(rest[run..i]) }
-                let dec = (hi << 4u8) | lo
-                out.push(std.text.from_scalar(dec.to_u32()))
+                if i > run { raw.push_bytes(bytes[run..i]) }
+                let dec: [u8; 1] = [(hi << 4u8) | lo]
+                raw.push_bytes(dec[..])
                 i += 3u64
                 run = i
                 continue
@@ -439,8 +512,8 @@ fn uri_to_path(uri: str) -> str {
         }
         i += 1u64
     }
-    if run < n { out.push(rest[run..n]) }
-    out
+    if run < n { raw.push_bytes(bytes[run..n]) }
+    std.text.from_utf8_lossy(raw.view_of())
 }
 
 /// Jump to the next or previous diagnostic in the active document and echo its message.

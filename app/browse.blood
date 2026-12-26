@@ -58,6 +58,7 @@ fn open_browser(mut s: State, kind: Browse) needs { std.sys.Fs } {
     if kind == .Save {
         let i = s.cur
         s.query = if s.docs[i].path.len() == 0u64 { copy_str("untitled.txt") } else { base_name(s.docs[i].path) }
+        s.seeded = true
     }
     read_entries(mut s)
     refilter(mut s)
@@ -116,7 +117,15 @@ fn browse_typed(mut s: State) {
     let n = dir.len()
     // Drop the trailing slash, except on "C:/" and "/".
     if n > 1u64 && dir.ends_with("/") && !(n == 3u64 && dir.byte(1u64) == ':') { dir = copy_str(dir[0u64..n - 1u64]) }
-    if s.browse == .Save { s.query = copy_str("") }
+    if s.browse == .Save {
+        // Keep the base filename when navigating into a folder.
+        let slash = typed.len()
+        while slash > 1u64 && typed.byte(slash - 1u64) == '/' { slash -= 1u64 }
+        let name_start = slash
+        while name_start > 0u64 && typed.byte(name_start - 1u64) != '/' { name_start -= 1u64 }
+        let dir_only = if name_start > 0u64 { copy_str(typed[0u64..name_start]) } else { copy_str(typed) }
+        if dir_only == "../" { s.query = copy_str("") }
+    }
     go_to(mut s, dir)
 }
 

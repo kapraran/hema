@@ -306,10 +306,10 @@ fn offset_at(d: Doc, l: u64, col: u64) -> u64 {
     i
 }
 
-/// Lex just far enough that the visible lines have a checkpoint behind them.
-fn ensure_ckpts(mut d: Doc, line_h: f32) {
+/// Lex just far enough that the visible lines at `top` have a checkpoint behind them.
+fn ensure_ckpts_at(mut d: Doc, top: f32, line_h: f32) {
     if d.ckpts.is_empty() { d.ckpts.push(LexState.start(d.lang)) }
-    let need = (d.top / line_h).to_u64() / STRIDE
+    let need = (std.f32.max(top, 0.0) / line_h).to_u64() / STRIDE
     let out: Vec<TokSpan> = []
     let raw: Vec<syntax.Span> = []
     while d.ckpts.len() <= need {
@@ -326,6 +326,9 @@ fn ensure_ckpts(mut d: Doc, line_h: f32) {
         d.ckpts.push(st)
     }
 }
+
+/// Lex just far enough that the visible lines have a checkpoint behind them.
+fn ensure_ckpts(mut d: Doc, line_h: f32) { ensure_ckpts_at(mut d, d.top, line_h) }
 
 /// Padding lines cached above and below the viewport so small scrolls hit the cache.
 const SPAN_PAD: u64 = 16

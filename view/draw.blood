@@ -46,8 +46,11 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
     let lsp_w = status_lsp_w(mut v, s)
     let lsp_x: f32 = (if branch_w > 0.0 { branch_w + 10.0 } else { 8.0 }) + (if lsp_badge_w > 0.0 { lsp_badge_w + 6.0 } else { 0.0 })
     let bar = bar_map(mut v, s, width)
+    let palette = s.mode != .Edit
     let comp_on = s.comp_ui.open && !s.comp_ui.hits.is_empty()
     let comp_box: [f32; 4] = if comp_on { comp_rect(s, cw) } else { [0.0, 0.0, 0.0, 0.0] }
+    let sig_on = s.sig.open && s.sig.label.len() > 0u64 && !palette
+    let sig_box: [f32; 4] = if sig_on { sig_rect(s, cw) } else { [0.0, 0.0, 0.0, 0.0] }
     let comp_first = s.comp_ui.first
     let comp_len = s.comp_ui.hits.len()
     let card = card_map(mut v, s, cw)
@@ -65,7 +68,6 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
     let zone = s.zone
     let held = s.grab.on
     let drops = drop_map_in(s, boxes, tops)
-    let palette = s.mode != .Edit
     let pal_left_in = pal_x(s)
     let pal_tall = pal_h(s)
     let pal_wide = pal_w(s)
@@ -385,6 +387,19 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
             }
         }
     }
+    if sig_on {
+        let sx = sig_box[0u64]
+        let sy = sig_box[1u64]
+        let sw = sig_box[2u64]
+        let sh = sig_box[3u64]
+        v.row("sig_ui", ui.Box { h: .Fixed(sy + sh) }) { mut v =>
+            v.col("gap", ui.Box { w: .Fixed(sx) }) { mut _v => }
+            v.col("drop", ui.Box { w: .Fixed(sw), h: .Fill }) { mut v =>
+                v.col("space", ui.Box { h: .Fixed(sy) }) { mut _v => }
+                v.col("panel", ui.Box { h: .Fixed(sh), style: over }) { mut v => paint_sig_popup(mut v, s, sw, sh) }
+            }
+        }
+    }
     if comp_on {
         let cx = comp_box[0u64]
         let cy = comp_box[1u64]
@@ -443,7 +458,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                 }
                 .Wheel { .. } => .Take
                 .Key { key, .. } => .Send(.Key(key, ev.mods))
-                .Text { text } => .Send(.Typed(copy_str(text)))
+                .Text { .. } => .Take
                 _ => .Pass
             }
         })

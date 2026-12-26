@@ -13,6 +13,7 @@ namespace hema
     hover: bool = false
     definition: bool = false
     completion: bool = false
+    signature: bool = false
     doc_symbols: bool = false
 }
 
@@ -25,6 +26,7 @@ namespace hema
     Hover
     Definition
     Completion
+    Signature
     Exited
 }
 
@@ -40,9 +42,13 @@ pub struct LspEvent {
     diags: Vec<LspRawDiag> = []
     /// Completion items payload.
     comp_items: Vec<CompItem> = []
-    /// Hover payload (`title` = signature/first line, `body` = docs).
+    /// Hover / signature payload (`title` = signature/first line, `body` = docs).
     title: str = ""
     body: str = ""
+    /// Signature help active parameter index and byte ranges within `title`.
+    sig_active: u64 = 0
+    sig_starts: Vec<u64> = []
+    sig_ends: Vec<u64> = []
     /// Definition target (`uri`, 0-based `line`, UTF-16 `col`).
     line: u64 = 0
     col: u64 = 0
@@ -72,6 +78,7 @@ pub struct LspBox {
     hover_id: u64 = 0
     def_id: u64 = 0
     comp_id: u64 = 0
+    sig_id: u64 = 0
     running: bool = false
     stop: bool = false
 }
@@ -154,7 +161,7 @@ fn blood_package_root(root: str, file_path: str) -> str needs { std.sys.Fs } {
 // ---- Outbound JSON-RPC 2.0 builders -----------------------------------------
 
 fn lsp_init_msg(id: u64, root_uri: str) -> str {
-    "{\"jsonrpc\":\"2.0\",\"id\":${id},\"method\":\"initialize\",\"params\":{\"processId\":null,\"rootUri\":${json_quote(root_uri)},\"capabilities\":{\"textDocument\":{\"hover\":{\"contentFormat\":[\"markdown\",\"plaintext\"]},\"completion\":{\"completionItem\":{\"snippetSupport\":false,\"documentationFormat\":[\"markdown\",\"plaintext\"]}},\"definition\":{\"linkSupport\":false},\"documentSymbol\":{},\"publishDiagnostics\":{\"relatedInformation\":false,\"versionSupport\":true}}}}}"
+    "{\"jsonrpc\":\"2.0\",\"id\":${id},\"method\":\"initialize\",\"params\":{\"processId\":null,\"rootUri\":${json_quote(root_uri)},\"capabilities\":{\"textDocument\":{\"hover\":{\"contentFormat\":[\"markdown\",\"plaintext\"]},\"completion\":{\"completionItem\":{\"snippetSupport\":false,\"documentationFormat\":[\"markdown\",\"plaintext\"]}},\"signatureHelp\":{\"signatureInformation\":{\"documentationFormat\":[\"markdown\",\"plaintext\"],\"parameterInformation\":{\"labelOffsetSupport\":true}}},\"definition\":{\"linkSupport\":false},\"documentSymbol\":{},\"publishDiagnostics\":{\"relatedInformation\":false,\"versionSupport\":true}}}}}"
 }
 
 fn lsp_initialized_msg() -> str {
@@ -191,6 +198,10 @@ fn lsp_comp_msg(id: u64, uri: str, line: u64, col16: u64, trigger: str) -> str {
     } else {
         "{\"jsonrpc\":\"2.0\",\"id\":${id},\"method\":\"textDocument/completion\",\"params\":{\"textDocument\":{\"uri\":${json_quote(uri)}},\"position\":{\"line\":${line},\"character\":${col16}},\"context\":{\"triggerKind\":1}}}"
     }
+}
+
+fn lsp_sig_msg(id: u64, uri: str, line: u64, col16: u64) -> str {
+    "{\"jsonrpc\":\"2.0\",\"id\":${id},\"method\":\"textDocument/signatureHelp\",\"params\":{\"textDocument\":{\"uri\":${json_quote(uri)}},\"position\":{\"line\":${line},\"character\":${col16}}}}"
 }
 
 fn lsp_kind_from_num(n: u64) -> CompKind {
@@ -342,6 +353,11 @@ fn lsp_parse_message(body: str, init_id: u64, hover_id: u64, def_id: u64, mut ev
 
 /// Parse one LSP JSON-RPC body into `ev` (including completion responses when `comp_id > 0`).
 fn lsp_parse_message_ex(body: str, init_id: u64, hover_id: u64, def_id: u64, comp_id: u64, mut ev: LspEvent) -> bool {
+    lsp_parse_message_full(body, init_id, hover_id, def_id, comp_id, 0u64, mut ev)
+}
+
+/// Parse one LSP JSON-RPC body into `ev` (including completion and signatureHelp responses).
+fn lsp_parse_message_full(body: str, init_id: u64, hover_id: u64, def_id: u64, comp_id: u64, sig_id: u64, mut ev: LspEvent) -> bool {
     let root = try { std.json.Value.parse(body)? } catch { std.json.Bad { .. } => return false }
     if !root.is_object() { return false }
 
@@ -420,6 +436,7 @@ fn lsp_parse_message_ex(body: str, init_id: u64, hover_id: u64, def_id: u64, com
                 hover: json_bool_field(caps, "hoverProvider")
                 definition: json_bool_field(caps, "definitionProvider")
                 completion: json_bool_field(caps, "completionProvider")
+                signature: json_bool_field(caps, "signatureHelpProvider")
                 doc_symbols: json_bool_field(caps, "documentSymbolProvider")
             }
         }
@@ -487,6 +504,60 @@ fn lsp_parse_message_ex(body: str, init_id: u64, hover_id: u64, def_id: u64, com
             .None => {}
         }
         ev.found = !ev.comp_items.is_empty()
+        return true
+    }
+
+    if sig_id != 0u64 && id == sig_id {
+        ev.kind = .Signature
+        if res.is_null() { return true }
+        let sigs = match json_field_opt(res, "signatures") { .Some(a) => a, .None => return true }
+        if !sigs.is_array() || sigs.len() == 0u64 { return true }
+        let active_sig = std.num.min(json_u64_field(res, "activeSignature"), sigs.len() - 1u64)
+        let sig = match json_at_opt(sigs, active_sig) { .Some(s) => s, .None => return true }
+        let lbl = json_str_field(sig, "label")
+        if lbl.len() == 0u64 { return true }
+        let active_param = match json_field_opt(sig, "activeParameter") {
+            .Some(ap) => ap.as_u64() ?? json_u64_field(res, "activeParameter")
+            .None => json_u64_field(res, "activeParameter")
+        }
+        ev.body = lsp_comp_doc(sig)
+        ev.sig_active = active_param
+        if json_field_opt(sig, "parameters") is .Some(params) && params.is_array() {
+            let k: u64 = 0
+            while k < params.len() {
+                if json_at_opt(params, k) is .Some(p) {
+                    if json_field_opt(p, "label") is .Some(pl) {
+                        if pl.is_array() && pl.len() >= 2u64 {
+                            let s16 = match json_at_opt(pl, 0u64) { .Some(v) => v.as_u64() ?? 0u64, .None => 0u64 }
+                            let e16 = match json_at_opt(pl, 1u64) { .Some(v) => v.as_u64() ?? s16, .None => s16 }
+                            let sa = utf16_to_byte(lbl, s16)
+                            let sb = utf16_to_byte(lbl, e16)
+                            ev.sig_starts.push(sa)
+                            ev.sig_ends.push(sb)
+                        } else if pl.is_str() {
+                            let ps = pl.as_str() ?? copy_str("")
+                            let paren = std.bytes.find_byte(lbl, 0u64, lbl.len(), '(')
+                            let min_from = if paren < lbl.len() { paren + 1u64 } else { 0u64 }
+                            let from = if ev.sig_ends.is_empty() { min_from } else { std.num.max(ev.sig_ends[ev.sig_ends.len() - 1u64], min_from) }
+                            let at = if ps.len() > 0u64 { std.bytes.find(lbl, from, lbl.len(), ps) } else { lbl.len() }
+                            if at < lbl.len() {
+                                ev.sig_starts.push(at)
+                                ev.sig_ends.push(at + ps.len())
+                            } else {
+                                ev.sig_starts.push(0u64)
+                                ev.sig_ends.push(0u64)
+                            }
+                        }
+                    }
+                }
+                k += 1u64
+            }
+        }
+        if ev.sig_starts.is_empty() {
+            sig_parse_params(lbl, mut ev.sig_starts, mut ev.sig_ends)
+        }
+        ev.title = move lbl
+        ev.found = true
         return true
     }
 
@@ -581,6 +652,23 @@ fn apply_lsp_events(mut s: State, events: Vec<LspEvent>) -> bool needs { std.sys
                 if ev.id == s.lsp_comp_req && ev.found && s.comp_ui.open {
                     comp_merge_lsp(mut s, s.comp_ui.req_id, ev.comp_items)
                     changed = true
+                }
+            }
+            .Signature => {
+                if ev.id == s.lsp_sig_req && s.sig.open {
+                    let i = s.cur
+                    if ev.found && i < s.docs.len() && s.docs[i].path == s.lsp_sig_path {
+                        s.sig.label = copy_str(ev.title)
+                        s.sig.doc = copy_str(ev.body)
+                        s.sig.param_starts = move ev.sig_starts
+                        s.sig.param_ends = move ev.sig_ends
+                        s.sig.active = ev.sig_active
+                        s.sig.from_lsp = true
+                        changed = true
+                    } else if !ev.found && s.sig.label.len() == 0u64 {
+                        sig_close(mut s)
+                        changed = true
+                    }
                 }
             }
             .Definition => {
@@ -767,6 +855,7 @@ fn lsp_notify_close(mut s: State, i: u64) {
 /// Queue a `textDocument/hover` request for byte `at` (from keyboard or resting pointer). Returns `true` if queued.
 fn lsp_request_hover_at(mut s: State, at: u64, by_pointer: bool) -> bool {
     if !s.settings.lsp_enabled || s.lsp_status != .Ready || !s.lsp_caps.hover { return false }
+    lsp_sync_active(mut s, true)
     let i = s.cur
     if i >= s.docs.len() || !s.docs[i].lsp_open { return false }
     let pos = std.num.min(at, s.docs[i].text.len())
@@ -790,6 +879,7 @@ fn lsp_request_hover(mut s: State) -> bool {
 /// Queue a `textDocument/completion` request at the caret position. Returns `true` if queued.
 fn lsp_request_comp(mut s: State, trigger: str) -> bool {
     if !s.settings.lsp_enabled || s.lsp_status != .Ready || !s.lsp_caps.completion { return false }
+    lsp_sync_active(mut s, true)
     let i = s.cur
     if i >= s.docs.len() || !s.docs[i].lsp_open { return false }
     let pos = std.num.min(s.docs[i].caret, s.docs[i].text.len())
@@ -802,9 +892,27 @@ fn lsp_request_comp(mut s: State, trigger: str) -> bool {
     true
 }
 
+/// Queue a `textDocument/signatureHelp` request at the caret position. Returns `true` if queued.
+fn lsp_request_sig(mut s: State) -> bool {
+    if !s.settings.lsp_enabled || s.lsp_status != .Ready || !s.lsp_caps.signature { return false }
+    lsp_sync_active(mut s, true)
+    let i = s.cur
+    if i >= s.docs.len() || !s.docs[i].lsp_open { return false }
+    let pos = std.num.min(s.docs[i].caret, s.docs[i].text.len())
+    let line = line_of(s.docs[i], pos)
+    let a = s.docs[i].lines[line]
+    let col16 = byte_to_utf16(s.docs[i].text[a..pos], pos - a)
+    let id = lsp_next_id(mut s)
+    s.lsp_sig_req = id
+    s.lsp_sig_path = copy_str(s.docs[i].path)
+    s.lsp_out.push(lsp_sig_msg(id, path_to_uri(full_path(s.root, s.docs[i].path)), line, col16))
+    true
+}
+
 /// Queue a `textDocument/definition` request for the caret position. Returns `true` if queued.
 fn lsp_request_def(mut s: State) -> bool {
     if !s.settings.lsp_enabled || s.lsp_status != .Ready || !s.lsp_caps.definition { return false }
+    lsp_sync_active(mut s, true)
     let i = s.cur
     if i >= s.docs.len() || !s.docs[i].lsp_open { return false }
     let at = s.docs[i].caret
@@ -842,7 +950,7 @@ fn lsp_thread(move share: std.sync.Shared<std.sync.Mutex<LspBox>>, host: u64, in
         std.sys.spawn_io(cmd, std.sys.SpawnOptions {
             stdin: .Pipe
             stdout: .Capture
-            stderr: .Capture
+            stderr: .Null
             own_group: false
             reset_sigpipe: false
         })?
@@ -886,7 +994,7 @@ fn lsp_thread(move share: std.sync.Shared<std.sync.Mutex<LspBox>>, host: u64, in
         chunk.clear()
         let timed_out = false
         let got = try {
-            child.read_stdout_within(mut chunk, 25_000_000u64)?
+            child.read_stdout_within(mut chunk, 4_000_000u64)?
         } catch {
             std.sys.IoError { kind, .. } => {
                 if kind is .TimedOut {
@@ -916,8 +1024,8 @@ fn lsp_thread(move share: std.sync.Shared<std.sync.Mutex<LspBox>>, host: u64, in
                         let body = std.text.from_utf8_lossy(rx.view_of()[start..start + len])
                         off = start + len
                         let ev = LspEvent {}
-                        let ids = std.sync.Shared.with_mutex(share, |b| [b.hover_id, b.def_id, b.comp_id])
-                        if lsp_parse_message_ex(body, init_id, ids[0u64], ids[1u64], ids[2u64], mut ev) {
+                        let ids = std.sync.Shared.with_mutex(share, |b| [b.hover_id, b.def_id, b.comp_id, b.sig_id])
+                        if lsp_parse_message_full(body, init_id, ids[0u64], ids[1u64], ids[2u64], ids[3u64], mut ev) {
                             std.sync.Shared.with_mutex(share, |mut b| b.incoming.push(move ev))
                             pushed = true
                         }

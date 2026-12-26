@@ -361,6 +361,6 @@ fn menu_key(mut s: State, key: ui.KeyIn) -> bool {
             true
         }
         .Enter => { let k = s.menu_hot; pick_entry(mut s, k); true }
-        _ => { close_menu(mut s); false }
+        _ => { close_menu(mut s); true }
     }
 }

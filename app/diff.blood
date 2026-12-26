@@ -233,8 +233,11 @@ fn open_diff_as(mut s: State, title: str, path: str, name_a: str, left_txt: str,
         let d = new_doc("", "")
         d.title = copy_str(title)
         d.diff_path = copy_str(path)
+        d.lang = Lang.from_name(path)
         d.tab = s.docs[s.cur].tab
         s.docs.push(move d)
+    } else if s.docs[k].lang == .Plain && path.len() > 0u64 {
+        s.docs[k].lang = Lang.from_name(path)
     }
     fill_diff(mut s.docs[k], name_a, left_txt, name_b, right_txt)
     s.cur = k
@@ -257,6 +260,7 @@ fn open_diff_tabs(mut s: State, left_idx: u64, right_idx: u64) {
     let left_txt = copy_str(s.docs[left_idx].text)
     let right_txt = copy_str(s.docs[right_idx].text)
     open_diff_texts(mut s, name_a, left_txt, name_b, right_txt)
+    s.docs[s.cur].lang = s.docs[left_idx].lang
 }
 
 fn d_is_equal(d: Doc) -> bool { d.diff_added == 0u64 && d.diff_removed == 0u64 }
@@ -267,7 +271,7 @@ fn next_diff_hunk(mut s: State, back: bool) {
     let n = s.docs[i].diff_hunks.len()
     if n == 0u64 { s.note = copy_str("no differences"); return }
     let lh = line_h(s)
-    let cur_row = (std.f32.max(s.docs[i].top - DIFF_TOP, 0.0) / lh).to_u64()
+    let cur_row = (std.f32.max(s.docs[i].top, 0.0) / lh).to_u64()
     let target = s.docs[i].diff_hunks[0u64]
     if !back {
         let found = false
@@ -283,6 +287,6 @@ fn next_diff_hunk(mut s: State, back: bool) {
             if s.docs[i].diff_hunks[k] < cur_row { target = s.docs[i].diff_hunks[k]; break }
         }
     }
-    let y = DIFF_TOP + (if target > 2u64 { target - 2u64 } else { 0u64 }).to_f32() * lh
+    let y = (if target > 2u64 { target - 2u64 } else { 0u64 }).to_f32() * lh
     scroll_to(mut s, y)
 }

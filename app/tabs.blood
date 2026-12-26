@@ -41,6 +41,9 @@ fn close_tab(mut s: State, i: u64) {
 
 fn drop_tab(mut s: State, i: u64) {
     s.overwrite = 0u64
+    close_cards(mut s)
+    comp_close(mut s)
+    sig_close(mut s)
     let_go(mut s)
     retire_doc_image(mut s, s.docs[i])
     let term = s.docs[i].term

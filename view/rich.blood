@@ -260,7 +260,9 @@ fn paint_table_view(mut v: ui.View<Msg>, s: State, n: u64, top: f32, view_left: 
     fill(mut v, gut - 1.0, 0.0, 1.0, lh + 3.0, ink(seam(th)))
     if has_bar(s, n, wide, tall) {
         let at = bar_thumb(s, n, top, wide, tall)
-        round_fill(mut v, wide - 7.0, at[0u64], 4.0, at[1u64], 2.0, ink(edge(th)))
+        let by = std.f32.max(at[0u64], head + 2.0)
+        let bh = std.f32.max(std.f32.min(at[0u64] + at[1u64], tall - 2.0) - by, 18.0)
+        round_fill(mut v, wide - 7.0, by, 4.0, bh, 2.0, ink(edge(th)))
     }
 }
 
@@ -282,24 +284,28 @@ fn paint_hex_view(mut v: ui.View<Msg>, s: State, n: u64, top: f32, wide: f32, ta
     while r < rows && r < first + count {
         let off = r * HEX_COLS
         label(mut v, hex_offset_str(off), pad_x, y, 9.0 * cw, lh, ink(dimmed(th)), font)
+        let hex_line = std.text.with_capacity(HEX_COLS * 3u64 + 2u64)
         let asc = std.text.with_capacity(HEX_COLS)
+        let bytes = s.docs[n].hex_bytes
         let c: u64 = 0
         while c < HEX_COLS && off + c < data_len {
-            let b = s.docs[n].hex_bytes[off + c]
-            let gap: f32 = if c >= 8u64 { cw } else { 0.0 }
-            let bx = hex_x + c.to_f32() * 3.0 * cw + gap
-            let col = if b == 0u8 { faint(th) } else if b >= 32u8 && b < 127u8 { th.fg } else { th.number }
-            label(mut v, hex_u8_pair(b), bx, y, 3.0 * cw, lh, ink(col), font)
+            let b = bytes[off + c]
+            if c == 8u64 { hex_line.push(" ") }
+            hex_line.push(hex_u8_pair(b))
+            hex_line.push(" ")
             if b >= 32u8 && b < 127u8 { asc.push(std.text.from_scalar(b.to_u32())) }
             else { asc.push(".") }
             c += 1u64
         }
+        label(mut v, hex_line, hex_x, y, (HEX_COLS * 3u64 + 2u64).to_f32() * cw, lh, ink(th.fg), font)
         label(mut v, asc, ascii_x, y, (HEX_COLS + 2u64).to_f32() * cw, lh, ink(soft(th)), font)
         y += lh
         r += 1u64
     }
     if has_bar(s, n, wide, tall) {
         let at = bar_thumb(s, n, top, wide, tall)
-        round_fill(mut v, wide - 7.0, at[0u64], 4.0, at[1u64], 2.0, ink(edge(th)))
+        let by = std.f32.max(at[0u64], HEX_TOP + 2.0)
+        let bh = std.f32.max(std.f32.min(at[0u64] + at[1u64], tall - 2.0) - by, 18.0)
+        round_fill(mut v, wide - 7.0, by, 4.0, bh, 2.0, ink(edge(th)))
     }
 }

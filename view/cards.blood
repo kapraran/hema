@@ -110,7 +110,7 @@ fn paint_name(mut v: ui.View<Msg>, s: State, w: f32) {
     if is_diag {
         round_fill(mut v, CARD_PAD, 14.0, 6.0, 6.0, 3.0, diag_ink(th, s.hover.sev))
     }
-    label(mut v, s.hover.title, tx, 7.0, tw, 20.0, ink(th.fg), font)
+    let _ = v.paint_text(s.hover.title, ui.PaintText { at: ui.Rect.new(tx, 9.0, tw, 24.0), color: ink(th.fg), font })
     if s.hover.body.len() == 0u64 { return }
     let lines = hover_lines(s.hover.body)
     let h = lines.to_f32() * DOC_LINE + 4.0

@@ -326,7 +326,11 @@ fn paint_status(mut v: ui.View<Msg>, s: State, width: f32, marks: [f32; 4], bran
         let pk = pending_keys(s.vim)
         if pk.len() > 0u64 { "${mode_label(s.vim.mode)}  ${pk}     " } else { "${mode_label(s.vim.mode)}     " }
     } else { copy_str("") }
-    label(mut v, "${vim_tag}${crumb}${s.note}", left_x, 0.0, std.f32.max(at - left_x - 12.0, 60.0), STATUS_H, color, sans())
+    let text_room = at - left_x - 12.0
+    if text_room > 20.0 {
+        let body = if s.note.len() > 0u64 { "${vim_tag}${s.note}     ${crumb}" } else { "${vim_tag}${crumb}" }
+        label(mut v, body, left_x, 0.0, text_room, STATUS_H, color, sans())
+    }
     label(mut v, place, at, 0.0, wide, STATUS_H, color, sans())
     let names = [indent_name(s.docs[n]), ending_name(s.docs[n]), s.docs[n].lang.label()]
     for k in 0..3u64 {

@@ -164,6 +164,7 @@ fn action_args(job: GitJob, mut out: GitDone) -> Vec<str> {
     if verb == "stage" { out.note = "Staged ${name}"; return ["add", "--", copy_str(job.path)] }
     if verb == "unstage" { out.note = "Unstaged ${name}"; return ["reset", "-q", "HEAD", "--", copy_str(job.path)] }
     if verb == "stage_all" { out.note = copy_str("Staged all changes"); return ["add", "-A"] }
+    if verb == "unstage_all" { out.note = copy_str("Unstaged all changes"); return ["reset", "-q", "HEAD"] }
     if verb == "fetch" { out.note = copy_str("Fetched"); return ["fetch"] }
     if verb == "push" { out.note = copy_str("Pushed"); return ["push"] }
     // A new branch has nowhere to go on the server yet.

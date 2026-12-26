@@ -28,7 +28,7 @@ fn paint_diags(mut v: ui.View<Msg>, s: State, n: u64, gut: f32, cw: f32, lh: f32
         let sp = diags[k]
         let color = diag_ink(th, sp.sev)
         if !dot_shown && row.start == a {
-            round_fill(mut v, 8.0, y + lh * 0.5 - 2.5, 5.0, 5.0, 2.5, color)
+            round_fill(mut v, 11.0, y + lh * 0.5 - 2.5, 5.0, 5.0, 2.5, color)
             dot_shown = true
         }
         let sa = std.num.max(a + sp.start, row.start)
@@ -110,6 +110,18 @@ fn comp_told(s: State) -> bool {
     it.detail.len() > 0u64 || it.documentation.len() > 0u64
 }
 
+fn comp_kind_color(th: Theme, k: CompKind) -> u32 {
+    match k {
+        .Method | .Function => th.func
+        .Class | .Type => th.kind
+        .Keyword => th.keyword
+        .Field | .Variable => th.prop
+        .Module => th.number
+        .Snippet => th.string
+        .Text => faint(th)
+    }
+}
+
 fn paint_comp_popup(mut v: ui.View<Msg>, s: State, w: f32, h: f32, cw: f32) {
     let th = theme(s.theme)
     let list = std.f32.min(COMP_LIST_W, w)
@@ -119,15 +131,22 @@ fn paint_comp_popup(mut v: ui.View<Msg>, s: State, w: f32, h: f32, cw: f32) {
     let k = s.comp_ui.first
     while k < s.comp_ui.hits.len() && k < s.comp_ui.first + COMP_SHOWN {
         let id = s.comp_ui.hits[k]
+        let it = s.comp_ui.items[id]
         let active = k == s.comp_ui.selected
         if active { round_fill(mut v, 4.0, y, list - 8.0, COMP_ROW_H, 5.0, ink(picked(th))) }
-        let name = s.comp_ui.items[id].label
-        label(mut v, name, 14.0, y, list - 96.0, COMP_ROW_H, ink(if active { th.fg } else { soft(th) }), mono)
+        let kcol = comp_kind_color(th, it.kind)
+        if it.from_lsp {
+            round_fill(mut v, 8.0, y + COMP_ROW_H * 0.5 - 2.0, 4.0, 4.0, 2.0, ink(th.accent))
+        }
+        let name = it.label
+        let nx: f32 = if it.from_lsp { 17.0 } else { 14.0 }
+        label(mut v, name, nx, y, list - 96.0, COMP_ROW_H, ink(if active { th.fg } else { soft(th) }), mono)
         // What was typed stands out, painted over the start of the name.
         if typed > 0u64 && typed < name.len() && same_start(name, s.comp_ui.query) {
-            label(mut v, name[0u64..typed], 14.0, y, typed.to_f32() * cw + 4.0, COMP_ROW_H, ink(th.accent), mono)
+            label(mut v, name[0u64..typed], nx, y, typed.to_f32() * cw + 4.0, COMP_ROW_H, ink(th.accent), mono)
         }
-        label_end(mut v, comp_kind_word(s.comp_ui.items[id].kind), list - 80.0, y, 66.0, COMP_ROW_H, ink(faint(th)), sans())
+        let kind_ink = if active && it.kind == .Text { ink(dimmed(th)) } else { ink(kcol) }
+        label_end(mut v, comp_kind_word(it.kind), list - 80.0, y, 66.0, COMP_ROW_H, kind_ink, sans())
         y += COMP_ROW_H
         k += 1u64
     }
@@ -154,4 +173,73 @@ fn same_start(name: str, typed: str) -> bool {
     if typed.len() > name.len() { return false }
     for k in 0..typed.len() { if lower(name.byte(k)) != lower(typed.byte(k)) { return false } }
     true
+}
+
+// ---- signature help (parameter hints) popup --------------------------------
+
+/// Floating signature help rectangle, anchored above the opening `(` so it never hides typed args.
+fn sig_rect(s: State, cw: f32) -> [f32; 4] {
+    let i = s.cur
+    let lbl = s.sig.label
+    let lines = hover_lines(s.sig.doc)
+    let est_w = std.f32.max(lbl.len().to_f32() * cw + 34.0, 200.0)
+    let room = std.f32.max(s.w - side_w(s) - 24.0, 200.0)
+    let w = std.f32.min(std.f32.min(est_w, SIG_W), room)
+    let h = 32.0 + if lines > 0u64 { std.num.min(lines, 4u64).to_f32() * DOC_LINE + 4.0 } else { 0.0 }
+    let at = std.num.min(s.sig.call_at, s.docs[i].text.len())
+    let spot = spot_of(s, at, cw)
+    let x = std.f32.max(std.f32.min(spot[0u64], s.w - w - 12.0), side_w(s) + 8.0)
+    let over = spot[1u64] - h - 6.0
+    let under = spot[1u64] + line_h(s) + 6.0
+    let floor = TAB_H + body_h(s) - 6.0
+    let y = if over >= TAB_H { over } else { std.f32.max(std.f32.min(under, floor - h), TAB_H) }
+    [std.f32.round(x), std.f32.round(y), std.f32.round(w), std.f32.round(h)]
+}
+
+/// Paint the signature help card with the active parameter highlighted in bold accent color.
+fn paint_sig_popup(mut v: ui.View<Msg>, s: State, w: f32, _h: f32) {
+    let th = theme(s.theme)
+    let mono = ui.Font.sized(std.f32.max(s.size - 0.5, 11.5), ui.FACE_MONO)
+    let mono_b = ui.Font.sized(std.f32.max(s.size - 0.5, 11.5), FACE_MONO_BOLD)
+    let lbl = s.sig.label
+    let n = lbl.len()
+    let pad: f32 = 12.0
+    let max_w = std.f32.max(w - pad * 2.0, 40.0)
+    let p_count = s.sig.param_starts.len()
+    let active = if p_count > 0u64 { std.num.min(s.sig.active, p_count - 1u64) } else { 0u64 }
+    let has_hi = p_count > 0u64 && active < s.sig.param_ends.len()
+    let pa = if has_hi { std.num.min(s.sig.param_starts[active], n) } else { 0u64 }
+    let pb = if has_hi { std.num.min(s.sig.param_ends[active], n) } else { 0u64 }
+    if has_hi && pb > pa {
+        let pre = lbl[0u64..pa]
+        let mid = lbl[pa..pb]
+        let post = lbl[pb..n]
+        let x = pad
+        let pre_w = if pre.len() > 0u64 { v.measure_text(pre, mono) } else { 0.0 }
+        let mid_w = v.measure_text(mid, mono_b)
+        if pre_w + mid_w <= max_w {
+            if pre.len() > 0u64 {
+                label(mut v, pre, x, 6.0, pre_w + 4.0, 20.0, ink(soft(th)), mono)
+                x += pre_w
+            }
+            round_fill(mut v, x - 3.0, 7.0, mid_w + 6.0, 18.0, 4.0, ink(mix(th.bg, th.accent, 36u32)))
+            label(mut v, mid, x, 6.0, mid_w + 4.0, 20.0, ink(th.fg), mono_b)
+            x += mid_w
+            let rem = max_w - (x - pad)
+            if post.len() > 0u64 && rem > 8.0 {
+                label(mut v, post, x, 6.0, rem + 4.0, 20.0, ink(soft(th)), mono)
+            }
+        } else {
+            // Signature wider than card: show the active parameter clearly.
+            let tag = if p_count > 1u64 { "${active + 1u64}/${p_count}  " } else { copy_str("") }
+            let tw = if tag.len() > 0u64 { v.measure_text(tag, sans()) } else { 0.0 }
+            if tw > 0.0 { label(mut v, tag, pad, 6.0, tw + 4.0, 20.0, ink(faint(th)), sans()) }
+            label(mut v, mid, pad + tw, 6.0, std.f32.max(max_w - tw, 20.0), 20.0, ink(th.accent), mono_b)
+        }
+    } else {
+        label(mut v, lbl, pad, 6.0, max_w, 20.0, ink(th.fg), mono)
+    }
+    if s.sig.doc.len() == 0u64 { return }
+    let lines = std.num.min(hover_lines(s.sig.doc), 4u64)
+    let _ = v.paint_text(s.sig.doc, ui.PaintText { at: ui.Rect.new(pad, 28.0, max_w, lines.to_f32() * DOC_LINE + 2.0), color: ink(dimmed(th)), font: sans() })
 }

@@ -191,6 +191,10 @@ fn input_lead(s: State) -> str {
         .NewFolder => if t.len() == 0u64 { copy_str("New folder  ") } else { "New folder in ${t}/  " }
         .Rename => "Rename ${base_name(t)}  "
         .Delete => "Delete ${t}? Enter to confirm  "
-        .GitCommit | .GitAmend | .GitStash | .GitStashU | .GitBranch => "${t}  "
+        .GitCommit => copy_str("Commit message  ")
+        .GitAmend => copy_str("Amend commit message  ")
+        .GitStash => copy_str("Stash name  ")
+        .GitStashU => copy_str("Stash (with new files)  ")
+        .GitBranch => copy_str("New branch name  ")
     }
 }

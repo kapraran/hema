@@ -98,6 +98,9 @@ fn pick_tab(mut s: State, t: u64) {
     s.refocus = true
     if t >= s.docs.len() { return }
     close_palette(mut s)
+    close_cards(mut s)
+    comp_close(mut s)
+    sig_close(mut s)
     s.armed = 0u64
     if s.cur == t { s.docs[t].preview = false }
     s.cur = t
@@ -111,7 +114,7 @@ fn fold_row(mut s: State, vrow: u64) {
     let _ = toggle_fold(mut s.docs[c], dl)
     // What is left may be shorter than how far down it was scrolled.
     let top = s.docs[c].top
-    if !s.wrap { scroll_to(mut s, top) }
+    scroll_to(mut s, top)
 }
 
 pub fn update(mut s: State, move msg: Msg) {
@@ -132,6 +135,7 @@ pub fn update(mut s: State, move msg: Msg) {
                 close_cards(mut s)
                 type_text_paired(mut s.docs[i], t, s.settings.auto_pairs)
                 comp_typed(mut s)
+                sig_typed(mut s, t)
                 reveal(mut s)
             }
         }
@@ -141,7 +145,7 @@ pub fn update(mut s: State, move msg: Msg) {
             let_go(mut s)
             if !dropped { key_press(mut s, k, m) }
         }
-        .Wheel(dy) => { hover_close(mut s); scroll_by(mut s, dy) }
+        .Wheel(dy) => { close_cards(mut s); scroll_by(mut s, dy) }
         .Zoom(step) => {
             if is_img_doc(s.docs[i]) { zoom_image(mut s, step) }
             else { let to = s.size + step; zoom_to(mut s, to) }
@@ -456,7 +460,7 @@ pub fn update(mut s: State, move msg: Msg) {
         while pk < std.num.min(s.panes.len(), MAX_PANES) {
             let pd = pane_doc(s, pk)
             if pd != c { settle_preview(mut s, pd, boxes[pk]) }
-            if pd != c && pd < s.docs.len() && s.docs[pd].unopened.len() == 0u64 { ensure_ckpts(mut s.docs[pd], lh) }
+            if pd != c && pd < s.docs.len() && s.docs[pd].unopened.len() == 0u64 { ensure_ckpts_at(mut s.docs[pd], s.panes[pk].top, lh) }
             pk += 1u64
         }
     }

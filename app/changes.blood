@@ -13,7 +13,7 @@ const COMMIT_GO_Y: f32 = 82.0
 const CHANGE_HEAD: f32 = 126.0
 const CHANGE_FOOT: f32 = 44.0
 /// The end of a row that stages or unstages it.
-const CHANGE_ACT: f32 = 78.0
+const CHANGE_ACT: f32 = 86.0
 const PAST_HEAD: f32 = 40.0
 const PAST_ROW: f32 = 52.0
 
@@ -136,6 +136,7 @@ fn open_commit(mut s: State) {
 
 fn press_commit(mut s: State, k: u64) {
     s.commit_on = k == GIT_BOX
+    if s.git_busy.len() > 0u64 && k != GIT_BOX { return }
     if k == GIT_GO {
         let t = copy_str(s.commit_text.trim())
         if t.len() == 0u64 { s.commit_on = true }
@@ -170,8 +171,9 @@ fn commit_key(mut s: State, key: ui.KeyIn, mods: ui.Mods) -> bool {
             if !mods.cmd { return !mods.opt }
             let c = if ch >= 65u32 && ch <= 90u32 { ch + 32u32 } else { ch }
             if c == 118u32 { s.request = .Paste; return true }
-            // These would change the file behind it.
-            return c == 122u32 || c == 121u32 || c == 120u32 || c == 97u32 || c == 100u32 || c == 106u32 || c == 47u32
+            if c == 117u32 { s.commit_text = copy_str(""); return true }
+            // These would change or read the file behind it.
+            return c == 99u32 || c == 122u32 || c == 121u32 || c == 120u32 || c == 97u32 || c == 100u32 || c == 106u32 || c == 47u32
         }
         .F { .. } => return false
         _ => {}
@@ -217,7 +219,7 @@ fn diff_change(mut s: State, path: str, staged: bool) {
 /// The word at the end of row `k`, shown under the pointer; empty when it has none.
 fn change_act(s: State, k: u64) -> str {
     if k >= s.git_rows.len() { return "" }
-    match s.git_rows[k] { .Head(1u64) => "Stage all", .Staged(_) => "Unstage", .Loose(_) => "Stage", _ => "" }
+    match s.git_rows[k] { .Head(0u64) => "Unstage all", .Head(1u64) => "Stage all", .Staged(_) => "Unstage", .Loose(_) => "Stage", _ => "" }
 }
 
 fn press_act(mut s: State, k: u64) {
@@ -225,6 +227,7 @@ fn press_act(mut s: State, k: u64) {
     s.commit_on = false
     let path = change_path(s, k)
     match s.git_rows[k] {
+        .Head(0u64) => queue_action(mut s, "unstage_all", "", "", "Unstaging…")
         .Head(1u64) => git_do(mut s, .StageAll)
         .Staged(_) => queue_action(mut s, "unstage", path, "", "Unstaging…")
         .Loose(_) => stage_file(mut s, path)
@@ -268,6 +271,7 @@ fn open_past(mut s: State, path: str, move commits: Vec<CommitInfo>) {
     let k = s.cur
     s.docs[k].title = "${base_name(path)} history"
     s.docs[k].diff_path = copy_str(path)
+    s.docs[k].lang = Lang.from_name(path)
     let vid = name_doc(mut s, k)
     s.past = Past { vid, path: copy_str(path), commits: move commits }
     if !s.side { toggle_sidebar(mut s) }

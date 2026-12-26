@@ -54,6 +54,9 @@ fn sync_active_pane(mut s: State) {
 /// Switch focus to pane `p`, saving the previous pane's scroll and restoring `p`'s scroll.
 fn focus_pane(mut s: State, p: u64) {
     if s.panes.is_empty() || p >= s.panes.len() || p == s.pane { return }
+    close_cards(mut s)
+    comp_close(mut s)
+    sig_close(mut s)
     sync_active_pane(mut s)
     s.pane = p
     let d = pane_doc(s, p)
@@ -65,6 +68,9 @@ fn focus_pane(mut s: State, p: u64) {
 /// Switch pane `p` to its `tab_idx`-th tab and focus pane `p`.
 fn select_pane_tab(mut s: State, p: u64, tab_idx: u64) {
     if s.panes.is_empty() || p >= s.panes.len() || tab_idx >= s.panes[p].tabs.len() { return }
+    close_cards(mut s)
+    comp_close(mut s)
+    sig_close(mut s)
     if p != s.pane { sync_active_pane(mut s) }
     s.pane = p
     s.panes[p].active = tab_idx
@@ -320,6 +326,8 @@ fn show_tab(mut s: State, p: u64, k: u64) {
 /// Adjust pane tab indices after tab `removed` is dropped from `s.docs`.
 fn panes_after_drop(mut s: State, removed: u64) {
     if s.panes.is_empty() { return }
+    // Pass 1: renumber every pane's tab indices before closing any empty pane so
+    // `close_pane_at` never reads stale/out-of-bounds indices from sibling panes.
     let pk: u64 = 0
     while pk < s.panes.len() {
         let kept: Vec<u64> = []
@@ -334,13 +342,18 @@ fn panes_after_drop(mut s: State, removed: u64) {
             k += 1u64
         }
         s.panes[pk].tabs = move kept
+        if !s.panes[pk].tabs.is_empty() && s.panes[pk].active >= s.panes[pk].tabs.len() {
+            s.panes[pk].active = s.panes[pk].tabs.len() - 1u64
+        }
+        pk += 1u64
+    }
+    // Pass 2: close any panes left empty.
+    pk = 0u64
+    while pk < s.panes.len() {
         if s.panes[pk].tabs.is_empty() {
             close_pane_at(mut s, pk)
             if s.panes.is_empty() { return }
             continue
-        }
-        if s.panes[pk].active >= s.panes[pk].tabs.len() {
-            s.panes[pk].active = s.panes[pk].tabs.len() - 1u64
         }
         pk += 1u64
     }

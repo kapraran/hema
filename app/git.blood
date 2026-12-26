@@ -279,7 +279,7 @@ fn walk_ref_heads(dir: str, prefix: str, depth: u64, mut out: Vec<str>) needs { 
             let ref_name = if prefix.len() > 0u64 { "${prefix}/${name}" } else { copy_str(name) }
             if e.kind is std.sys.FileKind.Dir {
                 walk_ref_heads(full, ref_name, depth + 1u64, mut out)
-            } else {
+            } else if !name.ends_with(".lock") {
                 push_unique_branch(mut out, ref_name)
             }
         }

@@ -373,6 +373,10 @@ fn blame_card_action(mut s: State, k: u64) {
 
 /// Ask for a commit message, a stash name or a branch name.
 fn open_git_input(mut s: State, kind: InputKind) {
+    close_cards(mut s)
+    comp_close(mut s)
+    sig_close(mut s)
+    s.commit_on = false
     s.input_kind = kind
     s.input_target = copy_str("")
     s.query = copy_str("")

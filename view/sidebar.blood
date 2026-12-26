@@ -274,12 +274,16 @@ fn paint_side(mut v: ui.View<Msg>, s: State, height: f32) {
     if s.branch.len() > 0u64 { paint_side_tabs(mut v, s, th, side) }
 }
 
-/// The scroll bar of whichever view the sidebar shows.
+/// The scroll bar of whichever view the sidebar shows, bounded inside the scrollable area.
 fn paint_side_scroll(mut v: ui.View<Msg>, s: State, height: f32, side: f32) {
     let most = side_most(s)
     if most <= 0.0 { return }
+    let head = side_head(s)
+    let foot = if side_view(s) == .Changes { CHANGE_FOOT } else { 0.0 }
+    let track = std.f32.max(height - head - foot, 28.0)
     let th = theme(s.theme)
-    let tall = std.f32.max(height * height / (most + height), 28.0)
+    let tall = std.f32.max(track * track / (most + track), 28.0)
+    let y = head + (track - tall) * std.f32.min(side_at(s) / most, 1.0)
     let lit = s.side_grab || s.zone == .SideBar
-    round_fill(mut v, side - SIDE_GRIP - (if lit { 6.0 } else { 4.0 }), (height - tall) * std.f32.min(side_at(s) / most, 1.0), if lit { 5.0 } else { 3.0 }, tall, 2.0, ink(if lit { faint(th) } else { edge(th) }))
+    round_fill(mut v, side - SIDE_GRIP - (if lit { 6.0 } else { 4.0 }), y, if lit { 5.0 } else { 3.0 }, tall, 2.0, ink(if lit { faint(th) } else { edge(th) }))
 }

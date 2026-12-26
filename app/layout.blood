@@ -239,7 +239,10 @@ fn side_fit(s: State, want: f32) -> f32 {
     std.f32.round(std.f32.max(std.f32.min(want, std.f32.min(SIDE_MAX, s.w / 2.0)), SIDE_MIN))
 }
 fn side_w(s: State) -> f32 { if s.side { side_fit(s, s.side_wide) } else { 0.0 } }
-fn map_w(s: State) -> f32 { if s.map && pane_count(s) <= 1u64 && s.docs[s.cur].term == 0u64 && s.docs[s.cur].view_mode != .Diff { MAP_W } else { 0.0 } }
+fn map_w(s: State) -> f32 {
+    let d = s.docs[s.cur]
+    if s.map && pane_count(s) <= 1u64 && !d.blank && d.term == 0u64 && d.view_mode == .Source && !is_readonly_doc(d) { MAP_W } else { 0.0 }
+}
 fn line_h(s: State) -> f32 { std.f32.round(s.size * s.settings.line_height) }
 
 fn digits(n: u64) -> u64 {
@@ -465,13 +468,28 @@ fn unwrap(s: State, slot: u64, col: u64) -> Sel {
 /// Widest line on screen, in columns (only meaningful with wrap off).
 fn widest(s: State) -> u64 {
     let n = s.cur
-    let first = (s.docs[n].top / line_h(s)).to_u64()
-    let stop = std.num.min(s.docs[n].lines.len(), first + page(s) + 1u64)
-    let cached = s.docs[n].span_lines > 0u64 && s.docs[n].span_tab == s.docs[n].tab && first >= s.docs[n].span_from && stop <= s.docs[n].span_from + s.docs[n].span_lines
+    let d = s.docs[n]
+    if d.view_mode == .Diff {
+        let first = (std.f32.max(d.top, 0.0) / line_h(s)).to_u64()
+        let stop = std.num.min(d.diff_rows.len(), first + page(s) + 1u64)
+        let tab = if d.tab == 0u64 { 4u64 } else { d.tab }
+        let most: u64 = 0
+        let r = first
+        while r < stop {
+            let row = d.diff_rows[r]
+            if row.la > 0u64 { most = std.num.max(most, column(d.diff_left, row.a0, row.a1, tab)) }
+            if row.lb > 0u64 { most = std.num.max(most, column(d.diff_right, row.b0, row.b1, tab)) }
+            r += 1u64
+        }
+        return most
+    }
+    let first = (d.top / line_h(s)).to_u64()
+    let stop = std.num.min(d.lines.len(), first + page(s) + 1u64)
+    let cached = d.span_lines > 0u64 && d.span_tab == d.tab && first >= d.span_from && stop <= d.span_from + d.span_lines
     let most: u64 = 0
     let l = first
     while l < stop {
-        let w = if cached { s.docs[n].span_cols[l - s.docs[n].span_from] } else { column(s.docs[n].text, s.docs[n].lines[l], shown_end(s.docs[n], l), s.docs[n].tab) }
+        let w = if cached { d.span_cols[l - d.span_from] } else { column(d.text, d.lines[l], shown_end(d, l), d.tab) }
         most = std.num.max(most, w)
         l += 1u64
     }
