@@ -1,6 +1,6 @@
 Package {
     name: "hema"
-    version: "0.3.0"
+    version: "0.4.0"
     entry: "hema.main"
     ffi: Ffi {
         symbols: [
