@@ -8,6 +8,23 @@ const HEX_CAP: u64 = 262144
 const HEX_COLS: u64 = 16
 const TABLE_MAX_COLS: u64 = 16
 const TABLE_MAX_CELL: u64 = 28
+const TABLE_SAMPLE: u64 = 200
+
+/// How many columns the header names.
+fn table_cols(d: Doc) -> u64 {
+    if d.lines.is_empty() { return 0u64 }
+    let delim = csv_delim(d)
+    let p = d.lines[0u64]
+    let b = line_end(d, 0u64)
+    let c: u64 = 0
+    while p < b {
+        let f = csv_next_field(d.text, p, b, delim)
+        c += 1u64
+        if f[2u64] <= p { break }
+        p = f[2u64]
+    }
+    c
+}
 /// Space above the first row, scrolled with it.
 const HEX_TOP: f32 = 6.0
 /// How much taller the table's pinned header is than a row.
@@ -174,14 +191,12 @@ fn paint_table_view(mut v: ui.View<Msg>, s: State, n: u64, top: f32, view_left: 
     let delim = csv_delim(s.docs[n])
     // Line 0 is the pinned header, so the rows start at line 1.
     let first = (top / lh).to_u64() + 1u64
-    let count = rows_in(s, tall) + 1u64
     let widths: [u64; 16] = [4u64; 16]
     let max_cols: u64 = 1u64
-    // Measure column widths strictly from the header row + visible rows.
+    // Widths come from the first rows, whatever is on screen, so columns stand still.
     let r = 0u64
-    let passed_header = false
     loop {
-        if r >= nlines { break }
+        if r >= nlines || r > TABLE_SAMPLE { break }
         let a = s.docs[n].lines[r]
         let b = line_end(s.docs[n], r)
         let p = a
@@ -195,11 +210,7 @@ fn paint_table_view(mut v: ui.View<Msg>, s: State, n: u64, top: f32, view_left: 
             p = f[2u64]
             c += 1u64
         }
-        if !passed_header { passed_header = true; r = first }
-        else {
-            r += 1u64
-            if r >= first + count { break }
-        }
+        r += 1u64
     }
     let font = ui.Font.sized(s.size, ui.FACE_MONO)
     let gut: f32 = 52.0

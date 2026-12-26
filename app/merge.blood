@@ -1,0 +1,89 @@
+namespace hema
+
+// Merge conflicts. A marker line of a file Git calls conflicted gets buttons after its text; the
+// status bar finishes the merge or gives it up. Nothing is kept per file: the markers are read off
+// the lines in view, and off the one that is clicked.
+
+const MARK_LABELS: [str; 3] = ["Keep ours", "Keep theirs", "Keep both"]
+/// Columns between the marker and the first button, and between buttons.
+const MARK_GAP: u64 = 2
+
+/// Is the tab in front a file Git says is conflicted?
+fn conflicted(s: State, k: u64) -> bool {
+    if !s.merging || s.docs[k].path.len() == 0u64 || s.docs[k].view_mode != .Source { return false }
+    let path = s.docs[k].path
+    for f in s.git.loose {
+        if f.kind == 'U' && lsp_same_path(full_path(s.root, f.path), full_path(s.root, path)) { return true }
+    }
+    false
+}
+
+/// Does line `l` of the text start with `mark`?
+fn line_is(d: Doc, l: u64, mark: str) -> bool {
+    let a = d.lines[l]
+    a + mark.len() <= d.text.len() && d.text[a..a + mark.len()] == mark
+}
+
+/// The columns button `k` covers after a marker that ends in column `end`: first and past the last.
+fn mark_cols(end: u64, k: u64) -> [u64; 2] {
+    let at = end + MARK_GAP + 1u64
+    for i in 0..k { at += MARK_LABELS[i].len() + MARK_GAP }
+    [at, at + MARK_LABELS[k].len()]
+}
+
+/// A click in column `col` of line `l`: take a side when it is on one of the buttons.
+fn press_mark(mut s: State, l: u64, col: u64) -> bool {
+    let i = s.cur
+    if l >= s.docs[i].lines.len() || !line_is(s.docs[i], l, "<<<<<<<") || !conflicted(s, i) { return false }
+    let end = column(s.docs[i].text, s.docs[i].lines[l], line_end(s.docs[i], l), s.docs[i].tab)
+    for k in 0..3u64 {
+        let c = mark_cols(end, k)
+        if col >= c[0u64] && col < c[1u64] { take_side(mut s, l, k); return true }
+    }
+    false
+}
+
+/// Put ours (0), theirs (1) or both in place of the conflict that starts on line `l`, in one step
+/// to undo.
+fn take_side(mut s: State, l: u64, side: u64) {
+    let i = s.cur
+    if !can_edit(s.docs[i]) { return }
+    let n = s.docs[i].lines.len()
+    let base = NONE
+    let mid = NONE
+    let last = NONE
+    let k = l + 1u64
+    while k < n {
+        if mid == NONE && line_is(s.docs[i], k, "|||||||") { base = k }
+        else if mid == NONE && line_is(s.docs[i], k, "=======") { mid = k }
+        else if line_is(s.docs[i], k, ">>>>>>>") { last = k; break }
+        k += 1u64
+    }
+    if mid == NONE || last == NONE { s.note = copy_str("This conflict has no end"); return }
+    let from = s.docs[i].lines[l]
+    let ours_to = s.docs[i].lines[if base == NONE { mid } else { base }]
+    let theirs_to = s.docs[i].lines[last]
+    let kept = ""
+    if side != 1u64 { kept.push(s.docs[i].text[s.docs[i].lines[l + 1u64]..ours_to]) }
+    if side != 0u64 { kept.push(s.docs[i].text[s.docs[i].lines[mid + 1u64]..theirs_to]) }
+    let to = if last + 1u64 < n { s.docs[i].lines[last + 1u64] } else { s.docs[i].text.len() }
+    edit(mut s.docs[i], from, to, kept)
+    s.docs[i].caret = std.num.min(from, s.docs[i].text.len())
+    s.docs[i].anchor = s.docs[i].caret
+    s.docs[i].extra.clear()
+}
+
+fn has_markers(text: str) -> bool { text.starts_with("<<<<<<< ") || text.contains("\n<<<<<<< ") }
+
+/// Commit the merge. The conflicted files are added first, once none of them has a marker left.
+fn finish_merge(mut s: State) needs { std.sys.Fs } {
+    let paths = ""
+    for f in s.git.loose {
+        if f.kind != 'U' { continue }
+        if unsaved_in_way(mut s, f.path) { return }
+        if has_markers(small_text(f.path)) { s.note = "${base_name(f.path)} still has a conflict"; return }
+        paths.push(f.path)
+        paths.push("\n")
+    }
+    queue_action(mut s, "finish_merge", "", paths, "Committing…")
+}

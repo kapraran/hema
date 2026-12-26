@@ -251,18 +251,66 @@ fn insert(mut d: Doc, ins: str) {
     edit(mut d, a, b, ins)
 }
 
-/// Ctrl+D: select the word, then add the next occurrence as another cursor.
+/// Move the selection to the next match of `q`; `whole` passes over matches inside longer names.
+/// False when there is none.
+fn next_match(mut d: Doc, q: str, whole: bool) -> bool {
+    let first = NONE
+    loop {
+        if !find_next(mut d, q) { return false }
+        let at = sel_from(d)
+        if at == first { return false }
+        if first == NONE { first = at }
+        if !whole { return true }
+        let end = at + q.len()
+        if (at == 0u64 || !is_word(d.text.byte(at - 1u64))) && (end >= d.text.len() || !is_word(d.text.byte(end))) { return true }
+    }
+}
+
+/// Is the match the selection stands on a cursor already?
+fn cursor_at(d: Doc, at: u64) -> bool {
+    for e in d.extra { if std.num.min(e.anchor, e.caret) == at { return true } }
+    false
+}
+
+/// Ctrl+D: select the word, then add the next occurrence as another cursor. Started from a bare
+/// caret, only whole words are taken.
 fn add_next(mut d: Doc) {
-    if d.caret == d.anchor { select_word(mut d); return }
+    if d.caret == d.anchor {
+        select_word(mut d)
+        d.word_run = d.caret > d.anchor
+        d.word_from = d.anchor
+        d.word_to = d.caret
+        return
+    }
+    if d.extra.is_empty() && (d.anchor != d.word_from || d.caret != d.word_to) { d.word_run = false }
     if d.extra.len() >= MAX_CURSORS { return }
     let prior = Sel { anchor: d.anchor, caret: d.caret }
     let q = copy_str(d.text[sel_from(d)..sel_to(d)])
-    if !find_next(mut d, q) { return }
+    let whole = d.word_run
+    if !next_match(mut d, q, whole) { d.anchor = prior.anchor; d.caret = prior.caret; return }
     let at = sel_from(d)
-    let taken = at == std.num.min(prior.anchor, prior.caret)
-    for e in d.extra { if std.num.min(e.anchor, e.caret) == at { taken = true } }
-    if taken { d.anchor = prior.anchor; d.caret = prior.caret; return }
+    if at == std.num.min(prior.anchor, prior.caret) || cursor_at(d, at) { d.anchor = prior.anchor; d.caret = prior.caret; return }
     d.extra.push(prior)
+}
+
+/// Ctrl+K: give up the latest match and take the one after it.
+fn skip_next(mut d: Doc) {
+    if d.caret == d.anchor { add_next(mut d); return }
+    if d.extra.is_empty() && (d.anchor != d.word_from || d.caret != d.word_to) { d.word_run = false }
+    let prior = Sel { anchor: d.anchor, caret: d.caret }
+    let q = copy_str(d.text[sel_from(d)..sel_to(d)])
+    let whole = d.word_run
+    let tries: u64 = 0
+    while tries <= d.extra.len() {
+        if !next_match(mut d, q, whole) { break }
+        if !cursor_at(d, sel_from(d)) {
+            if d.extra.is_empty() { d.word_from = d.anchor; d.word_to = d.caret }
+            return
+        }
+        tries += 1u64
+    }
+    d.anchor = prior.anchor
+    d.caret = prior.caret
 }
 
 /// Replace every match, by the same rules as Find: a capital in `q` makes case count.

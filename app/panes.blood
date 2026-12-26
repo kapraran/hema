@@ -144,53 +144,22 @@ fn split_pane(mut s: State, down: bool) {
         s.note = copy_str("no room for another pane")
         return
     }
+    // The new half shows the same file, to see another place in it.
     if s.panes.is_empty() {
         s.grid = to.grid
-        let p0_tabs: Vec<u64> = []
-        let p1_tabs: Vec<u64> = []
-        let p0_act: u64 = 0
-        if s.docs.len() > 1u64 {
-            // Move the next tab into the new right pane so both panes show distinct files.
-            let move_doc = (c + 1u64) % s.docs.len()
-            let k: u64 = 0
-            while k < s.docs.len() {
-                if k == move_doc { p1_tabs.push(k) }
-                else {
-                    if k == c { p0_act = p0_tabs.len() }
-                    p0_tabs.push(k)
-                }
-                k += 1u64
-            }
-            s.panes.push(Pane { tabs: move p0_tabs, active: p0_act, top: s.docs[c].top, left: s.docs[c].left })
-            s.panes.push(Pane { tabs: move p1_tabs, active: 0u64, top: s.docs[move_doc].top, left: s.docs[move_doc].left })
-            s.pane = 1u64
-            s.cur = move_doc
-        } else {
-            p0_tabs.push(c)
-            p1_tabs.push(c)
-            s.panes.push(Pane { tabs: move p0_tabs, active: 0u64, top: s.docs[c].top, left: s.docs[c].left })
-            s.panes.push(Pane { tabs: move p1_tabs, active: 0u64, top: s.docs[c].top, left: s.docs[c].left })
-            s.pane = 1u64
-            s.cur = c
-        }
+        let tabs: Vec<u64> = []
+        for k in 0..s.docs.len() { tabs.push(k) }
+        s.panes.push(Pane { tabs: move tabs, active: c, top: s.docs[c].top, left: s.docs[c].left })
+        s.panes.push(Pane { tabs: [c], active: 0u64, top: s.docs[c].top, left: s.docs[c].left })
+        s.pane = 1u64
         return
     }
     sync_active_pane(mut s)
-    let ap = s.pane
-    if s.panes[ap].tabs.len() > 1u64 {
-        // Move the active tab of the active pane into the new pane.
-        let g = TabGrab { on: true, pane: ap, tab: s.panes[ap].active, back: c }
-        drop_from_pane(mut s, g, .Side(ap, edge))
-        return
-    }
-    // Find a doc not yet shown in the new pane, else share current doc.
-    let new_doc = if s.docs.len() > 1u64 { (c + 1u64) % s.docs.len() } else { c }
-    s.panes.push(Pane { tabs: [new_doc], active: 0u64, top: s.docs[new_doc].top, left: s.docs[new_doc].left })
+    s.panes.push(Pane { tabs: [c], active: 0u64, top: s.docs[c].top, left: s.docs[c].left })
     let j = s.panes.len() - 1u64
     while j > to.at { s.panes.swap(j, j - 1u64); j -= 1u64 }
     s.grid = to.grid
     s.pane = to.at
-    s.cur = new_doc
 }
 
 /// Back to one editor with every tab.
@@ -301,7 +270,18 @@ fn move_tab_step(mut s: State, right: bool) {
 /// Move the active tab to the next split pane (creating one if single-pane).
 fn move_tab_to_other_pane(mut s: State) {
     if s.panes.is_empty() {
+        let c = s.cur
         split_pane(mut s, false)
+        // The split shows the file twice; moving it leaves only the new half with it.
+        if s.panes.len() < 2u64 || s.panes[0u64].tabs.len() < 2u64 { return }
+        let kept: Vec<u64> = []
+        for t in s.panes[0u64].tabs { if t != c { kept.push(t) } }
+        let next = std.num.min(c, kept.len() - 1u64)
+        s.panes[0u64].tabs = move kept
+        s.panes[0u64].active = next
+        let d = s.panes[0u64].tabs[next]
+        s.panes[0u64].top = s.docs[d].top
+        s.panes[0u64].left = s.docs[d].left
         return
     }
     if s.panes.len() < 2u64 { return }

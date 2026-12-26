@@ -261,6 +261,7 @@ fn paint_code_pane(mut v: ui.View<Msg>, s: State, n: u64, top: f32, view_left: u
     let hi_line = s.settings.highlight_line
     let has_git = s.settings.git_gutter && !s.docs[n].git_marks.is_empty()
     let peek_on = active && s.peek.open
+    let torn = conflicted(s, n)
     let has_folds = !s.docs[n].folds.is_empty()
     let has_diags = s.settings.diagnostics && !s.docs[n].lsp_diags.is_empty()
     let diag_i: u64 = if has_diags && !rows.is_empty() { diag_lower_bound(s.docs[n].lsp_diags, rows[0u64].line) } else { 0u64 }
@@ -320,13 +321,23 @@ fn paint_code_pane(mut v: ui.View<Msg>, s: State, n: u64, top: f32, view_left: u
             }
         }
         if row.start == a {
+            if torn && line_is(s.docs[n], row.line, "<<<<<<<") {
+                let end = column(s.docs[n].text, a, line_end(s.docs[n], row.line), s.docs[n].tab)
+                for k in 0..3u64 {
+                    let c = mark_cols(end, k)
+                    if c[0u64] < left { continue }
+                    let x = gut + (c[0u64] - left).to_f32() * cw
+                    round_fill(mut v, x - cw * 0.5, y + 1.0, (c[1u64] - c[0u64] + 1u64).to_f32() * cw, lh - 2.0, 4.0, ink(raised(th)))
+                    code_put(mut v, s, MARK_LABELS[k], x, y + 1.0, (c[1u64] - c[0u64]).to_f32() * cw + 4.0, ink(th.fg), ui.FACE_MONO)
+                }
+            }
             if has_git && row.line < s.docs[n].git_marks.len() {
                 let gm = s.docs[n].git_marks[row.line]
                 // The open change is marked heavier.
                 let heavy_mark = peek_on && row.line >= s.peek.hunk.a && row.line < s.peek.hunk.b
                 let mark_w: f32 = if heavy_mark { 5.0 } else { 2.0 }
                 if gm == GIT_ADDED { fill(mut v, 2.0, y, mark_w, lh, ink(th.added)) }
-                else if gm == GIT_MODIFIED { fill(mut v, 2.0, y, mark_w, lh, ink(th.accent)) }
+                else if gm == GIT_MODIFIED { fill(mut v, 2.0, y, mark_w, lh, ink(th.number)) }
                 else if gm == GIT_DELETED { fill(mut v, 2.0, y + lh - 2.0, 7.0, 2.0, ink(th.removed)) }
             }
             if show_nums {
@@ -434,15 +445,17 @@ fn paint_code_pane(mut v: ui.View<Msg>, s: State, n: u64, top: f32, view_left: u
             paint_diags(mut v, s, n, gut, cw, lh, a, row, left, limit, y, mut diag_i)
         }
         let allow_blame = active && row.line == caret_line && plain
-        if (has_diags || allow_blame) && row.end == shown_end(s.docs[n], row.line) {
-            paint_line_lens(mut v, s, n, gut, cw, lh, left, limit, row.line, col, y, allow_blame)
+        // A conflict's first line has its buttons where the lens would go.
+        if (has_diags || allow_blame) && row.end == shown_end(s.docs[n], row.line) && !(torn && line_is(s.docs[n], row.line, "<<<<<<<")) {
+            paint_line_lens(mut v, s, n, gut, cw, lh, left, limit, row.line, col + fold_cols(s.docs[n], row.line), y, allow_blame)
         }
         // How many lines are folded away, at the end of their header.
         if has_folds && row.start == a && fold_at_start(s.docs[n], row.line) is .Some(f) {
             if col >= left && col < limit {
                 let badge = " … ${f.end - f.start} "
                 let bx = gut + (col - left).to_f32() * cw + 6.0
-                let bw = badge.len().to_f32() * cw
+                // Columns, not bytes: the ellipsis is one wide and three long.
+                let bw = (fold_cols(s.docs[n], row.line) - 1u64).to_f32() * cw
                 round_fill(mut v, bx, y + 2.0, bw, lh - 4.0, 4.0, ink(raised(th)))
                 code_put(mut v, s, badge, bx, y + 1.0, bw + 8.0, ink(soft(th)), ui.FACE_MONO)
             }

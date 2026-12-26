@@ -17,6 +17,7 @@ shareable extern service Con {
     fn own_id() -> u32 = "GetCurrentProcessId"
     fn create_console(size: u32, input: u64, output: u64, flags: u32, mut console: u64) -> i32 = "CreatePseudoConsole"
     fn resize_console(console: u64, size: u32) -> i32 = "ResizePseudoConsole"
+    fn exit_code(process: u64, mut code: u32) -> i32 = "GetExitCodeProcess"
     fn close_console(console: u64) = "ClosePseudoConsole"
     fn heap() -> u64 = "GetProcessHeap"
     fn heap_alloc(heap: u64, flags: u32, size: u64) -> u64 = "HeapAlloc"

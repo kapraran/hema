@@ -28,6 +28,7 @@ namespace hema
     Completion
     Signature
     Exited
+    Log
 }
 
 /// One parsed message from the language server, ready for `apply_lsp_events`.
@@ -49,9 +50,8 @@ pub struct LspEvent {
     sig_active: u64 = 0
     sig_starts: Vec<u64> = []
     sig_ends: Vec<u64> = []
-    /// Definition target (`uri`, 0-based `line`, UTF-16 `col`).
-    line: u64 = 0
-    col: u64 = 0
+    /// Definition targets.
+    places: Vec<LspPlace> = []
     found: bool = false
 }
 
@@ -79,8 +79,35 @@ pub struct LspBox {
     def_id: u64 = 0
     comp_id: u64 = 0
     sig_id: u64 = 0
-    running: bool = false
+    /// What the server wrote to stderr since it was last taken.
+    log: str = ""
     stop: bool = false
+}
+
+/// One language server: which it is and how it is doing. Its thread is the main loop's.
+pub struct LspServer {
+    /// Changes each time it is started, so an old thread is known to be old.
+    id: u64 = 0
+    /// The command line that names it.
+    line: str = ""
+    program: str = ""
+    args: Vec<str> = []
+    root: str = ""
+    status: LspStatus = .Starting
+    caps: LspCaps = LspCaps {}
+    name: str = ""
+    /// Why it is not running, after its name.
+    why: str = ""
+    init_id: u64 = 0
+    out: Vec<str> = []
+    log: str = ""
+}
+
+/// A file and position a server pointed at.
+pub struct LspPlace {
+    uri: str = ""
+    line: u64 = 0
+    col: u64 = 0
 }
 
 // ---- Path & URI helpers -----------------------------------------------------
@@ -346,6 +373,27 @@ fn split_hover_markdown(raw: str) -> [str; 2] {
     }
 }
 
+/// Add the file and line a `Location` or `LocationLink` names, once.
+fn lsp_add_place(loc: std.json.Value, mut places: Vec<LspPlace>) {
+    let uri = json_str_field(loc, "uri")
+    let range = json_field_opt(loc, "range")
+    if uri.len() == 0u64 {
+        uri = json_str_field(loc, "targetUri")
+        range = json_field_opt(loc, "targetSelectionRange")
+    }
+    if uri.len() == 0u64 { return }
+    let line: u64 = 0
+    let col: u64 = 0
+    if range is .Some(rng) {
+        if json_field_opt(rng, "start") is .Some(st) {
+            line = json_u64_field(st, "line")
+            col = json_u64_field(st, "character")
+        }
+    }
+    for p in places { if p.uri == uri && p.line == line { return } }
+    places.push(LspPlace { uri: move uri, line, col })
+}
+
 /// Parse one LSP JSON-RPC body into `ev`. Returns `true` when `ev` carries an actionable event.
 fn lsp_parse_message(body: str, init_id: u64, hover_id: u64, def_id: u64, mut ev: LspEvent) -> bool {
     lsp_parse_message_ex(body, init_id, hover_id, def_id, 0u64, mut ev)
@@ -410,6 +458,17 @@ fn lsp_parse_message_full(body: str, init_id: u64, hover_id: u64, def_id: u64, c
         return ev.uri.len() > 0u64
     }
 
+    // What the server says about itself goes into its log.
+    if method == "window/logMessage" || method == "window/showMessage" {
+        let params = match json_field_opt(root, "params") { .Some(p) => p, .None => return false }
+        ev.kind = .Log
+        ev.body = json_str_field(params, "message")
+        ev.body.push("\n")
+        return true
+    }
+    // Requests of the server's own carry ids that are not ours.
+    if method.len() > 0u64 { return false }
+
     // Response with numeric id
     let id = match json_field_opt(root, "id") {
         .Some(v) => v.as_u64() ?? 0u64
@@ -422,6 +481,12 @@ fn lsp_parse_message_full(body: str, init_id: u64, hover_id: u64, def_id: u64, c
     if json_field_opt(root, "error") is .Some(_) {
         if id == init_id {
             ev.kind = .Failed
+            ev.title = copy_str("did not start")
+            return true
+        }
+        // The names in the open files can still be searched.
+        if id == def_id {
+            ev.kind = .Definition
             return true
         }
         return false
@@ -463,20 +528,16 @@ fn lsp_parse_message_full(body: str, init_id: u64, hover_id: u64, def_id: u64, c
     if id == def_id {
         ev.kind = .Definition
         if res.is_null() { return true }
-        let loc = if res.is_array() {
-            match json_at_opt(res, 0u64) { .Some(first) => first, .None => return true }
-        } else { res }
-        let uri = json_str_field(loc, "uri")
-        if uri.len() > 0u64 {
-            ev.uri = move uri
-            if json_field_opt(loc, "range") is .Some(rng) {
-                if json_field_opt(rng, "start") is .Some(st) {
-                    ev.line = json_u64_field(st, "line")
-                    ev.col = json_u64_field(st, "character")
-                }
+        if res.is_array() {
+            let k: u64 = 0
+            while k < res.len() && ev.places.len() < 40u64 {
+                if json_at_opt(res, k) is .Some(loc) { lsp_add_place(loc, mut ev.places) }
+                k += 1u64
             }
-            ev.found = true
+        } else {
+            lsp_add_place(res, mut ev.places)
         }
+        ev.found = !ev.places.is_empty()
         return true
     }
 
@@ -488,7 +549,8 @@ fn lsp_parse_message_full(body: str, init_id: u64, hover_id: u64, def_id: u64, c
             .Some(arr) => {
                 if arr.is_array() {
                     let k: u64 = 0
-                    while k < arr.len() && ev.comp_items.len() < COMP_MAX {
+                    // Narrowed to what was typed before the list is cut to size.
+                    while k < arr.len() && ev.comp_items.len() < 5000u64 {
                         match json_at_opt(arr, k) {
                             .Some(item) => {
                                 if lsp_parse_comp_item(item) is .Some(ci) {
@@ -599,37 +661,91 @@ fn apply_lsp_diags(mut d: Doc, raw: Vec<LspRawDiag>) {
     set_doc_diags(mut d, move spans, move msgs)
 }
 
-/// Apply parsed server events to editor `State`. Returns `true` when the UI should repaint.
-fn apply_lsp_events(mut s: State, events: Vec<LspEvent>) -> bool needs { std.sys.Fs, std.sys.Clock } {
+/// Move to 0-based `line` and UTF-16 column `col` of the file at `path`.
+fn go_to_place(mut s: State, path: str, line: u64, col: u64) needs { std.sys.Fs, std.sys.Clock } {
+    push_nav(mut s)
+    if !lsp_same_path(path, full_path(s.root, s.docs[s.cur].path)) {
+        open_path(mut s, local_path(s.root, path))
+    }
+    let i = s.cur
+    let n = s.docs[i].lines.len()
+    let ln = std.num.min(line, if n > 0u64 { n - 1u64 } else { 0u64 })
+    let a = s.docs[i].lines[ln]
+    let b = line_end(s.docs[i], ln)
+    let byte_col = utf16_to_byte(s.docs[i].text[a..b], col)
+    let at = std.num.min(a + byte_col, s.docs[i].text.len())
+    s.docs[i].extra.clear()
+    s.docs[i].caret = at
+    s.docs[i].anchor = at
+    reveal(mut s)
+}
+
+/// Line `n` of `text`, trimmed.
+fn trimmed_line(text: str, n: u64) -> str {
+    let a: u64 = 0
+    for _ in 0..n {
+        let nl = std.bytes.find_byte(text, a, text.len(), 10u8)
+        if nl >= text.len() { return copy_str("") }
+        a = nl + 1u64
+    }
+    copy_str(text[a..std.bytes.find_byte(text, a, text.len(), 10u8)].trim())
+}
+
+/// Several definitions: list them to pick from.
+fn list_places(mut s: State, places: Vec<LspPlace>, name: str) needs { std.sys.Fs } {
+    let hits: Vec<Found> = []
+    for p in places {
+        let path = local_path(s.root, uri_to_path(p.uri))
+        let open = NONE
+        for k in 0..s.docs.len() {
+            if s.docs[k].path == path { open = k; break }
+        }
+        let label = if open != NONE { trimmed_line(s.docs[open].text, p.line) }
+            else {
+                try {
+                    let text = std.sys.Fs.read_text(path)?
+                    trimmed_line(text, p.line)
+                } catch {
+                    std.sys.IoError { .. } => copy_str("")
+                    std.Malformed { .. } => copy_str("")
+                }
+            }
+        hits.push(Found { path: move path, line: p.line, label: move label })
+    }
+    push_nav(mut s)
+    list_found(mut s, move hits, name)
+}
+
+/// Apply what server `sv` sent to editor `State`. Returns `true` when the UI should repaint.
+fn apply_lsp_events(mut s: State, sv: u64, events: Vec<LspEvent>) -> bool needs { std.sys.Fs, std.sys.Clock } {
     let changed = false
     for ev in events {
         match ev.kind {
             .Ready => {
-                s.lsp_status = .Ready
-                s.lsp_caps = ev.caps
-                s.lsp_server_name = copy_str(ev.server_name)
-                s.note = if ev.server_name.len() > 0u64 { "${ev.server_name} lsp ready" } else { copy_str("lsp ready") }
+                s.lsp_servers[sv].status = .Ready
+                s.lsp_servers[sv].caps = ev.caps
+                s.lsp_servers[sv].name = copy_str(ev.server_name)
+                s.lsp_servers[sv].out.push(lsp_initialized_msg())
                 changed = true
             }
-            .Failed => {
-                s.lsp_status = .Failed
-                s.lsp_server_name = copy_str("")
-                s.note = copy_str("lsp failed to start")
+            .Failed | .Exited => {
+                // A server stopped by hand has said why already.
+                if s.lsp_servers[sv].status != .Failed {
+                    s.lsp_servers[sv].status = .Failed
+                    s.lsp_servers[sv].why = copy_str(ev.title)
+                }
+                lsp_append(mut s.lsp_servers[sv].log, ev.body)
+                lsp_forget_docs(mut s, sv)
                 changed = true
             }
-            .Exited => {
-                if s.lsp_status != .Off { s.lsp_status = .Off }
-                s.lsp_server_name = copy_str("")
-                let k: u64 = 0
-                while k < s.docs.len() { s.docs[k].lsp_open = false; k += 1u64 }
-                changed = true
-            }
+            .Log => lsp_append(mut s.lsp_servers[sv].log, ev.body)
             .Diagnostics => {
                 let idx = lsp_doc_by_uri(s, ev.uri)
                 if idx != NONE && (ev.version == 0u64 || ev.version >= s.docs[idx].lsp_ver) {
                     apply_lsp_diags(mut s.docs[idx], ev.diags)
                     changed = true
                 }
+                if idx == NONE { let path = uri_to_path(ev.uri); keep_far_problems(mut s, path, ev.diags) }
             }
             .Hover => {
                 if ev.id == s.lsp_hover_req && ev.found {
@@ -649,8 +765,7 @@ fn apply_lsp_events(mut s: State, events: Vec<LspEvent>) -> bool needs { std.sys
                 }
             }
             .Completion => {
-                if ev.id == s.lsp_comp_req && ev.found && s.comp_ui.open {
-                    comp_merge_lsp(mut s, s.comp_ui.req_id, ev.comp_items)
+                if ev.id == s.lsp_comp_req && ev.found && comp_answered(mut s, ev.comp_items) {
                     changed = true
                 }
             }
@@ -672,28 +787,19 @@ fn apply_lsp_events(mut s: State, events: Vec<LspEvent>) -> bool needs { std.sys
                 }
             }
             .Definition => {
-                if ev.id == s.lsp_def_req {
-                    if ev.found {
-                        let path = uri_to_path(ev.uri)
-                        push_nav(mut s)
-                        if !lsp_same_path(path, full_path(s.root, s.docs[s.cur].path)) {
-                            open_path(mut s, local_path(s.root, path))
-                        }
-                        let i = s.cur
-                        let ln = std.num.min(ev.line, if s.docs[i].lines.len() > 0u64 { s.docs[i].lines.len() - 1u64 } else { 0u64 })
-                        let a = s.docs[i].lines[ln]
-                        let b = line_end(s.docs[i], ln)
-                        let byte_col = utf16_to_byte(s.docs[i].text[a..b], ev.col)
-                        let at = std.num.min(a + byte_col, s.docs[i].text.len())
-                        s.docs[i].extra.clear()
-                        s.docs[i].caret = at
-                        s.docs[i].anchor = at
-                        reveal(mut s)
-                        changed = true
+                // An answer that comes after the caret moved on is no longer wanted.
+                if ev.id == s.lsp_def_req && s.cur < s.docs.len() && s.docs[s.cur].path == s.lsp_def_path && s.docs[s.cur].caret == s.lsp_def_at && s.mode == .Edit {
+                    s.note = copy_str("")
+                    if ev.places.len() > 1u64 {
+                        let name = word_at(s.docs[s.cur], s.lsp_def_at)
+                        list_places(mut s, ev.places, name)
+                    } else if ev.places.len() == 1u64 {
+                        let path = uri_to_path(ev.places[0u64].uri)
+                        go_to_place(mut s, path, ev.places[0u64].line, ev.places[0u64].col)
                     } else {
-                        s.note = copy_str("no definition from lsp")
-                        changed = true
+                        find_definition(mut s)
                     }
+                    changed = true
                 }
             }
             .None => {}
@@ -774,27 +880,156 @@ fn split_lsp_cmd(line: str) -> (str, Vec<str>) {
     (move first, move args)
 }
 
+/// Index of the `lsp.servers` setting for `path`'s language, or `NONE`.
+fn lsp_entry(s: State, path: str) -> u64 {
+    let lid = lsp_lang_id(Lang.from_name(path))
+    for k in 0..s.settings.lsp_servers.len() {
+        let entry: str = s.settings.lsp_servers[k]
+        if entry.len() > lid.len() + 1u64 && entry.starts_with(lid) && entry.byte(lid.len()) == '=' { return k }
+    }
+    NONE
+}
+
+/// The command line that serves `path`, empty when nothing does. It tells servers apart.
+fn lsp_line(s: State, path: str) -> str {
+    let k = lsp_entry(s, path)
+    if k != NONE {
+        let entry: str = s.settings.lsp_servers[k]
+        let lid = lsp_lang_id(Lang.from_name(path))
+        return copy_str(entry[lid.len() + 1u64..entry.len()].trim())
+    }
+    if is_blood_file(path) { copy_str("blood lsp") } else { copy_str("") }
+}
+
 /// True when `path` is supported by either a configured `lsp.servers` entry or the built-in Blood LSP.
 fn is_lsp_file(s: State, path: str) -> bool {
-    if is_blood_file(path) { return true }
-    let lid = lsp_lang_id(Lang.from_name(path))
-    for entry in s.settings.lsp_servers {
-        if entry.starts_with(lid) && entry.len() > lid.len() && entry.byte(lid.len()) == '=' {
-            return true
+    lsp_entry(s, path) != NONE || is_blood_file(path)
+}
+
+/// The server of `path`'s language, running or not.
+fn lsp_at(s: State, path: str) -> u64 {
+    if s.lsp_servers.is_empty() { return NONE }
+    let line = lsp_line(s, path)
+    for k in 0..s.lsp_servers.len() {
+        if s.lsp_servers[k].line == line { return k }
+    }
+    NONE
+}
+
+/// The server that answers for tab `i`, when it is up.
+fn lsp_ready_at(s: State, i: u64) -> u64 {
+    if i >= s.docs.len() || s.docs[i].blank || s.docs[i].term != 0u64 || s.docs[i].path.len() == 0u64 { return NONE }
+    let k = lsp_at(s, s.docs[i].path)
+    if k == NONE || s.lsp_servers[k].status != .Ready { return NONE }
+    k
+}
+
+/// What the current tab's server can do.
+fn lsp_caps_now(s: State) -> LspCaps {
+    let k = lsp_ready_at(s, s.cur)
+    if k == NONE { LspCaps {} } else { s.lsp_servers[k].caps }
+}
+
+/// Add the current tab's server when its language has one and none was added yet.
+fn lsp_want(mut s: State) -> bool needs { std.sys.Env, std.sys.Fs } {
+    if !s.settings.lsp_enabled || s.cur >= s.docs.len() { return false }
+    let i = s.cur
+    if s.docs[i].blank || s.docs[i].term != 0u64 || s.docs[i].path == s.lsp_looked { return false }
+    s.lsp_looked = copy_str(s.docs[i].path)
+    if !is_lsp_file(s, s.lsp_looked) || lsp_at(s, s.lsp_looked) != NONE { return false }
+    let spec = lsp_server_for_doc(s, s.lsp_looked)
+    if spec.0.len() == 0u64 || spec.2.len() == 0u64 { return false }
+    let line = lsp_line(s, s.lsp_looked)
+    s.lsp_servers.push(LspServer { line: move line, program: copy_str(spec.0), args: move spec.1, root: copy_str(spec.2) })
+    let sv = s.lsp_servers.len() - 1u64
+    lsp_restart(mut s, sv)
+    true
+}
+
+/// Start server `sv`, again or for the first time: the main loop gives it a thread.
+fn lsp_restart(mut s: State, sv: u64) {
+    let id = lsp_next_id(mut s)
+    s.lsp_server_ids += 1u64
+    let root_uri = path_to_uri(s.lsp_servers[sv].root)
+    s.lsp_servers[sv].id = s.lsp_server_ids
+    s.lsp_servers[sv].init_id = id
+    s.lsp_servers[sv].status = .Starting
+    s.lsp_servers[sv].caps = LspCaps {}
+    s.lsp_servers[sv].why = copy_str("")
+    s.lsp_servers[sv].out.clear()
+    s.lsp_servers[sv].out.push(lsp_init_msg(id, root_uri))
+}
+
+/// Server `sv` no longer has any tab open.
+fn lsp_forget_docs(mut s: State, sv: u64) {
+    for k in 0..s.docs.len() {
+        if s.docs[k].lsp_open && lsp_at(s, s.docs[k].path) == sv {
+            s.docs[k].lsp_open = false
+            s.docs[k].lsp_dirty = false
         }
     }
-    false
+}
+
+/// Stop every server, as when they are turned off or the folder changes.
+fn lsp_drop_all(mut s: State) {
+    s.lsp_servers.clear()
+    s.lsp_looked = copy_str("")
+    for k in 0..s.docs.len() { s.docs[k].lsp_open = false; s.docs[k].lsp_dirty = false }
+}
+
+/// Keep what a server says about itself, the latest `LSP_LOG_MAX` bytes of it.
+fn lsp_append(mut log: str, more: str) {
+    log.push(more)
+    if log.len() <= 65536u64 { return }
+    let nl = std.bytes.find_byte(log, log.len() - 65536u64, log.len(), 10u8)
+    let rest = if nl < log.len() { copy_str(log[nl + 1u64..log.len()]) } else { copy_str("") }
+    log = move rest
+}
+
+/// One line on how server `sv` is doing.
+fn lsp_state_text(s: State, sv: u64) -> str {
+    let name: str = if s.lsp_servers[sv].name.len() > 0u64 { s.lsp_servers[sv].name } else { s.lsp_servers[sv].line }
+    match s.lsp_servers[sv].status {
+        .Ready => "${name} is running"
+        .Starting => "${name} is starting…"
+        _ => "${name} ${s.lsp_servers[sv].why}"
+    }
+}
+
+/// Restart or retry server `sv`; one that is still starting is stopped.
+fn lsp_press(mut s: State, sv: u64) {
+    if sv >= s.lsp_servers.len() { return }
+    lsp_forget_docs(mut s, sv)
+    if s.lsp_servers[sv].status == .Starting {
+        s.lsp_servers[sv].status = .Failed
+        s.lsp_servers[sv].why = copy_str("was stopped")
+        return
+    }
+    lsp_restart(mut s, sv)
+}
+
+/// Open what server `sv` has said about itself in a tab.
+fn lsp_show_log(mut s: State, sv: u64) needs { std.sys.Clock } {
+    if sv >= s.lsp_servers.len() { return }
+    let text = if s.lsp_servers[sv].log.len() > 0u64 { copy_str(s.lsp_servers[sv].log) } else { copy_str("The server has said nothing.\n") }
+    show_text_tab(mut s, "Server log", text)
+}
+
+/// `text` in a new tab named `title`, to read and copy from; closing it asks nothing.
+fn show_text_tab(mut s: State, title: str, text: str) {
+    new_tab(mut s)
+    let i = s.cur
+    paste(mut s.docs[i], text)
+    mark_saved(mut s.docs[i])
+    s.docs[i].title = copy_str(title)
 }
 
 /// Resolve `(program, args, root)` for the active document, or empty program if none matches.
 fn lsp_server_for_doc(s: State, path: str) -> (str, Vec<str>, str) needs { std.sys.Env, std.sys.Fs } {
-    let lid = lsp_lang_id(Lang.from_name(path))
-    for entry in s.settings.lsp_servers {
-        if entry.starts_with(lid) && entry.len() > lid.len() && entry.byte(lid.len()) == '=' {
-            let parsed = split_lsp_cmd(entry[lid.len() + 1u64..entry.len()])
-            if parsed.0.len() > 0u64 {
-                return (move parsed.0, move parsed.1, copy_str(s.root))
-            }
+    if lsp_entry(s, path) != NONE {
+        let parsed = split_lsp_cmd(lsp_line(s, path))
+        if parsed.0.len() > 0u64 {
+            return (move parsed.0, move parsed.1, copy_str(s.root))
         }
     }
     if is_blood_file(path) {
@@ -810,36 +1045,42 @@ fn lsp_server_for_doc(s: State, path: str) -> (str, Vec<str>, str) needs { std.s
 
 /// Queue `didOpen` (immediately) or `didChange` (when `send_changes` is true) for the active LSP document.
 fn lsp_sync_active(mut s: State, send_changes: bool) {
-    if !s.settings.lsp_enabled || s.lsp_status != .Ready { return }
+    if !s.settings.lsp_enabled || s.lsp_servers.is_empty() { return }
     let i = s.cur
     if i >= s.docs.len() || s.docs[i].blank || s.docs[i].term != 0u64 { return }
     let need_open = !s.docs[i].lsp_open
     let need_change = !need_open && send_changes && s.docs[i].lsp_dirty
     if !need_open && !need_change { return }
-    if !is_lsp_file(s, s.docs[i].path) { return }
+    let sv = lsp_ready_at(s, i)
+    if sv == NONE || !is_lsp_file(s, s.docs[i].path) { return }
     let max_bytes = s.settings.lsp_max_file_kb * 1024u64
     if s.docs[i].text.len() > max_bytes { return }
     let uri = path_to_uri(full_path(s.root, s.docs[i].path))
     if need_open {
         let lid = lsp_lang_id(s.docs[i].lang)
-        s.lsp_out.push(lsp_did_open_msg(uri, lid, s.docs[i].lsp_ver, s.docs[i].text))
+        let msg = lsp_did_open_msg(uri, lid, s.docs[i].lsp_ver, s.docs[i].text)
+        s.lsp_servers[sv].out.push(msg)
         s.docs[i].lsp_open = true
         s.docs[i].lsp_dirty = false
     } else {
-        s.lsp_out.push(lsp_did_change_msg(uri, s.docs[i].lsp_ver, s.docs[i].text))
+        let msg = lsp_did_change_msg(uri, s.docs[i].lsp_ver, s.docs[i].text)
+        s.lsp_servers[sv].out.push(msg)
         s.docs[i].lsp_dirty = false
     }
 }
 
 /// Queue `textDocument/didSave` for document `i` when open on the server.
 fn lsp_notify_save(mut s: State, i: u64) {
-    if !s.settings.lsp_enabled || s.lsp_status != .Ready || i >= s.docs.len() || !s.docs[i].lsp_open { return }
+    if !s.settings.lsp_enabled || i >= s.docs.len() || !s.docs[i].lsp_open { return }
+    let sv = lsp_ready_at(s, i)
+    if sv == NONE { return }
     let uri = path_to_uri(full_path(s.root, s.docs[i].path))
     if s.docs[i].lsp_dirty {
-        s.lsp_out.push(lsp_did_change_msg(uri, s.docs[i].lsp_ver, s.docs[i].text))
+        let msg = lsp_did_change_msg(uri, s.docs[i].lsp_ver, s.docs[i].text)
+        s.lsp_servers[sv].out.push(msg)
         s.docs[i].lsp_dirty = false
     }
-    s.lsp_out.push(lsp_did_save_msg(uri))
+    s.lsp_servers[sv].out.push(lsp_did_save_msg(uri))
 }
 
 /// Queue `textDocument/didClose` for document `i` when open on the server.
@@ -847,17 +1088,19 @@ fn lsp_notify_close(mut s: State, i: u64) {
     if i >= s.docs.len() || !s.docs[i].lsp_open { return }
     s.docs[i].lsp_open = false
     s.docs[i].lsp_dirty = false
-    if s.lsp_status != .Ready { return }
+    let sv = lsp_ready_at(s, i)
+    if sv == NONE { return }
     let uri = path_to_uri(full_path(s.root, s.docs[i].path))
-    s.lsp_out.push(lsp_did_close_msg(uri))
+    s.lsp_servers[sv].out.push(lsp_did_close_msg(uri))
 }
 
 /// Queue a `textDocument/hover` request for byte `at` (from keyboard or resting pointer). Returns `true` if queued.
 fn lsp_request_hover_at(mut s: State, at: u64, by_pointer: bool) -> bool {
-    if !s.settings.lsp_enabled || s.lsp_status != .Ready || !s.lsp_caps.hover { return false }
+    if !s.settings.lsp_enabled || !lsp_caps_now(s).hover { return false }
     lsp_sync_active(mut s, true)
     let i = s.cur
     if i >= s.docs.len() || !s.docs[i].lsp_open { return false }
+    let sv = lsp_ready_at(s, i)
     let pos = std.num.min(at, s.docs[i].text.len())
     let line = line_of(s.docs[i], pos)
     let a = s.docs[i].lines[line]
@@ -867,7 +1110,8 @@ fn lsp_request_hover_at(mut s: State, at: u64, by_pointer: bool) -> bool {
     s.lsp_hover_pointer = by_pointer
     s.lsp_hover_at = pos
     s.lsp_hover_path = copy_str(s.docs[i].path)
-    s.lsp_out.push(lsp_hover_msg(id, path_to_uri(full_path(s.root, s.docs[i].path)), line, col16))
+    let msg = lsp_hover_msg(id, path_to_uri(full_path(s.root, s.docs[i].path)), line, col16)
+    s.lsp_servers[sv].out.push(msg)
     true
 }
 
@@ -878,26 +1122,29 @@ fn lsp_request_hover(mut s: State) -> bool {
 
 /// Queue a `textDocument/completion` request at the caret position. Returns `true` if queued.
 fn lsp_request_comp(mut s: State, trigger: str) -> bool {
-    if !s.settings.lsp_enabled || s.lsp_status != .Ready || !s.lsp_caps.completion { return false }
+    if !s.settings.lsp_enabled || !lsp_caps_now(s).completion { return false }
     lsp_sync_active(mut s, true)
     let i = s.cur
     if i >= s.docs.len() || !s.docs[i].lsp_open { return false }
+    let sv = lsp_ready_at(s, i)
     let pos = std.num.min(s.docs[i].caret, s.docs[i].text.len())
     let line = line_of(s.docs[i], pos)
     let a = s.docs[i].lines[line]
     let col16 = byte_to_utf16(s.docs[i].text[a..pos], pos - a)
     let id = lsp_next_id(mut s)
     s.lsp_comp_req = id
-    s.lsp_out.push(lsp_comp_msg(id, path_to_uri(full_path(s.root, s.docs[i].path)), line, col16, trigger))
+    let msg = lsp_comp_msg(id, path_to_uri(full_path(s.root, s.docs[i].path)), line, col16, trigger)
+    s.lsp_servers[sv].out.push(msg)
     true
 }
 
 /// Queue a `textDocument/signatureHelp` request at the caret position. Returns `true` if queued.
 fn lsp_request_sig(mut s: State) -> bool {
-    if !s.settings.lsp_enabled || s.lsp_status != .Ready || !s.lsp_caps.signature { return false }
+    if !s.settings.lsp_enabled || !lsp_caps_now(s).signature { return false }
     lsp_sync_active(mut s, true)
     let i = s.cur
     if i >= s.docs.len() || !s.docs[i].lsp_open { return false }
+    let sv = lsp_ready_at(s, i)
     let pos = std.num.min(s.docs[i].caret, s.docs[i].text.len())
     let line = line_of(s.docs[i], pos)
     let a = s.docs[i].lines[line]
@@ -905,23 +1152,29 @@ fn lsp_request_sig(mut s: State) -> bool {
     let id = lsp_next_id(mut s)
     s.lsp_sig_req = id
     s.lsp_sig_path = copy_str(s.docs[i].path)
-    s.lsp_out.push(lsp_sig_msg(id, path_to_uri(full_path(s.root, s.docs[i].path)), line, col16))
+    let msg = lsp_sig_msg(id, path_to_uri(full_path(s.root, s.docs[i].path)), line, col16)
+    s.lsp_servers[sv].out.push(msg)
     true
 }
 
 /// Queue a `textDocument/definition` request for the caret position. Returns `true` if queued.
 fn lsp_request_def(mut s: State) -> bool {
-    if !s.settings.lsp_enabled || s.lsp_status != .Ready || !s.lsp_caps.definition { return false }
+    if !s.settings.lsp_enabled || s.cur >= s.docs.len() || !lsp_caps_now(s).definition { return false }
     lsp_sync_active(mut s, true)
     let i = s.cur
-    if i >= s.docs.len() || !s.docs[i].lsp_open { return false }
-    let at = s.docs[i].caret
+    if !s.docs[i].lsp_open { return false }
+    let sv = lsp_ready_at(s, i)
+    let at = std.num.min(s.docs[i].caret, s.docs[i].text.len())
     let line = line_of(s.docs[i], at)
     let a = s.docs[i].lines[line]
-    let col16 = byte_to_utf16(s.docs[i].text[a..std.num.min(at, s.docs[i].text.len())], at - a)
+    let col16 = byte_to_utf16(s.docs[i].text[a..at], at - a)
     let id = lsp_next_id(mut s)
     s.lsp_def_req = id
-    s.lsp_out.push(lsp_def_msg(id, path_to_uri(full_path(s.root, s.docs[i].path)), line, col16))
+    s.lsp_def_at = at
+    s.lsp_def_path = copy_str(s.docs[i].path)
+    let msg = lsp_def_msg(id, path_to_uri(full_path(s.root, s.docs[i].path)), line, col16)
+    s.lsp_servers[sv].out.push(msg)
+    s.note = "Looking for ${word_at(s.docs[i], at)}…"
     true
 }
 
@@ -932,6 +1185,115 @@ fn find_blood_exe() -> str needs { std.sys.Env, std.sys.Fs } {
         if stamp_of(full) != (Stamp {}) { return full }
     }
     copy_str("blood")
+}
+
+// ---- The main loop's side ---------------------------------------------------
+
+/// A server's thread, as the main loop holds it.
+struct LspLive {
+    id: u64
+    share: std.sync.Shared<std.sync.Mutex<LspBox>>
+    init_id: u64
+    forked: bool = false
+}
+
+fn lsp_by_id(s: State, id: u64) -> u64 {
+    for k in 0..s.lsp_servers.len() { if s.lsp_servers[k].id == id { return k } }
+    NONE
+}
+
+fn lsp_live_at(live: Vec<LspLive>, id: u64) -> u64 {
+    for k in 0..live.len() { if live[k].id == id { return k } }
+    NONE
+}
+
+fn take_lsp(mut live: Vec<LspLive>, k: u64) -> LspLive {
+    try { live.swap_remove(k)? } catch { std.NotFound { .. } => assert false }
+}
+
+/// Tell a server's thread to stop and let go of its box.
+fn end_lsp(move l: LspLive) {
+    let LspLive { share, .. } = move l
+    std.sync.Shared.with_mutex(share, |mut b| b.stop = true)
+    std.sync.Shared.release_mutex(move share)
+}
+
+/// Hand what is queued for server `sv` to its thread.
+fn lsp_send(mut s: State, sv: u64, share: std.sync.Shared<std.sync.Mutex<LspBox>>) {
+    if s.lsp_servers[sv].out.is_empty() { return }
+    let out: Vec<str> = []
+    pour(mut s.lsp_servers[sv].out, mut out)
+    let hid = s.lsp_hover_req
+    let did = s.lsp_def_req
+    let cid = s.lsp_comp_req
+    let sid = s.lsp_sig_req
+    std.sync.Shared.with_mutex(share, |mut b| {
+        if hid != 0u64 { b.hover_id = hid }
+        if did != 0u64 { b.def_id = did }
+        if cid != 0u64 { b.comp_id = cid }
+        if sid != 0u64 { b.sig_id = sid }
+        pour(mut out, mut b.out)
+    })
+}
+
+/// Once a turn: add, start and drop servers, and pass mail both ways. A new entry of `live`
+/// still has to be forked. True when the window has to be drawn again.
+fn lsp_turn(mut s: State, mut live: Vec<LspLive>) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    let changed = false
+    if !s.settings.lsp_enabled && !s.lsp_servers.is_empty() {
+        lsp_drop_all(mut s)
+        changed = true
+    }
+    if lsp_want(mut s) { changed = true }
+    let k = live.len()
+    while k > 0u64 {
+        k -= 1u64
+        let sv = lsp_by_id(s, live[k].id)
+        if sv == NONE || s.lsp_servers[sv].status == .Failed { end_lsp(take_lsp(mut live, k)) }
+    }
+    for sv in 0..s.lsp_servers.len() {
+        if s.lsp_servers[sv].status != .Starting || lsp_live_at(live, s.lsp_servers[sv].id) != NONE { continue }
+        let args: Vec<str> = []
+        for a in s.lsp_servers[sv].args { args.push(copy_str(a)) }
+        let init_id = s.lsp_servers[sv].init_id
+        let outbox = LspBox { program: copy_str(s.lsp_servers[sv].program), root: copy_str(s.lsp_servers[sv].root), args: move args, init_id }
+        live.push(LspLive { id: s.lsp_servers[sv].id, share: std.sync.Shared.new_mutex(move outbox), init_id })
+    }
+    if live.is_empty() { return changed }
+    lsp_sync_active(mut s, false)
+    for j in 0..live.len() {
+        let sv = lsp_by_id(s, live[j].id)
+        if sv == NONE { continue }
+        lsp_send(mut s, sv, live[j].share)
+        let events: Vec<LspEvent> = []
+        let said = ""
+        std.sync.Shared.with_mutex(live[j].share, |mut b| {
+            pour(mut b.incoming, mut events)
+            if b.log.len() > 0u64 {
+                said.push(b.log)
+                b.log = copy_str("")
+            }
+        })
+        if said.len() > 0u64 { lsp_append(mut s.lsp_servers[sv].log, said) }
+        if events.is_empty() { continue }
+        let was_ready = s.lsp_servers[sv].status == .Ready
+        if apply_lsp_events(mut s, sv, events) { changed = true }
+        if !was_ready && s.lsp_servers[sv].status == .Ready {
+            lsp_sync_active(mut s, true)
+            lsp_send(mut s, sv, live[j].share)
+        }
+    }
+    changed
+}
+
+/// The editor's changes, once typing rests.
+fn lsp_flush(mut s: State, live: Vec<LspLive>) {
+    if live.is_empty() { return }
+    lsp_sync_active(mut s, true)
+    for j in 0..live.len() {
+        let sv = lsp_by_id(s, live[j].id)
+        if sv != NONE { lsp_send(mut s, sv, live[j].share) }
+    }
 }
 
 // ---- Worker thread ----------------------------------------------------------
@@ -950,15 +1312,15 @@ fn lsp_thread(move share: std.sync.Shared<std.sync.Mutex<LspBox>>, host: u64, in
         std.sys.spawn_io(cmd, std.sys.SpawnOptions {
             stdin: .Pipe
             stdout: .Capture
-            stderr: .Null
+            stderr: .Capture
             own_group: false
             reset_sigpipe: false
         })?
     } catch {
-        std.sys.IoError { .. } => {
+        std.sys.IoError { kind, .. } => {
+            let why = if kind is .NotFound { copy_str("was not found on PATH") } else { copy_str("did not start") }
             std.sync.Shared.with_mutex(share, |mut b| {
-                b.running = false
-                b.incoming.push(LspEvent { kind: .Failed })
+                b.incoming.push(LspEvent { kind: .Failed, title: copy_str(why) })
             })
             let _ = Con.post_event(host, EV_TERM, 0u64, 0i64, 0i64)
             std.sync.Shared.release_mutex(move share)
@@ -968,9 +1330,20 @@ fn lsp_thread(move share: std.sync.Shared<std.sync.Mutex<LspBox>>, host: u64, in
 
     let rx = std.bytes.Bytes.with_capacity(65536u64)
     let chunk = std.bytes.Bytes.with_capacity(16384u64)
+    let errs = std.bytes.Bytes.with_capacity(4096u64)
     let tx = std.text.with_capacity(4096u64)
     let eof = false
+    // Looks in a row that brought nothing: a quiet server is asked less often.
+    let quiet: u64 = 0
     loop {
+        errs.clear()
+        let complained = try {
+            child.read_stderr_within(mut errs, 0u64)?
+        } catch { std.sys.IoError { .. } => 0u64 }
+        if complained > 0u64 {
+            let said = std.text.from_utf8_lossy(errs.view_of()[0u64..complained])
+            std.sync.Shared.with_mutex(share, |mut b| lsp_append(mut b.log, said))
+        }
         let out: Vec<str> = []
         let stopping = std.sync.Shared.with_mutex(share, |mut b| {
             pour(mut b.out, mut out)
@@ -994,7 +1367,7 @@ fn lsp_thread(move share: std.sync.Shared<std.sync.Mutex<LspBox>>, host: u64, in
         chunk.clear()
         let timed_out = false
         let got = try {
-            child.read_stdout_within(mut chunk, 4_000_000u64)?
+            child.read_stdout_within(mut chunk, if quiet < 500u64 { 4_000_000u64 } else { 16_000_000u64 })?
         } catch {
             std.sys.IoError { kind, .. } => {
                 if kind is .TimedOut {
@@ -1010,6 +1383,7 @@ fn lsp_thread(move share: std.sync.Shared<std.sync.Mutex<LspBox>>, host: u64, in
             eof = true
             break
         }
+        quiet = if got > 0u64 { 0u64 } else { quiet + 1u64 }
         if got > 0u64 {
             rx.push_bytes(chunk.view_of()[0u64..got])
             let pushed = false
@@ -1046,9 +1420,38 @@ fn lsp_thread(move share: std.sync.Shared<std.sync.Mutex<LspBox>>, host: u64, in
     }
     child.abort()
     std.sync.Shared.with_mutex(share, |mut b| {
-        b.running = false
-        b.incoming.push(LspEvent { kind: .Exited })
+        b.incoming.push(LspEvent { kind: .Exited, title: copy_str("stopped") })
     })
     let _ = Con.post_event(host, EV_TERM, 0u64, 0i64, 0i64)
     std.sync.Shared.release_mutex(move share)
+}
+
+/// What a new server thread takes with it.
+linear struct LspStart {
+    id: u64
+    share: std.sync.Shared<std.sync.Mutex<LspBox>>
+    init_id: u64
+}
+
+fn take_lsp_start(mut starts: Vec<LspStart>, id: u64) -> LspStart {
+    let k: u64 = 0
+    while k + 1u64 < starts.len() && starts[k].id != id { k += 1u64 }
+    try { starts.swap_remove(k)? } catch { std.NotFound { .. } => assert false }
+}
+
+/// Every thread has taken its own by now.
+fn release_lsp_starts(move starts: std.sync.Shared<std.sync.Mutex<Vec<LspStart>>>) {
+    std.sync.Shared.release_mutex_with<Vec<LspStart>>(move starts, |move all: Vec<LspStart>| -> () {
+        std.Vec.drain_with<LspStart>(move all, |move st: LspStart| -> () {
+            let LspStart { share, .. } = move st
+            std.sync.Shared.release_mutex(move share)
+        })
+    })
+}
+
+/// The body of server `id`'s fork.
+fn lsp_begin(move starts: std.sync.Shared<std.sync.Mutex<Vec<LspStart>>>, id: u64, host: u64) needs { std.sys.Process, Con } {
+    let LspStart { share, init_id, .. } = std.sync.Shared.with_mutex(starts, |mut all| take_lsp_start(mut all, id))
+    release_lsp_starts(move starts)
+    lsp_thread(move share, host, init_id)
 }

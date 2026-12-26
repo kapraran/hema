@@ -22,27 +22,32 @@ fn paint_menu(mut v: ui.View<Msg>, s: State) {
     let th = theme(s.theme)
     let items = menu_items(s.menu)
     let ticks = s.menu == .Bar(MENU_VIEW)
-    let at_y = MENU_PAD
-    let k: u64 = 0
-    while k < items.len() {
+    let tall = menu_view_h(s, items)
+    let at_y = MENU_PAD - s.menu_scroll
+    for k in 0..items.len() {
         let id = items[k]
-        if id == SEP {
-            fill(mut v, 14.0, at_y + 4.0, MENU_W - 28.0, 1.0, ink(edge(th)))
-        } else {
-            let folder = id >= FOLDER_FIRST && id - FOLDER_FIRST < s.recent_folders.len()
-            // The open folder keeps a quieter mark than the highlight.
-            if folder && k != s.menu_hot && is_open_folder(s, id - FOLDER_FIRST) { round_fill(mut v, 6.0, at_y, MENU_W - 12.0, MENU_ROW, 6.0, ink(edge(th))) }
-            if k == s.menu_hot { round_fill(mut v, 6.0, at_y, MENU_W - 12.0, MENU_ROW, 6.0, ink(picked(th))) }
-            // Where it is tells two folders of one name apart.
-            let text = if folder { let f = s.recent_folders[id - FOLDER_FIRST]; [base_name(f), base_name(parent_of_rel(f))] } else { menu_text(id) }
-            // The file under the menu says which way staging goes.
-            if id == GIT_FIRST + 1u64 { text[0u64] = if is_loose(s, s.target) { "Stage" } else { "Unstage" } }
-            let x: f32 = if ticks { 38.0 } else { 16.0 }
-            if ticks && menu_tick(s, id) { label(mut v, "\u{E73E}", 16.0, at_y, 18.0, MENU_ROW, ink(soft(th)), glyph(11.0)) }
-            label(mut v, text[0u64], x, at_y, MENU_W - 114.0 - x, MENU_ROW, ink(th.fg), sans())
-            label_end(mut v, text[1u64], MENU_W - 136.0, at_y, 120.0, MENU_ROW, ink(dimmed(th)), sans())
-        }
+        let y = at_y
         at_y += entry_h(id)
-        k += 1u64
+        // Only the rows that are whole inside a scrolled menu.
+        if y < 0.0 || at_y > tall { continue }
+        if id == SEP {
+            fill(mut v, 14.0, y + 4.0, MENU_W - 28.0, 1.0, ink(edge(th)))
+            continue
+        }
+        // A server's menu starts with how it is doing.
+        if id == SRV_STATE {
+            if s.menu is .Server(sv) && sv < s.lsp_servers.len() { label(mut v, lsp_state_text(s, sv), 16.0, y, MENU_W - 32.0, MENU_ROW, ink(dimmed(th)), sans()) }
+            continue
+        }
+        let can = menu_can(s, id)
+        let folder = id >= FOLDER_FIRST && id - FOLDER_FIRST < s.recent_folders.len()
+        // The open folder keeps a quieter mark than the highlight.
+        if folder && k != s.menu_hot && is_open_folder(s, id - FOLDER_FIRST) { round_fill(mut v, 6.0, y, MENU_W - 12.0, MENU_ROW, 6.0, ink(edge(th))) }
+        if k == s.menu_hot && can { round_fill(mut v, 6.0, y, MENU_W - 12.0, MENU_ROW, 6.0, ink(picked(th))) }
+        let text = entry_text(s, id)
+        let x: f32 = if ticks { 38.0 } else { 16.0 }
+        if ticks && menu_tick(s, id) { label(mut v, "\u{E73E}", 16.0, y, 18.0, MENU_ROW, ink(soft(th)), glyph(11.0)) }
+        label(mut v, text[0u64], x, y, MENU_W - 114.0 - x, MENU_ROW, ink(if can { th.fg } else { faint(th) }), sans())
+        label_end(mut v, text[1u64], MENU_W - 136.0, y, 120.0, MENU_ROW, ink(if can { dimmed(th) } else { faint(th) }), sans())
     }
 }

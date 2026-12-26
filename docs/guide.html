@@ -43,7 +43,8 @@
       <dl class="wide">
         <dt>Ctrl+P</dt><dd>any file (type <code>&gt;</code> commands, <code>@</code> symbols, <code>:</code> line, <code>?</code> help)</dd>
         <dt>Ctrl+R</dt><dd>a symbol in this file</dd>
-        <dt>Ctrl+G</dt><dd>a line</dd>
+        <dt>Ctrl+G</dt><dd>a line. in Ctrl+P, <code>name:42</code> opens a file at a line</dd>
+        <dt>F4, Shift+F4</dt><dd>next and previous search result</dd>
         <dt>F12, Ctrl+click</dt><dd>the definition</dd>
         <dt>Alt+Left, Alt+Right</dt><dd>back and forward</dd>
         <dt>Ctrl+Shift+R</dt><dd>recent files and folders</dd>
@@ -52,6 +53,7 @@
       <p class="subhead">Edit</p>
       <dl class="wide">
         <dt>Ctrl+D</dt><dd>add the next occurrence</dd>
+        <dt>Ctrl+K</dt><dd>after Ctrl+D, skip this occurrence</dd>
         <dt>Alt+F3</dt><dd>select all occurrences</dd>
         <dt>Ctrl+Shift+click</dt><dd>add a cursor</dd>
         <dt>Ctrl+Alt+Up, Ctrl+Alt+Down</dt><dd>add a cursor above or below</dd>
@@ -70,12 +72,13 @@
         <dt>F3, Shift+F3</dt><dd>next and previous match</dd>
         <dt>Alt+C, Alt+W, Alt+R, Alt+L</dt><dd>in the find box: match case, whole word, regex, in selection</dd>
         <dt>Enter, Ctrl+Enter</dt><dd>while replacing: this match, all matches</dd>
+        <dt>Tab</dt><dd>between the find and replace boxes</dd>
       </dl>
       <p class="subhead">Tabs and panes</p>
       <dl class="wide">
         <dt>Ctrl+N</dt><dd>new tab, or double-click the empty tab bar</dd>
         <dt>Ctrl+Shift+T</dt><dd>reopen the closed tab</dd>
-        <dt>Ctrl+`</dt><dd>new terminal tab</dd>
+        <dt>Ctrl+`</dt><dd>show or hide the terminal</dd>
         <dt>Ctrl+\, Ctrl+Alt+\</dt><dd>split right, split down. panes nest, up to 6. drag a tab to a pane's edge to split there</dd>
         <dt>Ctrl+Shift+\</dt><dd>close the pane</dd>
         <dt>Ctrl+1 to Ctrl+6</dt><dd>go to that pane</dd>
@@ -100,7 +103,7 @@
         <dt>Ctrl+Space</dt><dd>suggest (also opens as you type, or after <code>.</code>, <code>:</code>, <code>&gt;</code> with an LSP). Tab takes one; Enter starts a new line until you pick with the arrows</dd>
         <dt>Alt+H</dt><dd>describe the name or problem at the caret, or rest the pointer on it (asks the LSP when ready)</dd>
         <dt>F12</dt><dd>go to definition (LSP when ready, else open tabs and workspace)</dd>
-        <dt>F8, Shift+F8</dt><dd>next and previous problem. squigglies, inline end-of-line messages and minimap marks show them as you type; the status bar splits error and warning counts</dd>
+        <dt>F8, Shift+F8</dt><dd>next and previous problem. squigglies, inline end-of-line messages and minimap marks show them as you type; the status bar splits error and warning counts, and a click lists every problem</dd>
       </dl>
     </div>
   </section>
@@ -110,7 +113,8 @@
     <div>
       <p class="dim">Git runs on its own thread, so typing never waits for it. discarding asks first, on the status bar.</p>
       <dl class="wide">
-        <dt>Ctrl+Shift+G</dt><dd>the Changes tab in the sidebar: stage, commit, push, pull and stash</dd>
+        <dt>Ctrl+Shift+G</dt><dd>the Changes tab in the sidebar: stage, commit, push, pull and stash. Enter commits, Shift+Enter starts a new line of the message</dd>
+        <dt>merge conflicts</dt><dd>keep ours, theirs or both at the marker. finish or abort the merge on the status bar</dd>
         <dt>Ctrl+Alt+G</dt><dd>all Git commands, also behind the branch name in the status bar</dd>
         <dt>Alt+F5, Shift+Alt+F5</dt><dd>next and previous change. click a change mark to see the old lines beside the text and revert them</dd>
         <dt>Alt+G</dt><dd>who changed this line</dd>

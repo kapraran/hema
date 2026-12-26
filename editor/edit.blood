@@ -176,12 +176,57 @@ fn block(d: Doc) -> Sel {
     Sel { anchor: a, caret: b }
 }
 
-/// Swap bytes `[a, b)` for `text` and leave them selected.
-fn put_block(mut d: Doc, a: u64, b: u64, text: str) {
+/// The lines every selection touches, in order and each once.
+fn touched_lines(d: Doc) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let sels: Vec<Sel> = [Sel { anchor: d.anchor, caret: d.caret }]
+    for e in d.extra { sels.push(e) }
+    for e in sels {
+        let from = std.num.min(e.anchor, e.caret)
+        let to = std.num.max(e.anchor, e.caret)
+        let l = line_of(d, from)
+        let last = line_of(d, to)
+        if last > l && d.lines[last] == to { last -= 1u64 }
+        while l <= last { out.push(l); l += 1u64 }
+    }
+    out.sort()
+    let k: u64 = 0
+    for i in 0..out.len() {
+        if i == 0u64 || out[i] != out[k - 1u64] { out[k] = out[i]; k += 1u64 }
+    }
+    out.truncate(k)
+    out
+}
+
+/// A change to one line of a block: `cut` bytes at `at` give way to `put` new ones.
+@derive(Copy) struct LineCut { at: u64, cut: u64, put: u64 }
+
+/// Where `p` is after `cuts`, which are in order. `hold` keeps it before text put right at it, so a
+/// selection still covers what it covered.
+fn after_cuts(p: u64, cuts: Vec<LineCut>, hold: bool) -> u64 {
+    let out = p
+    for c in cuts {
+        if c.at > p || (hold && c.at == p) { break }
+        out = out + c.put - std.num.min(c.cut, p - c.at)
+    }
+    out
+}
+
+/// Swap bytes `[a, b)` for `text`, which differs from them by `cuts`: every cursor and selection
+/// stays on the text it was on.
+fn put_block(mut d: Doc, a: u64, b: u64, text: str, cuts: Vec<LineCut>) {
+    let sels: Vec<Sel> = [Sel { anchor: d.anchor, caret: d.caret }]
+    for e in d.extra { sels.push(e) }
     edit(mut d, a, b, text)
     d.extra.clear()
-    d.anchor = a
-    d.caret = a + text.len()
+    for k in 0..sels.len() {
+        let e = sels[k]
+        let to = Sel {
+            anchor: after_cuts(e.anchor, cuts, e.anchor < e.caret)
+            caret: after_cuts(e.caret, cuts, e.caret < e.anchor)
+        }
+        if k == 0u64 { d.anchor = to.anchor; d.caret = to.caret } else { d.extra.push(to) }
+    }
 }
 
 fn comment_prefix(l: Lang) -> str {
@@ -198,20 +243,18 @@ fn comment_prefix(l: Lang) -> str {
 fn toggle_comment(mut d: Doc) -> bool {
     let p = comment_prefix(d.lang)
     if p.len() == 0u64 { return false }
-    let blk = block(d)
+    let rows = touched_lines(d)
     let all = true
-    let l = blk.anchor
-    while l <= blk.caret {
+    for l in rows {
         let i = indent_of(d, l)
         if i < line_end(d, l) && !matches_at(d.text, i, p) { all = false }
-        l += 1u64
     }
-    let a = d.lines[blk.anchor]
-    let b = line_end(d, blk.caret)
+    let a = d.lines[rows[0u64]]
+    let b = line_end(d, rows[rows.len() - 1u64])
     let out = ""
     let done = a
-    l = blk.anchor
-    while l <= blk.caret {
+    let cuts: Vec<LineCut> = []
+    for l in rows {
         let i = indent_of(d, l)
         if i < line_end(d, l) {
             out.push(d.text[done..i])
@@ -219,28 +262,29 @@ fn toggle_comment(mut d: Doc) -> bool {
             if all {
                 done = i + p.len()
                 if done < line_end(d, l) && d.text.byte(done) == 32u8 { done += 1u64 }
+                cuts.push(LineCut { at: i, cut: done - i, put: 0u64 })
             } else {
                 out.push(p)
                 out.push(" ")
+                cuts.push(LineCut { at: i, cut: 0u64, put: p.len() + 1u64 })
             }
         }
-        l += 1u64
     }
     out.push(d.text[done..b])
-    put_block(mut d, a, b, out)
+    put_block(mut d, a, b, out, cuts)
     true
 }
 
 fn indent(mut d: Doc, out_dent: bool) {
-    let blk = block(d)
-    let a = d.lines[blk.anchor]
-    let b = line_end(d, blk.caret)
+    let rows = touched_lines(d)
+    let a = d.lines[rows[0u64]]
+    let b = line_end(d, rows[rows.len() - 1u64])
     let out = ""
     let done = a
+    let cuts: Vec<LineCut> = []
     let step = step_text(d)
     let width = if d.unit == 0u64 { d.tab } else { d.unit }
-    let l = blk.anchor
-    while l <= blk.caret {
+    for l in rows {
         let i = d.lines[l]
         out.push(d.text[done..i])
         done = i
@@ -249,13 +293,15 @@ fn indent(mut d: Doc, out_dent: bool) {
             else {
                 while done < i + width && done < b && d.text.byte(done) == 32u8 { done += 1u64 }
             }
+            if done > i { cuts.push(LineCut { at: i, cut: done - i, put: 0u64 }) }
         } else if i < line_end(d, l) {
             out.push(step)
+            cuts.push(LineCut { at: i, cut: 0u64, put: step.len() })
         }
-        l += 1u64
     }
+    if cuts.is_empty() { return }
     out.push(d.text[done..b])
-    put_block(mut d, a, b, out)
+    put_block(mut d, a, b, out, cuts)
 }
 
 fn duplicate(mut d: Doc) {

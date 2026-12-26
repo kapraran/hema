@@ -66,6 +66,9 @@ fn diff_norm_bytes(t: str) -> str {
     t.replace("\r\n", "\n")
 }
 
+/// Whether a changed row after these starts a change of its own.
+fn starts_change(rows: Vec<DiffRow>) -> bool { rows.is_empty() || rows[rows.len() - 1u64].kind == DIFF_EQ }
+
 /// Build aligned `rows` and hunk start indices for `left` vs `right` using `diff.diff_lines`.
 /// Returns `[added_lines, removed_lines]`.
 fn build_diff_rows(left: str, right: str, mut rows: Vec<DiffRow>, mut hunks: Vec<u64>) -> [u64; 2] {
@@ -119,7 +122,7 @@ fn build_diff_rows(left: str, right: str, mut rows: Vec<DiffRow>, mut hunks: Vec
             }
             ei += 1u64
         } else if e.op == diff.EditOp.Delete {
-            hunks.push(rows.len())
+            if starts_change(rows) { hunks.push(rows.len()) }
             if ei + 1u64 < ne && edits[ei + 1u64].op == diff.EditOp.Insert {
                 let ins = edits[ei + 1u64]
                 let c = push_changed_run(mut rows, la0, la1, e.a_start, e.a_len, lb0, lb1, ins.b_start, ins.b_len)
@@ -133,7 +136,7 @@ fn build_diff_rows(left: str, right: str, mut rows: Vec<DiffRow>, mut hunks: Vec
                 ei += 1u64
             }
         } else {
-            hunks.push(rows.len())
+            if starts_change(rows) { hunks.push(rows.len()) }
             let c = push_changed_run(mut rows, la0, la1, 0u64, 0u64, lb0, lb1, e.b_start, e.b_len)
             added += c[0u64]
             removed += c[1u64]
@@ -208,6 +211,238 @@ fn fill_diff(mut d: Doc, name_a: str, left_txt: str, name_b: str, right_txt: str
     d.diff_removed = counts[1u64]
     d.diff_left = copy_str(left_txt)
     d.diff_right = copy_str(right_txt)
+    d.diff_of = .Nothing
+    d.diff_open.clear()
+    d.diff_at = 0u64
+    d.diff_rest = -1.0
+    diff_lay(mut d)
+}
+
+// ---- the lines on screen ----------------------------------------------------
+
+// A line on screen is a row and what of it is shown there, packed as row * 8 + part.
+const PART_ROW: u64 = 0
+/// The two halves of a changed row in one column.
+const PART_OLD: u64 = 1
+const PART_NEW: u64 = 2
+/// The equal rows from this one on, put away.
+const PART_FOLD: u64 = 3
+/// The buttons of the change that starts at the row.
+const PART_ACT: u64 = 4
+
+/// Equal lines left around a change, and the fewest worth putting away.
+const DIFF_NEAR: u64 = 3
+const DIFF_FOLD_MIN: u64 = 4
+
+/// Work out the lines on screen, for both ways to show them. Runs once per diff and per opened run.
+fn diff_lay(mut d: Doc) {
+    d.diff_side.clear()
+    d.diff_side_at.clear()
+    d.diff_one.clear()
+    d.diff_one_at.clear()
+    let n = d.diff_rows.len()
+    if d.diff_hunks.is_empty() { return }
+    let acts = diff_can_act(d)
+    let r: u64 = 0
+    while r < n {
+        let from = r
+        if d.diff_rows[r].kind == DIFF_EQ {
+            while r < n && d.diff_rows[r].kind == DIFF_EQ { r += 1u64 }
+            let head = if from == 0u64 { 0u64 } else { from + DIFF_NEAR }
+            let tail = if r == n { n } else if r > DIFF_NEAR { r - DIFF_NEAR } else { 0u64 }
+            let away = tail >= head + DIFF_FOLD_MIN
+            if away { for o in d.diff_open { if o == head { away = false; break } } }
+            for k in from..r {
+                if away && k >= head && k < tail {
+                    if k == head { d.diff_side.push(k * 8u64 + PART_FOLD); d.diff_one.push(k * 8u64 + PART_FOLD) }
+                    continue
+                }
+                d.diff_side.push(k * 8u64)
+                d.diff_one.push(k * 8u64)
+            }
+            continue
+        }
+        d.diff_side_at.push(d.diff_side.len())
+        d.diff_one_at.push(d.diff_one.len())
+        let pairs = r
+        while r < n && d.diff_rows[r].kind != DIFF_EQ {
+            d.diff_side.push(r * 8u64)
+            if d.diff_rows[r].kind == DIFF_CHG { d.diff_one.push(r * 8u64 + PART_OLD); pairs = r + 1u64 }
+            r += 1u64
+        }
+        // In one column, all the old lines and then all the new ones.
+        for k in from..pairs { d.diff_one.push(k * 8u64 + PART_NEW) }
+        for k in pairs..r { d.diff_one.push(k * 8u64) }
+        if acts { d.diff_side.push(from * 8u64 + PART_ACT); d.diff_one.push(from * 8u64 + PART_ACT) }
+    }
+}
+
+/// A change in it can be staged or unstaged: Git has the file already.
+fn diff_can_act(d: Doc) -> bool { d.diff_of != .Nothing && d.diff_path.len() > 0u64 && d.diff_left.len() > 0u64 }
+
+/// Whether `wide` has room for both sides.
+fn diff_beside(wide: f32) -> bool { wide >= DIFF_SIDE_MIN }
+
+fn diff_len(d: Doc, beside: bool) -> u64 { if beside { d.diff_side.len() } else { d.diff_one.len() } }
+fn diff_line(d: Doc, beside: bool, k: u64) -> u64 { if beside { d.diff_side[k] } else { d.diff_one[k] } }
+fn diff_change_at(d: Doc, beside: bool, k: u64) -> u64 { if beside { d.diff_side_at[k] } else { d.diff_one_at[k] } }
+
+/// The first line in view. A diff scrolls by whole lines, so none is cut by the header.
+fn diff_first(top: f32, lh: f32) -> u64 { std.f32.ceil(std.f32.max(top, 0.0) / lh - 0.01).to_u64() }
+
+/// How many equal rows the run put away at row `r` has.
+fn diff_away(d: Doc, r: u64) -> u64 {
+    let n = d.diff_rows.len()
+    let e = r
+    while e < n && d.diff_rows[e].kind == DIFF_EQ { e += 1u64 }
+    if e == n { e - r } else { e - r - DIFF_NEAR }
+}
+
+/// The change in view: the one last gone to, or after scrolling the last one that has come up.
+fn diff_now(d: Doc, beside: bool, top: f32, lh: f32) -> u64 {
+    if top == d.diff_rest { return d.diff_at }
+    let line = diff_first(top, lh) + DIFF_NEAR
+    let k: u64 = 0
+    let n = d.diff_side_at.len()
+    while k + 1u64 < n && diff_change_at(d, beside, k + 1u64) <= line { k += 1u64 }
+    k
+}
+
+/// The lines of both sides that the change starting at row `r` covers.
+fn diff_hunk(d: Doc, r: u64) -> GitHunk {
+    let h = GitHunk {}
+    // Where the sides are before it.
+    if r > 0u64 { h.oa = d.diff_rows[r - 1u64].la; h.a = d.diff_rows[r - 1u64].lb }
+    h.ob = h.oa
+    h.b = h.a
+    let k = r
+    while k < d.diff_rows.len() && d.diff_rows[k].kind != DIFF_EQ {
+        if d.diff_rows[k].la > 0u64 { h.ob = d.diff_rows[k].la }
+        if d.diff_rows[k].lb > 0u64 { h.b = d.diff_rows[k].lb }
+        k += 1u64
+    }
+    h
+}
+
+// ---- what a press does ------------------------------------------------------
+
+const HIT_PREV: u64 = 0
+const HIT_NEXT: u64 = 1
+const HIT_FILE: u64 = 2
+const HIT_FOLD: u64 = 3
+const HIT_STAGE: u64 = 4
+const HIT_REVERT: u64 = 5
+
+/// Something to press in a diff, in points of its pane. `what` is row * 8 + one of `HIT_…`.
+@derive(Copy) pub struct DiffSpot {
+    pane: u64 = 0
+    x: f32 = 0.0
+    y: f32 = 0.0
+    w: f32 = 0.0
+    h: f32 = 0.0
+    what: u64 = 0
+}
+
+const DIFF_FILE_W: f32 = 76.0
+const DIFF_STAGE_W: f32 = 148.0
+const DIFF_REVERT_W: f32 = 64.0
+
+/// Everything to press in diff `n` as it is on screen.
+fn diff_spots(s: State, n: u64, pane: u64, top: f32, wide: f32, h: f32, mut out: Vec<DiffSpot>) {
+    let d = s.docs[n]
+    let bh = DIFF_TOP - 8.0
+    let x = wide - 8.0
+    if d.diff_path.len() > 0u64 { x -= DIFF_FILE_W; out.push(DiffSpot { pane, x, y: 4.0, w: DIFF_FILE_W, h: bh, what: HIT_FILE }); x -= 4.0 }
+    if d.diff_hunks.is_empty() { return }
+    x -= bh
+    out.push(DiffSpot { pane, x, y: 4.0, w: bh, h: bh, what: HIT_NEXT })
+    x -= bh
+    out.push(DiffSpot { pane, x, y: 4.0, w: bh, h: bh, what: HIT_PREV })
+    let lh = line_h(s)
+    let beside = diff_beside(wide)
+    let first = diff_first(top, lh)
+    let last = std.num.min(first + rows_in(s, h) + 1u64, diff_len(d, beside))
+    let y = DIFF_TOP
+    for k in first..last {
+        let l = diff_line(d, beside, k)
+        let row = l - l % 8u64
+        if l % 8u64 == PART_FOLD { out.push(DiffSpot { pane, x: 0.0, y, w: wide, h: lh, what: row + HIT_FOLD }) }
+        else if l % 8u64 == PART_ACT {
+            out.push(DiffSpot { pane, x: 10.0, y: y + 1.0, w: DIFF_STAGE_W, h: lh - 2.0, what: row + HIT_STAGE })
+            if d.diff_of == .Loose { out.push(DiffSpot { pane, x: 14.0 + DIFF_STAGE_W, y: y + 1.0, w: DIFF_REVERT_W, h: lh - 2.0, what: row + HIT_REVERT }) }
+        }
+        y += lh
+    }
+}
+
+/// What is under a point of pane `pane`, `NONE` for nothing.
+fn diff_spot_at(spots: Vec<DiffSpot>, pane: u64, x: f32, y: f32) -> u64 {
+    for p in spots { if p.pane == pane && x >= p.x && x < p.x + p.w && y >= p.y && y < p.y + p.h { return p.what } }
+    NONE
+}
+
+fn press_diff(mut s: State, what: u64) {
+    let i = s.cur
+    if s.docs[i].view_mode != .Diff { return }
+    let row = what / 8u64
+    if what % 8u64 != HIT_PREV && what % 8u64 != HIT_NEXT && what % 8u64 != HIT_FILE && row >= s.docs[i].diff_rows.len() { return }
+    match what % 8u64 {
+        HIT_PREV => next_diff_hunk(mut s, true)
+        HIT_NEXT => next_diff_hunk(mut s, false)
+        HIT_FILE => {
+            let beside = diff_beside(pane_w(s))
+            let at = diff_now(s.docs[i], beside, s.docs[i].top, line_h(s))
+            let line = if s.docs[i].diff_hunks.is_empty() { 0u64 } else { diff_hunk(s.docs[i], s.docs[i].diff_hunks[at]).a }
+            open_at(mut s, copy_str(s.docs[i].diff_path), line)
+        }
+        HIT_FOLD => {
+            // The number of the change in view stays what it was.
+            let beside = diff_beside(pane_w(s))
+            let at = diff_now(s.docs[i], beside, s.docs[i].top, line_h(s))
+            s.docs[i].diff_open.push(row)
+            diff_lay(mut s.docs[i])
+            s.docs[i].diff_at = at
+            s.docs[i].diff_rest = s.docs[i].top
+        }
+        HIT_STAGE => {
+            let path = copy_str(s.docs[i].diff_path)
+            let off = s.docs[i].diff_of == .Staged
+            if !off && unsaved_in_way(mut s, path) { return }
+            let text = make_patch(path, s.docs[i].diff_left, s.docs[i].diff_right, diff_hunk(s.docs[i], row))
+            stage_change(mut s, path, text, off)
+        }
+        _ => {
+            let h = diff_hunk(s.docs[i], row)
+            s.put_back = PutBack { on: true, line: h.a, want: lines_of(s.docs[i].diff_right, h.a, h.b), old: lines_of(s.docs[i].diff_left, h.oa, h.ob) }
+            open_at(mut s, copy_str(s.docs[i].diff_path), h.a)
+        }
+    }
+}
+
+/// Open the file at `path` on a line, counted from 0.
+fn open_at(mut s: State, move path: str, line: u64) {
+    s.goto_line = line + 1u64
+    s.goto_col = 0u64
+    s.open_next = move path
+    s.open_preview = false
+    s.request = .OpenPick
+}
+
+/// Part of the file at `path` was staged or unstaged: show what is left, when its diff is open.
+fn diff_after_part(mut s: State, path: str) {
+    let i = s.cur
+    if s.docs[i].view_mode != .Diff || s.docs[i].diff_path != path || s.docs[i].diff_of == .Nothing { return }
+    let staged = s.docs[i].diff_of == .Staged
+    let k = if staged { NONE } else { tab_of_file(s, path) }
+    let vid = if k == NONE { 0u64 } else { name_doc(mut s, k) }
+    s.diff_again = true
+    queue_git_job(mut s, GitJob { kind: .FileDiff, path: copy_str(path), arg1: copy_str(if staged { "staged" } else { "loose" }), arg2: copy_str("1"), doc_vid: vid })
+}
+
+/// Have Git stage one change, or unstage it (`off`).
+fn stage_change(mut s: State, path: str, patch: str, off: bool) {
+    if patch.len() == 0u64 { return }
+    queue_action(mut s, if off { "unstage_part" } else { "stage_part" }, path, patch, if off { "Unstaging…" } else { "Staging…" })
 }
 
 /// Create and activate a read-only diff tab from two arbitrary texts and display names.
@@ -242,13 +477,19 @@ fn open_diff_as(mut s: State, title: str, path: str, name_a: str, left_txt: str,
     fill_diff(mut s.docs[k], name_a, left_txt, name_b, right_txt)
     s.cur = k
     show_first_hunk(mut s, k)
-    s.note = copy_str(if d_is_equal(s.docs[k]) { "Nothing has changed" } else { "" })
+    s.note = copy_str("")
+}
+
+/// Say which changes the diff in tab `k` shows, which gives each its buttons.
+fn mark_diff(mut s: State, k: u64, of: DiffOf) {
+    s.docs[k].diff_of = of
+    diff_lay(mut s.docs[k])
+    go_diff_hunk(mut s, k, 0u64)
 }
 
 /// Scroll diff tab `k` to its first change, a few rows down from the top.
 fn show_first_hunk(mut s: State, k: u64) {
-    let at = if s.docs[k].diff_hunks.is_empty() { 0u64 } else { s.docs[k].diff_hunks[0u64] }
-    s.docs[k].top = if at > 6u64 { std.f32.min((at - 3u64).to_f32() * line_h(s), doc_max_top(s, k, pane_w(s), code_h(s))) } else { 0.0 }
+    go_diff_hunk(mut s, k, 0u64)
     s.docs[k].left = 0u64
 }
 
@@ -270,23 +511,16 @@ fn next_diff_hunk(mut s: State, back: bool) {
     let i = s.cur
     let n = s.docs[i].diff_hunks.len()
     if n == 0u64 { s.note = copy_str("no differences"); return }
-    let lh = line_h(s)
-    let cur_row = (std.f32.max(s.docs[i].top, 0.0) / lh).to_u64()
-    let target = s.docs[i].diff_hunks[0u64]
-    if !back {
-        let found = false
-        for h in s.docs[i].diff_hunks {
-            if h > cur_row + 1u64 { target = h; found = true; break }
-        }
-        if !found { target = s.docs[i].diff_hunks[0u64] }
-    } else {
-        target = s.docs[i].diff_hunks[n - 1u64]
-        let k = n
-        while k > 0u64 {
-            k -= 1u64
-            if s.docs[i].diff_hunks[k] < cur_row { target = s.docs[i].diff_hunks[k]; break }
-        }
-    }
-    let y = (if target > 2u64 { target - 2u64 } else { 0u64 }).to_f32() * lh
-    scroll_to(mut s, y)
+    let now = diff_now(s.docs[i], diff_beside(pane_w(s)), s.docs[i].top, line_h(s))
+    go_diff_hunk(mut s, i, if back { (now + n - 1u64) % n } else { (now + 1u64) % n })
+}
+
+/// Scroll the diff in tab `i` to change `k`, a few lines down from the top.
+fn go_diff_hunk(mut s: State, i: u64, k: u64) {
+    if k >= s.docs[i].diff_side_at.len() { s.docs[i].top = 0.0; return }
+    let at = diff_change_at(s.docs[i], diff_beside(pane_w(s)), k)
+    let y = (if at > DIFF_NEAR { at - DIFF_NEAR } else { 0u64 }).to_f32() * line_h(s)
+    s.docs[i].top = std.f32.min(y, doc_max_top(s, i, pane_w(s), code_h(s)))
+    s.docs[i].diff_at = k
+    s.docs[i].diff_rest = s.docs[i].top
 }

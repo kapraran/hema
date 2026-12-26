@@ -129,26 +129,59 @@ fn open_path_ex(mut s: State, named: str, preview: bool, copy: bool, md_preview:
     }
 }
 
+fn tree_most(full: Vec<str>, dir: str) -> u64 {
+    for d in full { if d == dir { return NONE } }
+    TREE_MOST
+}
+
 fn skipped(name: str) -> bool {
     name == ".blood" || name == ".git" || name == ".hema-session" || name == "node_modules" || name == "target"
 }
 
-/// The entries of `dir` as sidebar rows: folders first.
-fn list_dir(dir: str, depth: u64, ignores: Vec<IgnoreRule>, mut out: Vec<Node>) needs { std.sys.Fs } {
+/// How many entries of a folder the sidebar shows before it asks.
+const TREE_MOST: u64 = 500
+
+/// The entries of `dir` as sidebar rows: folders first. Past `most`, one row says how many are left.
+fn list_dir(dir: str, depth: u64, ignores: Vec<IgnoreRule>, most: u64, mut out: Vec<Node>) needs { std.sys.Fs } {
+    let shown: u64 = 0
+    let left: u64 = 0
     try {
         let entries = std.sys.Fs.list(dir)?
         for pass in 0..2u64 {
             for e in entries {
                 let is_dir = e.kind is std.sys.FileKind.Dir
-                if is_dir != (pass == 0u64) || skipped(e.name) || out.len() >= 500u64 { continue }
+                if is_dir != (pass == 0u64) || skipped(e.name) { continue }
                 let path = if dir == "." { copy_str(e.name) } else { "${dir}/${e.name}" }
                 if is_ignored(ignores, path, is_dir) { continue }
+                if shown >= most { left += 1u64; continue }
                 out.push(Node { path: move path, name: copy_str(e.name), depth, dir: is_dir })
+                shown += 1u64
             }
         }
     } catch {
         std.sys.IoError { .. } => return
     }
+    if left > 0u64 { out.push(Node { path: copy_str(dir), name: "Show ${left} more", depth, dir: false, more: true }) }
+}
+
+/// Show the rest of the folder whose "more" row is `row`.
+fn show_more(mut s: State, row: u64) needs { std.sys.Fs } {
+    if row >= s.tree.len() || !s.tree[row].more { return }
+    let dir = copy_str(s.tree[row].path)
+    let depth = s.tree[row].depth
+    s.full_dirs.push(copy_str(dir))
+    let all: Vec<Node> = []
+    list_dir(dir, depth, s.ignores, NONE, mut all)
+    let next: Vec<Node> = []
+    for k in 0..s.tree.len() {
+        if k != row {
+            next.push(Node { path: copy_str(s.tree[k].path), name: copy_str(s.tree[k].name), depth: s.tree[k].depth, dir: s.tree[k].dir, open: s.tree[k].open, more: s.tree[k].more })
+            continue
+        }
+        // Past the ones already shown.
+        for j in TREE_MOST..all.len() { next.push(Node { path: copy_str(all[j].path), name: copy_str(all[j].name), depth, dir: all[j].dir }) }
+    }
+    s.tree = move next
 }
 
 fn toggle_folder(mut s: State, row: u64) needs { std.sys.Fs } {
@@ -161,13 +194,13 @@ fn toggle_folder(mut s: State, row: u64) needs { std.sys.Fs } {
     while k < s.tree.len() {
         let n = Node {
             path: copy_str(s.tree[k].path), name: copy_str(s.tree[k].name)
-            depth: s.tree[k].depth, dir: s.tree[k].dir, open: s.tree[k].open
+            depth: s.tree[k].depth, dir: s.tree[k].dir, open: s.tree[k].open, more: s.tree[k].more
         }
         next.push(move n)
         if k == row {
             if opening {
                 let p = copy_str(s.tree[row].path)
-                list_dir(p, depth + 1u64, s.ignores, mut next)
+                list_dir(p, depth + 1u64, s.ignores, tree_most(s.full_dirs, p), mut next)
             } else {
                 while k + 1u64 < s.tree.len() && s.tree[k + 1u64].depth > depth { k += 1u64 }
             }
@@ -187,7 +220,7 @@ fn index_files(mut s: State) needs { std.sys.Fs } {
     while k < dirs.len() && k < 400u64 && s.index.len() < cap {
         let dir = copy_str(dirs[k])
         let found: Vec<Node> = []
-        list_dir(dir, 0u64, s.ignores, mut found)
+        list_dir(dir, 0u64, s.ignores, NONE, mut found)
         for n in found {
             if n.dir { dirs.push(copy_str(n.path)) }
             else if s.index.len() < cap { s.index.push(copy_str(n.path)) }
@@ -235,6 +268,57 @@ fn write_doc(mut s: State, i: u64) needs { std.sys.Fs, std.sys.Env } {
     }
 }
 
+/// Tab `i` can be written without asking anything first.
+fn can_write_now(s: State, i: u64) -> bool needs { std.sys.Fs } {
+    let d = s.docs[i]
+    if d.path.len() == 0u64 || is_readonly_doc(d) || d.conflict { return false }
+    let now = stamp_of(d.path)
+    now == d.stamp || now == (Stamp {})
+}
+
+/// "Save and close" on the warning bar: the tab goes only once it is on disk.
+fn save_and_close(mut s: State) needs { std.sys.Fs, std.sys.Env } {
+    let i = if s.armed == 0u64 { NONE } else { s.armed - 1u64 }
+    s.armed = 0u64
+    if i >= s.docs.len() { return }
+    if can_write_now(s, i) {
+        write_doc(mut s, i)
+        if !unsaved(s.docs[i]) { drop_tab(mut s, i) }
+    } else {
+        // It has no name yet, or it changed on disk: show it, and let Save ask.
+        s.cur = i
+        s.request = .Save
+    }
+}
+
+/// "Save all" on the warning bar: write what can be written and quit once nothing is left.
+fn save_all(mut s: State) needs { std.sys.Fs, std.sys.Env } {
+    s.armed = 0u64
+    for i in 0..s.docs.len() {
+        if unsaved(s.docs[i]) && can_write_now(s, i) { write_doc(mut s, i) }
+    }
+    if lost_on_quit(s) == 0u64 { s.request = .Quit; return }
+    for i in 0..s.docs.len() {
+        if unsaved(s.docs[i]) { s.cur = i; s.note = copy_str("Save this one, then quit again"); return }
+    }
+}
+
+/// The file on disk beside what the tab holds.
+fn compare_disk(mut s: State) needs { std.sys.Fs } {
+    let i = s.cur
+    let path = copy_str(s.docs[i].path)
+    if path.len() == 0u64 { return }
+    let theirs = try {
+        std.sys.Fs.read_text(path)?
+    } catch {
+        std.sys.IoError { .. } => { s.note = copy_str("could not read the file on disk"); return }
+        std.Malformed { .. } => { s.note = copy_str("the file on disk is not text"); return }
+    }
+    let mine = copy_str(s.docs[i].text)
+    let name = base_name(path)
+    open_diff_as(mut s, "${name} on disk", path, "On disk", theirs, "Yours", mine)
+}
+
 fn save(mut s: State) needs { std.sys.Fs, std.sys.Env } {
     let i = s.cur
     if is_readonly_doc(s.docs[i]) { return }
@@ -276,8 +360,8 @@ fn search_files(mut s: State) needs { std.sys.Fs, std.sys.Clock } {
     s.hit = 0u64
     let q = copy_str(if s.mode == .SearchReplaceWith { s.needle } else { s.query })
     let opts = find_opts(s)
-    // Default Find in Files stays exact-case unless the user enabled regex or didn't set exact.
-    if !opts.regex && !opts.word { opts.exact = true }
+    // Smart case, as in the find box: a capital in the query asks for the case to match.
+    if exact_case(q) { opts.exact = true }
     let bytes: u64 = 0
     let k: u64 = 0
     while k < s.index.len() && s.found.len() < MAX_FOUND && bytes < SEARCH_BYTES {
@@ -319,7 +403,7 @@ fn replace_files(mut s: State) needs { std.sys.Fs, std.sys.Clock } {
     let q = copy_str(s.needle)
     let with = copy_str(s.query)
     let opts = find_opts(s)
-    if !opts.regex && !opts.word { opts.exact = true }
+    if exact_case(q) { opts.exact = true }
     s.mode = .Edit
     if q.len() == 0u64 { return }
     let total_hits: u64 = 0
@@ -548,8 +632,10 @@ fn perform(mut s: State, mut cmds: ui.Cmds<Msg>, host: u64) needs { std.sys.Fs, 
             }
             s.goto_line = 0u64
             s.goto_col = 0u64
+            revert_lines(mut s)
         }
-        .Search => search_files(mut s)
+        // Replacing reads them all before it asks, so it cannot leave that to the worker.
+        .Search => if s.mode == .SearchReplaceWith { search_files(mut s) } else { start_hunt(mut s) }
         .ReplaceFiles => replace_files(mut s)
         .GotoDef => goto_definition(mut s)
         .OpenFolder => { let row = s.folder_next; toggle_folder(mut s, row) }
@@ -560,6 +646,27 @@ fn perform(mut s: State, mut cmds: ui.Cmds<Msg>, host: u64) needs { std.sys.Fs, 
             else { vim_after_save(mut s) }
         }
         .Settings => open_settings(mut s)
+        .SaveClose => {
+            save_and_close(mut s)
+            if s.request == .Save {
+                s.request = .Nothing
+                save(mut s)
+                if s.request == .PickSave { s.request = .Nothing; open_browser(mut s, .Save) }
+            }
+        }
+        .SaveAll => {
+            save_all(mut s)
+            if s.request == .Quit {
+                s.request = .Nothing
+                if save_untitled(s) || s.untitled_stuck { cmds.quit() }
+                else { s.untitled_stuck = true; s.armed = ARMED_QUIT }
+            }
+        }
+        .CompareDisk => compare_disk(mut s)
+        .ServerLog => lsp_show_log(mut s, s.target_server)
+        .FinishMerge => finish_merge(mut s)
+        .ShowMore => { let row = s.folder_next; show_more(mut s, row) }
+        .GitDetail => { let text = copy_str(s.git_detail); show_text_tab(mut s, "Git output", text) }
         .ClipWrite => {
             if s.vim.clip.len() > 0u64 {
                 let _ = ui.engine.host_clipboard_write(host, copy_str(s.vim.clip))
@@ -593,6 +700,7 @@ fn perform(mut s: State, mut cmds: ui.Cmds<Msg>, host: u64) needs { std.sys.Fs, 
                 }
             }
         }
+        .CopyField => { let _ = ui.engine.host_clipboard_write(host, s.clip_out) }
         .Paste => {
             if ui.engine.host_clipboard_read(host) is .Some(t) {
                 if typing_commit(s) { type_commit(mut s, t) }

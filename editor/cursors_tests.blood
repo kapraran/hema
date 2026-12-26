@@ -41,15 +41,13 @@ test "goto symbol lists declarations and jumps" {
     assert s.docs[0u64].caret == s.docs[0u64].lines[2u64]
 }
 
-test "Tab completes a word and cycles" {
+test "Tab indents after a word when no list is open" {
     let s = doc_of("apple apricot ap")
     let end = s.docs[0u64].text.len()
     s.docs[0u64].caret = end
     s.docs[0u64].anchor = end
     update(mut s, .Key(ui.KeyIn.Tab, ui.Mods {}))
-    assert s.docs[0u64].text == "apple apricot apricot"
-    update(mut s, .Key(ui.KeyIn.Tab, ui.Mods {}))
-    assert s.docs[0u64].text == "apple apricot apple"
+    assert s.docs[0u64].text.starts_with("apple apricot ap ")
 }
 
 test "session round trip keeps the current tab and caret" {

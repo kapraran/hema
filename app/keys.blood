@@ -32,6 +32,7 @@ fn command(mut s: State, key: ui.KeyIn, shift: bool) {
             else if c == 118u32 { s.request = .Paste }
             else if c == 100u32 && shift { if can_edit(s.docs[i]) { duplicate(mut s.docs[i]); reveal(mut s) } }
             else if c == 100u32 { if !is_readonly_doc(s.docs[i]) { add_next(mut s.docs[i]); reveal(mut s) } }
+            else if c == 107u32 { if !is_readonly_doc(s.docs[i]) { skip_next(mut s.docs[i]); reveal(mut s) } }
             else if c == 106u32 { if can_edit(s.docs[i]) { join_lines(mut s.docs[i]); reveal(mut s) } }
             else if c == 116u32 && shift { reopen_closed(mut s) }
             else if (c == 91u32 || c == 123u32) && shift { let cl = line_of(s.docs[i], s.docs[i].caret); let _ = fold_line(mut s.docs[i], cl); reveal(mut s) }
@@ -43,7 +44,7 @@ fn command(mut s: State, key: ui.KeyIn, shift: bool) {
             else if c == 104u32 && shift { open_palette(mut s, .SearchReplace) }
             else if c == 104u32 { open_palette(mut s, .Replace) }
             else if c == 114u32 && shift { open_palette(mut s, .Recent) }
-            else if c == 96u32 || c == 126u32 { new_term(mut s) }
+            else if c == 96u32 || c == 126u32 { toggle_term(mut s) }
             else if c == 109u32 && shift {
                 if s.docs[i].term != 0u64 { return }
                 s.docs[i].view_mode = if s.docs[i].view_mode == .Markdown { .Source } else { .Markdown }
@@ -87,7 +88,7 @@ fn command(mut s: State, key: ui.KeyIn, shift: bool) {
                 }
             } else {
                 let n = s.docs.len()
-                s.cur = if shift { (i + n - 1u64) % n } else { (i + 1u64) % n }
+                if n > 1u64 { pick_tab(mut s, if shift { (i + n - 1u64) % n } else { (i + 1u64) % n }) }
             }
         }
         .Left => move_all(mut s, .WordLeft, shift)
@@ -184,12 +185,45 @@ fn add_row(mut s: State, down: bool) {
 
 /// Flip a find toggle, in the order `flag_count` lists them.
 fn toggle_flag(mut s: State, k: u64) {
-    if k >= flag_count(s.mode) { return }
+    let flags = flag_count(s.mode)
+    if k >= flags {
+        press_box(mut s, k)
+        return
+    }
     if k == 0u64 { s.find_case = !s.find_case }
     else if k == 1u64 { s.find_word = !s.find_word }
     else if k == 2u64 { s.find_regex = !s.find_regex }
     else { s.find_in_sel = !s.find_in_sel; return }
-    if s.mode == .Find { live_find(mut s) }
+    if s.mode == .Find || s.mode == .Replace { live_find(mut s) }
+}
+
+/// A button of the find box: the ones after the toggles, and those on its replace row.
+fn press_box(mut s: State, k: u64) {
+    if !in_corner(s.mode) { return }
+    if k == BOX_FIELD { swap_fields(mut s); return }
+    if k == BOX_REPLACE || k == BOX_ALL {
+        if s.mode == .Replace {
+            if s.query.len() == 0u64 { return }
+            swap_fields(mut s)
+        }
+        if k == BOX_ALL { replace_rest(mut s) } else { replace_one(mut s) }
+        return
+    }
+    let b = k - flag_count(s.mode)
+    if b == 2u64 { close_palette(mut s); return }
+    let back = b == 0u64
+    if s.mode == .Find { s.fresh = false; find_step(mut s, back); return }
+    let i = s.cur
+    let q = copy_str(if s.mode == .ReplaceWith { s.needle } else { s.query })
+    if q.len() == 0u64 { return }
+    let opts = find_opts(s)
+    let from = if back { sel_from(s.docs[i]) } else { sel_to(s.docs[i]) }
+    if search_opts(mut s.docs[i], q, from, back, opts) {
+        reveal(mut s)
+        let n = count_matches_opts(s.docs[i].text, q, sel_from(s.docs[i]), 0u64, opts)
+        s.matches = n[0u64]
+        s.match_at = n[1u64]
+    }
 }
 
 /// The viewers show no caret, so the keys that would move it scroll. Returns false for other keys.
@@ -219,7 +253,7 @@ fn put_away(mut s: State) -> bool {
 }
 
 fn key_press(mut s: State, key: ui.KeyIn, mods: ui.Mods) {
-    if s.menu != .Closed && menu_key(mut s, key) { return }
+    if s.menu != .Closed && menu_key(mut s, key, mods.cmd || mods.opt) { return }
     if typing_commit(s) && commit_key(mut s, key, mods) { return }
     if s.mode == .Edit && key is .Escape && !s.comp_ui.open && s.sig.open { sig_close(mut s); return }
     if s.mode == .Edit && key is .Escape && !s.comp_ui.open && put_away(mut s) { return }
@@ -229,6 +263,7 @@ fn key_press(mut s: State, key: ui.KeyIn, mods: ui.Mods) {
         let t = term_at(s, s.cur)
         if t != NONE { term_key(mut s, t, key, mods); return }
     }
+    if key is .F { n } && n == 4u8 && !mods.cmd && !mods.opt { step_hunt(mut s, mods.shift); return }
     if key is .F { n } && n == 3u8 {
         if mods.opt { select_all_occurrences(mut s.docs[s.cur]); reveal(mut s); return }
         find_again(mut s, mods.shift)
@@ -266,13 +301,9 @@ fn key_press(mut s: State, key: ui.KeyIn, mods: ui.Mods) {
     if s.mode == .Edit && mods.opt && (mods.cmd || mods.shift) && key is .Up { add_row(mut s, false); return }
     if s.mode == .Edit && mods.opt && (mods.cmd || mods.shift) && key is .Down { add_row(mut s, true); return }
     if s.mode != .Edit {
+        if field_key(mut s, key, mods) { return }
         if mods.cmd {
-            if key is .Backspace {
-                let e = if s.seeded { 0u64 } else { word_left(s.query, s.query.len()) }
-                s.seeded = false
-                s.query = copy_str(s.query[0u64..e])
-                typed_query(mut s)
-            } else if key is .Char { ch } && (ch == 118u32 || ch == 86u32) {
+            if key is .Char { ch } && (ch == 118u32 || ch == 86u32) {
                 s.request = .Paste
             }
             return
@@ -305,7 +336,7 @@ fn key_press(mut s: State, key: ui.KeyIn, mods: ui.Mods) {
         .Tab => {
             let blk = block(s.docs[i])
             if shift || (blk.caret > blk.anchor && s.docs[i].extra.is_empty()) { indent(mut s.docs[i], shift) }
-            else if !complete(mut s) { insert_step(mut s.docs[i]) }
+            else { insert_step(mut s.docs[i]) }
             reveal(mut s)
         }
         .Space => { comp_close(mut s); type_text_paired(mut s.docs[i], " ", s.settings.auto_pairs); reveal(mut s) }

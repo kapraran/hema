@@ -42,9 +42,8 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
     let folders = folder_count(s)
     let marks = status_marks(mut v, s, width)
     let branch_w = status_branch_w(mut v, s)
-    let lsp_badge_w = status_lsp_badge_w(mut v, s)
     let lsp_w = status_lsp_w(mut v, s)
-    let lsp_x: f32 = (if branch_w > 0.0 { branch_w + 10.0 } else { 8.0 }) + (if lsp_badge_w > 0.0 { lsp_badge_w + 6.0 } else { 0.0 })
+    let lsp_x: f32 = if branch_w > 0.0 { branch_w + 10.0 } else { 8.0 }
     let bar = bar_map(mut v, s, width)
     let palette = s.mode != .Edit
     let comp_on = s.comp_ui.open && !s.comp_ui.hits.is_empty()
@@ -74,7 +73,9 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
     let rows = pal_rows(s)
     let first_row = pal_first(s)
     let hit = s.hit
-    let flags = flag_count(s.mode)
+    let flags = box_slots(s.mode)
+    let replacing = replace_box(s.mode)
+    let other_field: u64 = if s.mode == .ReplaceWith { BOX_FIELD } else { NONE }
     let hello = hello_place(s)
     let hello_x = hello[0u64]
     let hello_y = hello[1u64]
@@ -103,6 +104,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                         .Title(_) => .Send(.ShowMenu(.Bar(0u64)))
                         .Folder => .Send(.ShowMenu(.Folders(folders)))
                         .SideToggle => .Send(.Run(0u64))
+                        .SideTabs(k) => .Send(.SideTab(k))
                         z => if strip_press(tops, z, ev.x, ev.y, clicks) is .Some(m) { .Send(m) } else { .Take }
                     }
                     .Up { .. } => if held { .Send(.Release) } else { .Pass }
@@ -137,6 +139,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                         .Files => paint_side(mut v, s, height)
                         .Changes => { paint_changes(mut v, s, height); paint_side_edge(mut v, s, height, side_now) }
                         .Past => { paint_past(mut v, s, height); paint_side_edge(mut v, s, height, side_now) }
+                        .Found => { paint_hunt(mut v, s, height); paint_side_edge(mut v, s, height, side_now) }
                     }
                 }
                 v.on_input(|move ev| {
@@ -149,11 +152,13 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                             if on_sbar { return .Send(.SideBarDown(y)) }
                             match side_zone(smap, ev.x, y) {
                                 .Side(row) => .Send(.Side(row, clicks))
-                                .SideTabs(k) => .Send(.SideTab(k))
+
                                 .Commit(k) => .Send(.CommitPick(k))
                                 .Change(k) => .Send(.ChangePick(k))
                                 .ChangeAct(k) => .Send(.ChangeActPick(k))
                                 .Past(k) => .Send(.PastPick(k))
+                                .HuntBox => .Send(.HuntEdit)
+                                .Found(k) => .Send(.HuntPick(k))
                                 _ => .Pass
                             }
                         }
@@ -193,6 +198,12 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                 pguts[p] = gutter_for(s, d)
                 bars[p] = has_bar(s, d, boxes[p].w, text_h(boxes[p]))
                 terms[p] = s.docs[d].term != 0u64
+            }
+            // What can be pressed in the diffs on screen.
+            let spots: Vec<DiffSpot> = []
+            for p in 0..split_n {
+                let d = if p == active_pane { n } else { pane_doc(s, p) }
+                if s.docs[d].view_mode == .Diff { diff_spots(s, d, p, ptops[p], boxes[p].w, text_h(boxes[p]), mut spots) }
             }
             let lines: [Seam; 5] = if split_n > 1u64 { grid_seams(grid_of(s), boxes) } else { [Seam {}; 5] }
             // The line that is held.
@@ -242,11 +253,19 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                 let down = y - PAL_Y - PAL_HEAD
                 let on_row = on_panel && down >= 0.0 && down < rows.to_f32() * PAL_ROW
                 let row = first_row + (std.f32.max(down, 0.0) / PAL_ROW).to_u64()
-                let flag = if on_panel && y >= PAL_Y && y < PAL_Y + PAL_BOX { flag_at(pal_wide, flags, x - pal_left_in) } else { NONE }
+                let flag = if on_panel && y >= PAL_Y && y < PAL_Y + PAL_BOX {
+                    let slot = flag_at(pal_wide, flags, x - pal_left_in)
+                    // The find field takes the caret back with a click while the other one has it.
+                    if slot == NONE { other_field } else { slot }
+                } else if on_panel && replacing && y >= PAL_Y + PAL_BOX {
+                    let slot = replace_row_at(pal_wide, x - pal_left_in)
+                    if slot == BOX_FIELD && other_field != NONE { NONE } else { slot }
+                } else { NONE }
                 let greet = if blank && split_n <= 1u64 { hello_at(x - hello_x, y - hello_y) } else { NONE }
                 let unop_hit = if unopened && !on_panel && (split_n <= 1u64 || hit_pane == active_pane) { unopened_at(px - unop_x, py - unop_y) } else { NONE }
                 let on_bar = bars[hit_pane] && px >= pane.w - BAR_W && !on_panel
                 let in_term = terms[hit_pane]
+                let in_diff = if spots.is_empty() || pulling || on_panel || on_bar || on_comp || in_card { NONE } else { diff_spot_at(spots, hit_pane, px, py) }
                 let t_row = (std.f32.max(py - TERM_PAD, 0.0) / tlh).to_u64()
                 let t_col = (std.f32.max(px - TERM_PAD, 0.0) / cw).to_u64()
                 match ev.kind {
@@ -261,6 +280,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                         else if in_strip { if strip_press(tops, top_zone(tops, wx, wy), wx, wy, clicks) is .Some(m) { .Send(m) } else { .Take } }
                         else if on_bar { .Send(.BarDown(hit_pane, py)) }
                         else if in_term { .Send(.TermDown(hit_pane, t_row, t_col, ev.mods.shift, clicks)) }
+                        else if in_diff != NONE { .Send(.DiffPick(hit_pane, in_diff)) }
                         else if greet != NONE { .Send(.Run(HELLO[greet])) }
                         // Beside the welcome screen's rows, a double click starts an untitled file.
                         else if blank && split_n <= 1u64 && clicks == 2u32 { .Send(.Run(1u64)) }
@@ -268,7 +288,11 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                         else if readonly && (split_n <= 1u64 || hit_pane == active_pane) { .Take }
                         else if on_mark { .Send(.MarkPick(line)) }
                         else if on_ghost { if ghost[3u64] > 0.0 && x >= ghost[3u64] { .Send(.LensCycle) } else { .Send(.GhostPick) } }
-                        else if px < p_gut && !blank && !ev.mods.cmd && !ev.mods.shift && !ev.mods.opt { .Send(.FoldClick(hit_pane, line)) }
+                        // The arrow beside the text folds; the number selects its line.
+                        else if px < p_gut && !blank && !ev.mods.cmd && !ev.mods.shift && !ev.mods.opt { if px >= p_gut - 18.0 { .Send(.FoldClick(hit_pane, line)) } else { .Send(.PaneClick(hit_pane, line, 0u64, false, 3u32)) } }
+                        else if split_n > 1u64 && hit_pane != active_pane && (ev.mods.cmd || ev.mods.opt) {
+                            .Send(.PaneModClick(hit_pane, line, col, if !ev.mods.cmd { .Box } else if ev.mods.shift { .Add } else { .Goto }))
+                        }
                         else if split_n > 1u64 && hit_pane != active_pane { .Send(.PaneClick(hit_pane, line, col, ev.mods.shift, clicks)) }
                         else if ev.mods.cmd && ev.mods.shift { .Send(.AddCursor(line, col)) }
                         else if ev.mods.cmd { .Send(.CtrlClick(line, col)) }
@@ -291,6 +315,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                             let z: Zone = if in_card { .Card(card_k) } else if on_row { .Row } else if flag != NONE { .Flag(flag) } else if on_panel { .Panel }
                                 else if line_k != NONE { .Seam(lines[line_k].at, lines[line_k].down) }
                                 else if in_strip { top_zone(tops, wx, wy) }
+                                else if in_diff != NONE { .Diff(hit_pane, in_diff) }
                                 else if greet != NONE { .Hello(greet) } else if unop_hit != NONE { .Unopened(unop_hit) }
                                 else if in_term && !on_bar { .Code }
                                 else if on_bar || blank || readonly { .Nowhere } else if on_mark { .Mark } else if on_ghost { .Ghost } else if px < p_gut { .Gutter } else { .Code }
@@ -305,7 +330,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                     .Up { .. } => .Send(.Release)
                     .Cancel => .Send(if held { .DragOff } else { .Release })
                     .Wheel { dx, dy, precise, .. } => {
-                        if in_card && card.card == .Problems { if dy != 0.0 { .Send(.ProblemWheel(dy > 0.0)) } else { .Take } }
+                        if in_card && card.card == .Change { if dy != 0.0 { .Send(.PeekWheel(dy > 0.0)) } else { .Take } }
                         else if on_panel { if dy != 0.0 { .Send(.PalWheel(dy > 0.0)) } else { .Take } }
                         else if in_strip { if tops.bars[hit_pane].more && dy != 0.0 { .Send(.TabWheel(hit_pane, dy > 0.0)) } else { .Pass } }
                         else if in_term && !ev.mods.cmd { if dy != 0.0 { .Send(.TermWheel(hit_pane, wheel(dy, precise, scroll_speed), t_row, t_col)) } else { .Take } }
@@ -341,7 +366,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                 })
             }
         }
-        v.col("status", ui.Box { h: .Fixed(STATUS_H), style: chrome }) { mut v => paint_status(mut v, s, width, marks, branch_w, lsp_badge_w, lsp_w, bar) }
+        v.col("status", ui.Box { h: .Fixed(STATUS_H), style: chrome }) { mut v => paint_status(mut v, s, width, marks, branch_w, lsp_w, bar) }
         v.on_input(|move ev| {
             let on_btn = bar_at(bar, ev.x)
             if on_btn != NONE {
@@ -354,9 +379,10 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
             }
             let on_branch = branch_w > 0.0 && ev.x >= 6.0 && ev.x < 6.0 + branch_w
             let on_lsp = lsp_w > 0.0 && ev.x >= lsp_x && ev.x < lsp_x + lsp_w
-            let k: u64 = if ev.x < marks[0u64] || ev.x >= marks[3u64] { NONE } else if ev.x < marks[1u64] { 0u64 } else if ev.x < marks[2u64] { 1u64 } else { 2u64 }
+            let k: u64 = if ev.x < marks[0u64] || ev.x >= marks[4u64] { NONE } else if ev.x < marks[1u64] { 0u64 } else if ev.x < marks[2u64] { 1u64 } else if ev.x < marks[3u64] { 2u64 } else { 3u64 }
             match ev.kind {
-                .Down { .. } => if on_branch { .Send(.BranchPick) } else if on_lsp { .Send(.LspPick) } else if k == NONE { .Pass } else { .Send(.StatusPick(if k == 0u64 { .Indent } else if k == 1u64 { .Ending } else { .Lang })) }
+                // The caret's place goes to a line (command 5).
+                .Down { .. } => if on_branch { .Send(.BranchPick) } else if on_lsp { .Send(.LspPick) } else if k == NONE { .Pass } else if k == 0u64 { .Send(.Run(5u64)) } else { .Send(.StatusPick(if k == 1u64 { .Indent } else if k == 2u64 { .Ending } else { .Lang })) }
                 .Move => {
                     let z: Zone = if on_branch { .Branch } else if on_lsp { .Lsp } else if k == NONE { .Nowhere } else { .Status(k) }
                     if z != zone { .Send(.Over(z)) } else { .Pass }
@@ -423,10 +449,24 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
             }
         }
     }
+    let tip = icon_tip(s.zone)
+    if menu == .Closed && tip[0u64].len() > 0u64 {
+        let w = std.f32.ceil(sans_w(tip[0u64], 0u64, .Text) + if tip[1u64].len() > 0u64 { sans_w(tip[1u64], 0u64, .Text) + 18.0 } else { 0.0 }) + 22.0
+        let at = if s.zone == .SideToggle { tops.toggle } else if s.zone == .SideTabs(0u64) { tops.files_x } else { tops.changes_x }
+        let left = std.f32.max(std.f32.min(at, s.w - w - 4.0), 4.0)
+        v.row("tip", ui.Box { h: .Fixed(TAB_H + TIP_H) }) { mut v =>
+            v.col("gap", ui.Box { w: .Fixed(left) }) { mut _v => }
+            v.col("drop", ui.Box { w: .Fixed(w), h: .Fill }) { mut v =>
+                v.col("space", ui.Box { h: .Fixed(TAB_H) }) { mut _v => }
+                v.col("panel", ui.Box { h: .Fixed(TIP_H), style: over }) { mut v => paint_tip(mut v, tip, w, th) }
+            }
+        }
+    }
     if menu != .Closed {
         let items = menu_items(menu)
         let at = menu_place(s, items)
-        let tall = menu_height(items)
+        let tall = menu_view_h(s, items)
+        let scrolled = s.menu_scroll
         v.row("menu", ui.Box { h: .Fixed(at[1u64] + tall) }) { mut v =>
             v.col("gap", ui.Box { w: .Fixed(at[0u64]) }) { mut _v => }
             v.col("drop", ui.Box { w: .Fixed(MENU_W), h: .Fill }) { mut v =>
@@ -441,13 +481,14 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
         v.on_input(|move ev| {
             let x = ev.x
             let y = ev.y
-            let k = entry_under(menu, mut_x, mut_y, x, y)
+            let inside = y >= mut_y && y < mut_y + tall
+            let k = if inside { entry_under(menu, mut_x, mut_y - scrolled, x, y) } else { NONE }
             let t = if y < TAB_H && menu is .Bar(_) { title_at(titles_left, x) } else { NONE }
             match ev.kind {
                 .Down { .. } => {
                     if k < count { .Send(.MenuPick(k)) }
                     else if t != NONE && !(menu is .Bar(o) && o == t) { .Send(.ShowMenu(.Bar(t))) }
-                    else if x >= mut_x && x < mut_x + MENU_W && y >= mut_y && y < mut_y + menu_height(menu_items(menu)) { .Take }
+                    else if x >= mut_x && x < mut_x + MENU_W && inside { .Take }
                     else { .Send(.ShowMenu(.Closed)) }
                 }
                 .Move => {
@@ -456,7 +497,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                     else if k != menu_hot { .Send(.MenuHot(k)) }
                     else { .Take }
                 }
-                .Wheel { .. } => .Take
+                .Wheel { dy, precise, .. } => .Send(.MenuScroll(wheel(dy, precise, scroll_speed)))
                 .Key { key, .. } => .Send(.Key(key, ev.mods))
                 .Text { .. } => .Take
                 _ => .Pass

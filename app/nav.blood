@@ -146,7 +146,11 @@ fn find_defs_in_text(path: str, text: str, name: str, mut out: Vec<Found>) {
 
 /// F12: Jump to definition of the symbol under the cursor (LSP when ready, else current file/tabs/workspace).
 fn goto_definition(mut s: State) needs { std.sys.Fs, std.sys.Clock } {
-    if lsp_request_def(mut s) { return }
+    if !lsp_request_def(mut s) { find_definition(mut s) }
+}
+
+/// The definition of the name at the caret, found by looking for it.
+fn find_definition(mut s: State) needs { std.sys.Fs, std.sys.Clock } {
     let i = s.cur
     let name = word_at(s.docs[i], s.docs[i].caret)
     if name.len() == 0u64 { s.note = copy_str("no symbol under cursor"); return }
@@ -209,16 +213,20 @@ fn goto_definition(mut s: State) needs { std.sys.Fs, std.sys.Clock } {
             open_path(mut s, target_path)
             jump(mut s, target_line)
         }
-        s.note = "definition of ${name}"
+        s.note = "Found by name in ${base_name(target_path)}"
         return
     }
-    // Multiple definitions: open the search results picker so user can choose.
+    list_found(mut s, move hits, name)
+}
+
+/// Several definitions of `name`: the results picker, to choose from.
+fn list_found(mut s: State, move hits: Vec<Found>, name: str) {
     s.found = move hits
     s.hits.clear()
     let j: u64 = 0
     while j < s.found.len() { s.hits.push(j); j += 1u64 }
     s.hit = 0u64
     s.mode = .Search
-    s.query = move name
+    s.query = copy_str(name)
     s.note = "${s.found.len()} definitions found"
 }

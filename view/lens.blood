@@ -168,6 +168,13 @@ fn paint_line_lens(mut v: ui.View<Msg>, s: State, n: u64, gut: f32, cw: f32, lh:
     label(mut v, text, x, y, (avail + 2u64).to_f32() * cw, lh, lens_color(th, lens.kind, lit), font)
 }
 
+/// The columns the fold counter takes after a shut header, its margin included; 0 on other lines.
+fn fold_cols(d: Doc, line: u64) -> u64 {
+    if d.folds.is_empty() { return 0u64 }
+    if fold_at_start(d, line) is .Some(f) { return digits(f.end - f.start) + 5u64 }
+    0u64
+}
+
 /// Interactive hit-box for the caret line's inline lens: [left, top, right, more_left].
 /// `more_left > 0` marks the start of the clickable `  +N` cycle badge. All 0 when none.
 fn lens_spot(s: State, cw: f32) -> [f32; 4] {
@@ -176,10 +183,11 @@ fn lens_spot(s: State, cw: f32) -> [f32; 4] {
     if !can_edit(s.docs[n]) || s.docs[n].anchor != s.docs[n].caret { return none }
     let l = line_of(s.docs[n], s.docs[n].caret)
     let end = shown_end(s.docs[n], l)
-    let end_col = column(s.docs[n].text, s.docs[n].lines[l], end, s.docs[n].tab)
+    let past = fold_cols(s.docs[n], l)
+    let end_col = column(s.docs[n].text, s.docs[n].lines[l], end, s.docs[n].tab) + past
     if end_col + LENS_GAP < s.docs[n].left { return none }
     let at = spot_of(s, end, cw)
-    let x = at[0u64] - side_w(s) + LENS_GAP.to_f32() * cw
+    let x = at[0u64] - side_w(s) + (LENS_GAP + past).to_f32() * cw
     let pane = pane_box(s, s.pane)
     let room = (std.f32.max(pane.x + pane.w - side_w(s) - x, 0.0) / cw).to_u64()
     if room < LENS_LEAST { return none }

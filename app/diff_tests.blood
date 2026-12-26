@@ -75,6 +75,62 @@ test "diff large window uses linear fallback" {
     assert rows.len() == 450u64
 }
 
+fn long_diff() -> State {
+    let a = ""
+    let b = ""
+    for i in 0..200u64 {
+        a.push("line ${i}\n")
+        if i == 40u64 || i == 41u64 || i == 90u64 { b.push("other ${i}\n") } else if i != 150u64 { b.push("line ${i}\n") }
+    }
+    let s = new_state()
+    update(mut s, .Window(1200.0, 400.0))
+    open_diff_as(mut s, "x changes", "x.txt", "Last commit", a, "Working copy", b)
+    mark_diff(mut s, s.cur, .Loose)
+    s
+}
+
+test "Next change steps through all of them, and starts over" {
+    let s = long_diff()
+    let i = s.cur
+    let lh = line_h(s)
+    assert s.docs[i].diff_side_at.len() == 3u64
+    let seen: Vec<u64> = []
+    for _ in 0..4u64 {
+        seen.push(diff_now(s.docs[i], true, s.docs[i].top, lh))
+        next_diff_hunk(mut s, false)
+    }
+    assert seen[0u64] == 0u64 && seen[1u64] == 1u64 && seen[2u64] == 2u64 && seen[3u64] == 0u64
+    next_diff_hunk(mut s, true)
+    next_diff_hunk(mut s, true)
+    assert diff_now(s.docs[i], true, s.docs[i].top, lh) == 2u64
+}
+
+test "equal lines fold away, and a narrow diff scrolls to its end" {
+    let s = long_diff()
+    let i = s.cur
+    let d = s.docs[i]
+    // Three runs in between, one before and one after, each a line until opened.
+    let folds: u64 = 0
+    for l in d.diff_side { if l % 8u64 == PART_FOLD { folds += 1u64 } }
+    assert folds == 4u64
+    assert d.diff_side[0u64] == PART_FOLD && diff_away(d, 0u64) == 37u64
+    // A changed line takes two lines in one column.
+    assert d.diff_one.len() == d.diff_side.len() + 3u64
+    let tall: f32 = 300.0
+    let rows = ((doc_max_top(s, i, 400.0, tall) + tall - DIFF_TOP) / line_h(s) + 0.5).to_u64()
+    assert rows == d.diff_one.len()
+    let was = d.diff_side.len()
+    press_diff(mut s, HIT_FOLD)
+    assert s.docs[i].diff_side.len() == was + 36u64
+}
+
+test "the lines a change covers on both sides" {
+    let s = long_diff()
+    let d = s.docs[s.cur]
+    assert diff_hunk(d, d.diff_hunks[0u64]) == GitHunk { a: 40u64, b: 42u64, oa: 40u64, ob: 42u64 }
+    assert diff_hunk(d, d.diff_hunks[2u64]) == GitHunk { a: 150u64, b: 150u64, oa: 150u64, ob: 151u64 }
+}
+
 test "git parse_packed_refs reads branches only" {
     let out: Vec<str> = []
     let text = "# pack-refs with: peeled fully-peeled\n1111111 refs/heads/main\n2222222 refs/heads/feat/diff\n3333333 refs/tags/v1.0\n^4444444\n5555555 refs/remotes/origin/main\n6666666 refs/heads/main\n"

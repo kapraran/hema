@@ -49,8 +49,8 @@ test "lsp parses hover markdown and definition location" {
     assert lsp_parse_message(def, 1u64, 2u64, 3u64, mut ev2)
     assert ev2.kind == .Definition
     assert ev2.found
-    assert ev2.line == 3u64
-    assert ev2.col == 7u64
+    assert ev2.places[0u64].line == 3u64
+    assert ev2.places[0u64].col == 7u64
 }
 
 test "lsp ignores method not found errors on non-init requests" {
@@ -62,44 +62,44 @@ test "lsp ignores method not found errors on non-init requests" {
 test "lsp sync opens once and coalesces didChange until requested" {
     let s = new_state()
     s.settings.lsp_enabled = true
-    s.lsp_status = .Ready
+    ready_server(mut s, LspCaps {})
     s.docs[0u64] = new_doc("C:/work/main.blood", "fn main() {}\n")
     lsp_sync_active(mut s, false)
     assert s.docs[0u64].lsp_open
-    assert s.lsp_out.len() == 1u64
-    assert s.lsp_out[0u64].contains("textDocument/didOpen")
+    assert s.lsp_servers[0u64].out.len() == 1u64
+    assert s.lsp_servers[0u64].out[0u64].contains("textDocument/didOpen")
 
     s.docs[0u64].lsp_ver = 1u64
     s.docs[0u64].lsp_dirty = true
     lsp_sync_active(mut s, false)
-    assert s.lsp_out.len() == 1u64
+    assert s.lsp_servers[0u64].out.len() == 1u64
     lsp_sync_active(mut s, true)
-    assert s.lsp_out.len() == 2u64
-    assert s.lsp_out[1u64].contains("textDocument/didChange")
+    assert s.lsp_servers[0u64].out.len() == 2u64
+    assert s.lsp_servers[0u64].out[1u64].contains("textDocument/didChange")
 }
 
 test "lsp requests respect advertised capabilities" {
     let s = new_state()
     s.settings.lsp_enabled = true
-    s.lsp_status = .Ready
+    ready_server(mut s, LspCaps {})
     s.docs[0u64] = new_doc("C:/work/main.blood", "fn main() {}\n")
     s.docs[0u64].lsp_open = true
-    s.lsp_caps = LspCaps {}
+    s.lsp_servers[0u64].caps = LspCaps {}
     assert !lsp_request_hover(mut s)
     assert !lsp_request_def(mut s)
-    s.lsp_caps = LspCaps { hover: true, definition: true }
+    s.lsp_servers[0u64].caps = LspCaps { hover: true, definition: true }
     assert lsp_request_hover(mut s)
     assert lsp_request_def(mut s)
-    assert s.lsp_out.len() == 2u64
-    assert s.lsp_out[0u64].contains("textDocument/hover")
-    assert s.lsp_out[1u64].contains("textDocument/definition")
+    assert s.lsp_servers[0u64].out.len() == 2u64
+    assert s.lsp_servers[0u64].out[0u64].contains("textDocument/hover")
+    assert s.lsp_servers[0u64].out[1u64].contains("textDocument/definition")
 }
 
 test "lsp hover card anchors to hovered word rather than caret" {
     let s = new_state()
     s.settings.lsp_enabled = true
-    s.lsp_status = .Ready
-    s.lsp_caps = LspCaps { hover: true }
+    ready_server(mut s, LspCaps {})
+    s.lsp_servers[0u64].caps = LspCaps { hover: true }
     s.docs[0u64] = new_doc("C:/work/main.blood", "fn alpha() {}\nfn beta() {}\n")
     s.docs[0u64].lsp_open = true
     s.docs[0u64].caret = 3u64
@@ -108,7 +108,7 @@ test "lsp hover card anchors to hovered word rather than caret" {
     let evs: Vec<LspEvent> = []
     evs.push(LspEvent { kind: .Hover, id: s.lsp_hover_req, found: true, title: copy_str("fn beta()"), body: copy_str("Second.") })
     provide { std.sys.Host } {
-        assert apply_lsp_events(mut s, evs)
+        assert apply_lsp_events(mut s, 0u64, evs)
     }
     assert s.hover.open
     assert s.hover.by_pointer
@@ -130,32 +130,24 @@ test "lsp uses full workspace paths for relative doc URIs and matching" {
     let s = new_state()
     s.root = copy_str("C:/work/proj")
     s.settings.lsp_enabled = true
-    s.lsp_status = .Ready
+    ready_server(mut s, LspCaps {})
     s.docs[0u64] = new_doc("app/main.blood", "let mark = \"• — α\"\n")
     lsp_sync_active(mut s, false)
     assert s.docs[0u64].lsp_open
-    assert s.lsp_out.len() == 1u64
-    assert s.lsp_out[0u64].contains("file:///c:/work/proj/app/main.blood")
+    assert s.lsp_servers[0u64].out.len() == 1u64
+    assert s.lsp_servers[0u64].out[0u64].contains("file:///c:/work/proj/app/main.blood")
     assert lsp_doc_by_uri(s, "file:///C:/work/proj/app/main.blood") == 0u64
 }
 
-test "status bar lsp badge reflects server state for blood files only" {
+test "a server menu says how the server is doing" {
     let s = new_state()
-    s.docs[0u64] = new_doc("main.blood", "fn main() {}\n")
-    assert lsp_badge_label(s) == ""
-    s.settings.lsp_enabled = true
-    assert lsp_badge_label(s) == ""
-    s.lsp_status = .Starting
-    assert lsp_badge_label(s) == "LSP…"
-    s.lsp_status = .Ready
-    assert lsp_badge_label(s) == "LSP"
-    s.lsp_server_name = copy_str("blood")
-    assert lsp_badge_label(s) == "blood"
-    s.lsp_server_name = copy_str("")
-    s.lsp_status = .Failed
-    assert lsp_badge_label(s) == "LSP failed"
-    s.docs[0u64] = new_doc("notes.md", "# hi\n")
-    assert lsp_badge_label(s) == ""
+    ready_server(mut s, LspCaps {})
+    assert lsp_state_text(s, 0u64) == "blood lsp is running"
+    s.lsp_servers[0u64].status = .Starting
+    lsp_press(mut s, 0u64)
+    assert lsp_state_text(s, 0u64) == "blood lsp was stopped"
+    lsp_press(mut s, 0u64)
+    assert s.lsp_servers[0u64].status == .Starting && s.lsp_servers[0u64].out.len() == 1u64
 }
 
 test "lsp parses completion response and marked string hover array" {
@@ -181,19 +173,19 @@ test "lsp parses completion response and marked string hover array" {
 test "lsp notifies save and close and handles multiline diagnostics" {
     let s = new_state()
     s.settings.lsp_enabled = true
-    s.lsp_status = .Ready
+    ready_server(mut s, LspCaps {})
     s.docs[0u64] = new_doc("C:/work/main.blood", "line one\nline two\nline three\n")
     s.docs[0u64].lsp_open = true
     s.docs[0u64].lsp_dirty = true
     lsp_notify_save(mut s, 0u64)
-    assert s.lsp_out.len() == 2u64
-    assert s.lsp_out[0u64].contains("textDocument/didChange")
-    assert s.lsp_out[1u64].contains("textDocument/didSave")
+    assert s.lsp_servers[0u64].out.len() == 2u64
+    assert s.lsp_servers[0u64].out[0u64].contains("textDocument/didChange")
+    assert s.lsp_servers[0u64].out[1u64].contains("textDocument/didSave")
 
     lsp_notify_close(mut s, 0u64)
     assert !s.docs[0u64].lsp_open
-    assert s.lsp_out.len() == 3u64
-    assert s.lsp_out[2u64].contains("textDocument/didClose")
+    assert s.lsp_servers[0u64].out.len() == 3u64
+    assert s.lsp_servers[0u64].out[2u64].contains("textDocument/didClose")
 
     let d = new_doc("C:/work/main.blood", "line one\nline two\n")
     let raw: Vec<LspRawDiag> = [LspRawDiag { line: 0u64, end_line: 1u64, start16: 2u64, end16: 1u64, sev: .Error, msg: "multi" }]
@@ -208,7 +200,7 @@ test "lsp ignores stale diagnostic versions and resolves configured servers" {
     let s = new_state()
     s.root = copy_str("C:/work/proj")
     s.settings.lsp_enabled = true
-    s.lsp_status = .Ready
+    ready_server(mut s, LspCaps {})
     s.docs[0u64] = new_doc("main.blood", "fn main() {}\n")
     s.docs[0u64].lsp_ver = 5u64
     let stale: Vec<LspEvent> = [LspEvent {
@@ -218,7 +210,7 @@ test "lsp ignores stale diagnostic versions and resolves configured servers" {
         diags: [LspRawDiag { line: 0u64, start16: 0u64, end16: 2u64, sev: .Error, msg: "old" }]
     }]
     provide { std.sys.Host } {
-        let _ = apply_lsp_events(mut s, stale)
+        let _ = apply_lsp_events(mut s, 0u64, stale)
     }
     assert s.docs[0u64].lsp_diags.is_empty()
 
@@ -239,5 +231,10 @@ test "status bar splits error and warning counts" {
     insert_diag_sorted(mut spans, mut msgs, DiagSpan { line: 0u64, start: 0u64, end: 1u64, sev: .Error }, DiagText { msg: "e1" })
     insert_diag_sorted(mut spans, mut msgs, DiagSpan { line: 1u64, start: 0u64, end: 1u64, sev: .Warning }, DiagText { msg: "w1" })
     set_doc_diags(mut d, move spans, move msgs)
-    assert problem_count(d) == "1E 1W"
+    assert problem_count(d) == "1 error, 1 warning"
+}
+
+/// A Blood server that is up, with `caps`.
+fn ready_server(mut s: State, caps: LspCaps) {
+    s.lsp_servers.push(LspServer { id: 1u64, line: "blood lsp", status: .Ready, caps })
 }

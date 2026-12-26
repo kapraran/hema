@@ -215,6 +215,8 @@ fn invitation(s: State) -> str {
             .GitHistory => "History"
             .Stash => "Stashes"
             .StashAction => "Stash"
+            .CommitWay => "Commit"
+            .Problem => "Filter problems"
         }
         .Input => ""
         .Find => "Find"
@@ -253,14 +255,14 @@ fn verdict(s: State) -> str {
         let clamped = std.num.min(std.num.max(want, 1u64), total)
         return "Line ${clamped} of ${total}"
     }
-    if s.query.len() == 0u64 { return copy_str("") }
-    if s.mode == .Find {
+    if (if s.mode == .ReplaceWith { s.needle.len() } else { s.query.len() }) == 0u64 { return copy_str("") }
+    if in_corner(s.mode) {
         if s.matches == 0u64 { copy_str("No matches") }
         else if s.match_at == 0u64 && s.matches < COUNT_MAX { "${s.matches} match${if s.matches == 1u64 { "" } else { "es" }}" }
         else if s.matches >= COUNT_MAX { if s.match_at > 0u64 { "${s.match_at} of ${COUNT_MAX}+" } else { "${COUNT_MAX}+ matches" } }
         else { "${s.match_at} of ${s.matches}" }
     } else if s.mode == .Search && s.hits.is_empty() { copy_str("Enter to search") }
-    else if lists(s.mode) && s.hits.is_empty() { copy_str("No matches") }
+    else if lists(s.mode) && (s.hits.is_empty() || (s.mode == .Goto && s.hits[0u64] == HIT_CREATE)) { copy_str("No matches") }
     else if lists(s.mode) && s.mode != .Help && s.hits.len() > 0u64 {
         let n = s.hits.len()
         if n >= PAL_MAX && s.mode != .Command && s.mode != .Symbol { "${n}+" }
@@ -274,16 +276,63 @@ fn paint_find_flags(mut v: ui.View<Msg>, s: State, wide: f32) -> f32 {
     let count = flag_count(s.mode)
     if count == 0u64 { return wide - 18.0 }
     let th = theme(s.theme)
-    let from = wide - FLAG_END - count.to_f32() * FLAG_W
+    let slots = box_slots(s.mode)
+    let from = wide - FLAG_END - slots.to_f32() * FLAG_W
     let names = ["Aa", "W", ".*", "sel"]
     let set = [s.find_case, s.find_word, s.find_regex, s.find_in_sel]
-    for k in 0..count {
+    let steps = [GLYPH_UP, GLYPH_DOWN, GLYPH_CLOSE]
+    for k in 0..slots {
         let x = from + k.to_f32() * FLAG_W
         let hover = s.zone == .Flag(k)
-        if set[k] || hover { round_fill(mut v, x + 1.0, PAL_BOX / 2.0 - 11.0, FLAG_W - 2.0, 22.0, 5.0, ink(if set[k] { marked(th) } else { picked(th) })) }
-        label_mid(mut v, names[k], x, 0.0, FLAG_W, PAL_BOX, ink(if set[k] || hover { th.fg } else { dimmed(th) }), sans())
+        let on = k < count && set[k]
+        if on || hover { round_fill(mut v, x + 1.0, PAL_BOX / 2.0 - 11.0, FLAG_W - 2.0, 22.0, 5.0, ink(if on { marked(th) } else { picked(th) })) }
+        let fg = ink(if on || hover { th.fg } else { dimmed(th) })
+        if k < count { label_mid(mut v, names[k], x, 0.0, FLAG_W, PAL_BOX, fg, sans()) }
+        else { label_mid(mut v, steps[k - count], x, 0.0, FLAG_W, PAL_BOX, fg, glyph(9.0)) }
     }
     from - 10.0
+}
+
+/// One field of the box from `x`, `room` wide, in a row `tall` high from `top`; `live` has the caret.
+fn paint_field(mut v: ui.View<Msg>, s: State, text: str, hint: str, x: f32, top: f32, room: f32, tall: f32, live: bool) {
+    let th = theme(s.theme)
+    let big = ui.Font.sized(14.0, ui.FACE_REGULAR)
+    let mid = top + tall / 2.0
+    if text.len() == 0u64 { label(mut v, hint, x + 2.0, top, room, tall, ink(faint(th)), big) }
+    if live {
+        let r = field_range(s)
+        // Text the box came with is shown selected: typing replaces it.
+        let from = if s.seeded { 0u64 } else { r[0u64] }
+        let to = if s.seeded { text.len() } else { r[1u64] }
+        if from < to {
+            let a = std.f32.min(v.measure_text(text[0u64..from], big), room)
+            let b = std.f32.min(v.measure_text(text[0u64..to], big), room)
+            round_fill(mut v, x + a - 1.0, mid - 10.0, b - a + 2.0, 20.0, 3.0, ink(th.sel))
+        }
+    }
+    label(mut v, text, x, top, room, tall, ink(th.fg), big)
+    if live {
+        let at = std.f32.min(v.measure_text(text[0u64..field_caret(s)], big), room)
+        fill(mut v, x + at, mid - 9.0, 2.0, 18.0, ink(th.accent))
+    }
+}
+
+/// The find box's second row: what each match becomes, and the two ways to do it.
+fn paint_replace_row(mut v: ui.View<Msg>, s: State, x: f32, wide: f32) {
+    let th = theme(s.theme)
+    let live = s.mode == .ReplaceWith
+    let text = copy_str(if live { s.query } else { s.needle })
+    let end = wide - FLAG_END
+    fill(mut v, 12.0, PAL_BOX - 1.0, wide - 24.0, 1.0, ink(edge(th)))
+    paint_field(mut v, s, text, "Replace with", x, PAL_BOX, end - ALL_W - REPLACE_W - x - 8.0, REPLACE_ROW, live)
+    let names = ["Replace", "All"]
+    let lefts = [end - ALL_W - REPLACE_W, end - ALL_W]
+    let widths = [REPLACE_W, ALL_W]
+    for k in 0..2u64 {
+        let hover = s.zone == .Flag(BOX_REPLACE + k)
+        round_fill(mut v, lefts[k] + 2.0, PAL_BOX + REPLACE_ROW / 2.0 - 12.0, widths[k] - 4.0, 24.0, 6.0, ink(if hover { picked(th) } else { raised(th) }))
+        label_mid(mut v, names[k], lefts[k], PAL_BOX, widths[k], REPLACE_ROW, ink(th.fg), sans())
+    }
 }
 
 fn paint_prompt(mut v: ui.View<Msg>, s: State) {
@@ -322,7 +371,7 @@ fn paint_prompt(mut v: ui.View<Msg>, s: State) {
     // The folder, or the text being replaced, stays in sight ahead of what is typed.
     let lead = if s.mode == .Browse { browse_label(s) }
         else if s.mode == .Input { input_lead(s) }
-        else if s.mode == .ReplaceWith || s.mode == .SearchReplaceWith || s.mode == .ConfirmReplace { "${short(s.needle)}  →  " }
+        else if s.mode == .SearchReplaceWith || s.mode == .ConfirmReplace { "${short(s.needle)}  →  " }
         else { copy_str("") }
     if lead.len() > 0u64 {
         let lead_max = std.f32.max(wide * 0.48, 80.0)
@@ -335,12 +384,10 @@ fn paint_prompt(mut v: ui.View<Msg>, s: State) {
     let word_x = paint_find_flags(mut v, s, wide) - word_w
     let room = std.f32.max(word_x - x - 14.0, 20.0)
     label(mut v, word, word_x, 0.0, word_w + 8.0, PAL_BOX, ink(dimmed(th)), sans())
-    if s.query.len() == 0u64 { label(mut v, invitation(s), x + 2.0, 0.0, room, PAL_BOX, ink(faint(th)), big) }
-    let typed_w = std.f32.min(v.measure_text(s.query, big), room)
-    // Text the box came with is shown selected: typing replaces it.
-    if s.seeded { round_fill(mut v, x - 2.0, PAL_BOX / 2.0 - 10.0, typed_w + 4.0, 20.0, 3.0, ink(th.sel)) }
-    label(mut v, s.query, x, 0.0, room, PAL_BOX, ink(th.fg), big)
-    fill(mut v, x + typed_w + 1.0, PAL_BOX / 2.0 - 9.0, 2.0, 18.0, ink(th.accent))
+    let top_text = copy_str(if s.mode == .ReplaceWith { s.needle } else { s.query })
+    let hint = if s.mode == .ReplaceWith { copy_str("Text to replace") } else { invitation(s) }
+    paint_field(mut v, s, top_text, hint, x, 0.0, room, PAL_BOX, s.mode != .ReplaceWith)
+    if replace_box(s.mode) { paint_replace_row(mut v, s, x, wide) }
     if rows > 0u64 { fill(mut v, 0.0, PAL_BOX, wide, 1.0, ink(edge(th))) }
     if s.hits.len() > rows && rows > 0u64 {
         let room_y = rows.to_f32() * PAL_ROW
@@ -405,7 +452,11 @@ fn paint_prompt(mut v: ui.View<Msg>, s: State) {
                 paint_choice_at(mut v, s, s.found[hit].label, ROW_X, y, wide - ROW_X - 18.0, fp.len())
             }
             _ => {
-                if hit >= OPEN_TAB_FLAG {
+                if hit == HIT_CREATE || hit == HIT_SEARCH {
+                    let name = goto_name(s.query)
+                    let text = if hit == HIT_CREATE { "Create ${name}" } else { "Find “${name}” in files" }
+                    label(mut v, text, ROW_X, y, wide - ROW_X - 18.0, PAL_ROW, ink(th.fg), sans())
+                } else if hit >= OPEN_TAB_FLAG {
                     let di = hit - OPEN_TAB_FLAG
                     let fp = if di < s.docs.len() { s.docs[di].path } else { "" }
                     paint_file_icon(mut v, fp, ROW_PAD - 1.0, y, th)

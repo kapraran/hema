@@ -1,10 +1,10 @@
 namespace hema
 
-// Virtualized O(visible) diff viewer: side-by-side when wide, unified when narrow.
-// Draws only rows strictly below the pinned header so scrolled lines never overlap it,
-// and syntax-highlights visible rows using the document's detected `Lang`.
+// The diff viewer: both sides beside each other when wide, in one column when narrow.
+// Draws only the lines in view (`diff_lay` has worked out which there are), and highlights them in
+// the document's own language.
 
-const DIFF_TOP: f32 = 28.0
+const DIFF_TOP: f32 = 36.0
 const DIFF_SIDE_MIN: f32 = 560.0
 
 /// Paint `[a, b)` syntax-highlighted and clipped to `[left, limit)` with tab expansion.
@@ -69,19 +69,18 @@ fn paint_diff_view(mut v: ui.View<Msg>, s: State, n: u64, top: f32, view_left: u
     let th = theme(s.theme)
     let d = s.docs[n]
     let lh = line_h(s)
-    let total = d.diff_rows.len()
-    let side_by_side = wide >= DIFF_SIDE_MIN
+    let beside = diff_beside(wide)
     let lang = if d.lang != .Plain { d.lang } else if d.diff_path.len() > 0u64 { Lang.from_name(d.diff_path) } else { Lang.Plain }
 
     let add_bg = ink(mix(th.bg, th.added, 28u32))
     let del_bg = ink(mix(th.bg, th.removed, 28u32))
+    let none_bg = ink(mix(th.bg, th.fg, 6u32))
     let add_hi = ink(mix(th.bg, th.added, 58u32))
     let del_hi = ink(mix(th.bg, th.removed, 58u32))
     let add_fg = ink(th.added)
     let del_fg = ink(th.removed)
     let fg_ink = ink(th.fg)
     let num_ink = ink(faint(th))
-    let dim_ink = ink(dimmed(th))
     let mono = ui.Font.sized(s.size, ui.FACE_MONO)
     let tab = if d.tab == 0u64 { 4u64 } else { d.tab }
 
@@ -96,148 +95,112 @@ fn paint_diff_view(mut v: ui.View<Msg>, s: State, n: u64, top: f32, view_left: u
         raw.reserve(64u64)
     }
 
-    if side_by_side {
-        let half = std.f32.floor((wide - 1.0) / 2.0)
-        let num_w = std.f32.round(std.f32.max((digits(total) + 2u64).to_f32() * cw + 12.0, 42.0))
-        let gut_w = num_w + 14.0
-        let text_w = std.f32.max(half - gut_w - 8.0, 20.0)
-        let cols = (text_w / cw).to_u64()
-        let limit = view_left + cols
-        let rx = half + 1.0
+    // Where the two sides start. In one column both are the same.
+    let half = std.f32.floor((wide - 1.0) / 2.0)
+    let rx = if beside { half + 1.0 } else { 0.0 }
+    let room = if beside { half } else { wide }
+    let num_w = std.f32.round(std.f32.max((digits(d.diff_rows.len()) + 2u64).to_f32() * cw + 12.0, 42.0))
+    let gut_w = num_w + 14.0
+    let limit = view_left + (std.f32.max(room - gut_w - 8.0, 20.0) / cw).to_u64()
+    let hot = if s.zone is .Diff(p, w) && pane_doc(s, p) == n { w } else { NONE }
 
-        // Center divider spans full viewport height.
-        fill(mut v, half, DIFF_TOP, 1.0, std.f32.max(h - DIFF_TOP, 0.0), ink(seam(th)))
+    if beside && !d.diff_side.is_empty() { fill(mut v, half, DIFF_TOP, 1.0, std.f32.max(h - DIFF_TOP, 0.0), ink(seam(th))) }
+    let first = diff_first(top, lh)
+    let last = std.num.min(first + rows_in(s, h) + 1u64, diff_len(d, beside))
+    let y = DIFF_TOP
+    for l in first..last {
+        let at = diff_line(d, beside, l)
+        let r = at / 8u64
+        let part = at % 8u64
+        if part == PART_FOLD {
+            let on = hot == r * 8u64 + HIT_FOLD
+            fill(mut v, 0.0, y, wide, lh, ink(if on { raised(th) } else { hovered(th) }))
+            label(mut v, "Show ${diff_away(d, r)} unchanged lines", gut_w, y, wide - gut_w, lh, ink(if on { th.fg } else { dimmed(th) }), sans())
+            // Whatever a string or comment did in between is not known.
+            st_l = LexState.start(lang)
+            st_r = LexState.start(lang)
+            y += lh
+            continue
+        }
+        if part == PART_ACT { fill(mut v, 0.0, y, wide, lh, ink(th.bg)); y += lh; continue }
+        let row = d.diff_rows[r]
+        let k = row.kind
+        let show_l = row.la > 0u64 && part != PART_NEW && (beside || k != DIFF_EQ)
+        let show_r = row.lb > 0u64 && part != PART_OLD
+        let old = k == DIFF_DEL || k == DIFF_CHG
+        let new = k == DIFF_ADD || k == DIFF_CHG
+        if beside {
+            if old { fill(mut v, 0.0, y, half, lh, del_bg) } else if k == DIFF_ADD { fill(mut v, 0.0, y, half, lh, none_bg) }
+            if new { fill(mut v, rx, y, wide - rx, lh, add_bg) } else if k == DIFF_DEL { fill(mut v, rx, y, wide - rx, lh, none_bg) }
+        } else if old && show_l { fill(mut v, 0.0, y, wide, lh, del_bg) }
+        else if new && show_r { fill(mut v, 0.0, y, wide, lh, add_bg) }
 
-        if total > 0u64 {
-            let first = (std.f32.max(top, 0.0) / lh).to_u64()
-            let count = rows_in(s, h) + 3u64
-            let last = std.num.min(first + count, total)
-            let y = DIFF_TOP + first.to_f32() * lh - top
-            let r = first
-            while r < last {
-                // Only draw rows strictly below the pinned header (prevents text bleed over Before/After).
-                if y >= DIFF_TOP && y < h {
-                    let row = d.diff_rows[r]
-                    let k = row.kind
-                    // Row backgrounds.
-                    if k == DIFF_DEL || k == DIFF_CHG {
-                        fill(mut v, 0.0, y, half, lh, del_bg)
-                    } else if k == DIFF_ADD {
-                        fill(mut v, 0.0, y, half, lh, ink(mix(th.bg, th.fg, 6u32)))
-                    }
-                    if k == DIFF_ADD || k == DIFF_CHG {
-                        fill(mut v, rx, y, wide - rx, lh, add_bg)
-                    } else if k == DIFF_DEL {
-                        fill(mut v, rx, y, wide - rx, lh, ink(mix(th.bg, th.fg, 6u32)))
-                    }
-
-                    // Inline character-level highlight on paired modifications.
-                    if k == DIFF_CHG {
-                        let sp = inline_diff_span(d.diff_left, row.a0, row.a1, d.diff_right, row.b0, row.b1)
-                        if sp[1u64] > sp[0u64] {
-                            let c0 = column(d.diff_left, row.a0, sp[0u64], tab)
-                            let c1 = column_from(d.diff_left, sp[0u64], sp[1u64], c0, tab)
-                            paint_diff_span_bg(mut v, gut_w, cw, lh, view_left, limit, c0, c1, y, del_hi)
-                        }
-                        if sp[3u64] > sp[2u64] {
-                            let c0 = column(d.diff_right, row.b0, sp[2u64], tab)
-                            let c1 = column_from(d.diff_right, sp[2u64], sp[3u64], c0, tab)
-                            paint_diff_span_bg(mut v, rx + gut_w, cw, lh, view_left, limit, c0, c1, y, add_hi)
-                        }
-                    }
-
-                    // Left side line number, sign, and syntax-highlighted text.
-                    if row.la > 0u64 {
-                        let nw = digits(row.la).to_f32() * cw
-                        let lc = if k == DIFF_DEL || k == DIFF_CHG { del_fg } else { num_ink }
-                        let _ = v.paint_text("${row.la}", ui.PaintText { at: ui.Rect.new(num_w - nw - 6.0, y + 1.0, nw + 8.0, lh), color: lc, font: mono })
-                        if k == DIFF_DEL || k == DIFF_CHG {
-                            let _ = v.paint_text("-", ui.PaintText { at: ui.Rect.new(num_w + 1.0, y + 1.0, 12.0, lh), color: del_fg, font: mono })
-                        }
-                        paint_diff_line(mut v, th, lang, mut st_l, d.diff_left, left_bytes, tab, cw, gut_w, lh, view_left, limit, row.a0, row.a1, y + 1.0, fg_ink, mono, mut out, mut raw)
-                    }
-
-                    // Right side line number, sign, and syntax-highlighted text.
-                    if row.lb > 0u64 {
-                        let nw = digits(row.lb).to_f32() * cw
-                        let rc = if k == DIFF_ADD || k == DIFF_CHG { add_fg } else { num_ink }
-                        let _ = v.paint_text("${row.lb}", ui.PaintText { at: ui.Rect.new(rx + num_w - nw - 6.0, y + 1.0, nw + 8.0, lh), color: rc, font: mono })
-                        if k == DIFF_ADD || k == DIFF_CHG {
-                            let _ = v.paint_text("+", ui.PaintText { at: ui.Rect.new(rx + num_w + 1.0, y + 1.0, 12.0, lh), color: add_fg, font: mono })
-                        }
-                        paint_diff_line(mut v, th, lang, mut st_r, d.diff_right, right_bytes, tab, cw, rx + gut_w, lh, view_left, limit, row.b0, row.b1, y + 1.0, fg_ink, mono, mut out, mut raw)
-                    }
-                }
-                y += lh
-                r += 1u64
+        // What changed within the line.
+        if k == DIFF_CHG {
+            let sp = inline_diff_span(d.diff_left, row.a0, row.a1, d.diff_right, row.b0, row.b1)
+            if show_l && sp[1u64] > sp[0u64] {
+                let c0 = column(d.diff_left, row.a0, sp[0u64], tab)
+                paint_diff_span_bg(mut v, gut_w, cw, lh, view_left, limit, c0, column_from(d.diff_left, sp[0u64], sp[1u64], c0, tab), y, del_hi)
+            }
+            if show_r && sp[3u64] > sp[2u64] {
+                let c0 = column(d.diff_right, row.b0, sp[2u64], tab)
+                paint_diff_span_bg(mut v, rx + gut_w, cw, lh, view_left, limit, c0, column_from(d.diff_right, sp[2u64], sp[3u64], c0, tab), y, add_hi)
             }
         }
+        if show_l {
+            let nw = digits(row.la).to_f32() * cw
+            let _ = v.paint_text("${row.la}", ui.PaintText { at: ui.Rect.new(num_w - nw - 6.0, y + 1.0, nw + 8.0, lh), color: if old { del_fg } else { num_ink }, font: mono })
+            if old { let _ = v.paint_text("-", ui.PaintText { at: ui.Rect.new(num_w + 1.0, y + 1.0, 12.0, lh), color: del_fg, font: mono }) }
+            paint_diff_line(mut v, th, lang, mut st_l, d.diff_left, left_bytes, tab, cw, gut_w, lh, view_left, limit, row.a0, row.a1, y + 1.0, fg_ink, mono, mut out, mut raw)
+        }
+        if show_r {
+            let nw = digits(row.lb).to_f32() * cw
+            let _ = v.paint_text("${row.lb}", ui.PaintText { at: ui.Rect.new(rx + num_w - nw - 6.0, y + 1.0, nw + 8.0, lh), color: if new { add_fg } else { num_ink }, font: mono })
+            if new { let _ = v.paint_text("+", ui.PaintText { at: ui.Rect.new(rx + num_w + 1.0, y + 1.0, 12.0, lh), color: add_fg, font: mono }) }
+            paint_diff_line(mut v, th, lang, mut st_r, d.diff_right, right_bytes, tab, cw, rx + gut_w, lh, view_left, limit, row.b0, row.b1, y + 1.0, fg_ink, mono, mut out, mut raw)
+        }
+        y += lh
+    }
+    if d.diff_hunks.is_empty() {
+        label_mid(mut v, "These are the same.", 0.0, DIFF_TOP, wide, std.f32.min(h - DIFF_TOP, 120.0), ink(dimmed(th)), sans())
+    }
 
-        // Pinned header bar.
-        fill(mut v, 0.0, 0.0, wide, DIFF_TOP, ink(th.side))
-        fill(mut v, half, 0.0, 1.0, DIFF_TOP, ink(seam(th)))
-        fill(mut v, 0.0, DIFF_TOP - 1.0, wide, 1.0, ink(edge(th)))
-        label(mut v, d.diff_name_a, 14.0, 0.0, std.f32.max(half - 90.0, 40.0), DIFF_TOP, dim_ink, sans())
-        if d.diff_removed > 0u64 {
-            label_end(mut v, "−${d.diff_removed}", half - 76.0, 0.0, 64.0, DIFF_TOP, del_fg, sans())
-        }
-        label(mut v, d.diff_name_b, rx + 14.0, 0.0, std.f32.max(wide - rx - 100.0, 40.0), DIFF_TOP, dim_ink, sans())
-        let stats = if d_is_equal(d) { copy_str("identical") } else { "+${d.diff_added}" }
-        label_end(mut v, stats, wide - 88.0, 0.0, 72.0, DIFF_TOP, if d_is_equal(d) { dim_ink } else { add_fg }, sans())
-    } else {
-        // Compact unified fallback for narrow panes: shows BOTH `-` and `+` lines for modified rows.
-        let num_w = std.f32.round(std.f32.max((digits(total) + 2u64).to_f32() * cw + 12.0, 42.0))
-        let gut_w = num_w + 16.0
-        let cols = (std.f32.max(wide - gut_w - 8.0, 20.0) / cw).to_u64()
-        let limit = view_left + cols
-        if total > 0u64 {
-            let first = (std.f32.max(top, 0.0) / lh).to_u64()
-            let last = std.num.min(first + rows_in(s, h) + 3u64, total)
-            let y = DIFF_TOP + first.to_f32() * lh - top
-            let r = first
-            while r < last && y < h {
-                let row = d.diff_rows[r]
-                let k = row.kind
-                if k == DIFF_CHG {
-                    if y >= DIFF_TOP {
-                        fill(mut v, 0.0, y, wide, lh, del_bg)
-                        let nw = digits(row.la).to_f32() * cw
-                        let _ = v.paint_text("${row.la}", ui.PaintText { at: ui.Rect.new(num_w - nw - 6.0, y + 1.0, nw + 8.0, lh), color: del_fg, font: mono })
-                        let _ = v.paint_text("-", ui.PaintText { at: ui.Rect.new(num_w + 1.0, y + 1.0, 12.0, lh), color: del_fg, font: mono })
-                        paint_diff_line(mut v, th, lang, mut st_l, d.diff_left, left_bytes, tab, cw, gut_w, lh, view_left, limit, row.a0, row.a1, y + 1.0, fg_ink, mono, mut out, mut raw)
-                    }
-                    y += lh
-                    if y >= DIFF_TOP && y < h {
-                        fill(mut v, 0.0, y, wide, lh, add_bg)
-                        let nw = digits(row.lb).to_f32() * cw
-                        let _ = v.paint_text("${row.lb}", ui.PaintText { at: ui.Rect.new(num_w - nw - 6.0, y + 1.0, nw + 8.0, lh), color: add_fg, font: mono })
-                        let _ = v.paint_text("+", ui.PaintText { at: ui.Rect.new(num_w + 1.0, y + 1.0, 12.0, lh), color: add_fg, font: mono })
-                        paint_diff_line(mut v, th, lang, mut st_r, d.diff_right, right_bytes, tab, cw, gut_w, lh, view_left, limit, row.b0, row.b1, y + 1.0, fg_ink, mono, mut out, mut raw)
-                    }
-                } else if y >= DIFF_TOP {
-                    if k == DIFF_DEL {
-                        fill(mut v, 0.0, y, wide, lh, del_bg)
-                        let _ = v.paint_text("-", ui.PaintText { at: ui.Rect.new(num_w + 1.0, y + 1.0, 12.0, lh), color: del_fg, font: mono })
-                        paint_diff_line(mut v, th, lang, mut st_l, d.diff_left, left_bytes, tab, cw, gut_w, lh, view_left, limit, row.a0, row.a1, y + 1.0, fg_ink, mono, mut out, mut raw)
-                    } else if k == DIFF_ADD {
-                        fill(mut v, 0.0, y, wide, lh, add_bg)
-                        let _ = v.paint_text("+", ui.PaintText { at: ui.Rect.new(num_w + 1.0, y + 1.0, 12.0, lh), color: add_fg, font: mono })
-                        paint_diff_line(mut v, th, lang, mut st_r, d.diff_right, right_bytes, tab, cw, gut_w, lh, view_left, limit, row.b0, row.b1, y + 1.0, fg_ink, mono, mut out, mut raw)
-                    } else {
-                        paint_diff_line(mut v, th, lang, mut st_r, d.diff_right, right_bytes, tab, cw, gut_w, lh, view_left, limit, row.b0, row.b1, y + 1.0, fg_ink, mono, mut out, mut raw)
-                    }
-                    let ln = if row.lb > 0u64 { row.lb } else { row.la }
-                    let nw = digits(ln).to_f32() * cw
-                    let _ = v.paint_text("${ln}", ui.PaintText { at: ui.Rect.new(num_w - nw - 6.0, y + 1.0, nw + 8.0, lh), color: num_ink, font: mono })
-                }
-                y += lh
-                r += 1u64
-            }
-        }
-        fill(mut v, 0.0, 0.0, wide, DIFF_TOP, ink(th.side))
-        fill(mut v, 0.0, DIFF_TOP - 1.0, wide, 1.0, ink(edge(th)))
-        label(mut v, d.title, 14.0, 0.0, std.f32.max(wide - 130.0, 40.0), DIFF_TOP, dim_ink, sans())
-        let summary = if d_is_equal(d) { copy_str("identical") } else { "+${d.diff_added} −${d.diff_removed}" }
-        label_end(mut v, summary, wide - 120.0, 0.0, 104.0, DIFF_TOP, dim_ink, sans())
+    // The header: what is compared, how much changed, and where in it the view is.
+    fill(mut v, 0.0, 0.0, wide, DIFF_TOP, ink(th.side))
+    fill(mut v, 0.0, DIFF_TOP - 1.0, wide, 1.0, ink(edge(th)))
+    let spots: Vec<DiffSpot> = []
+    diff_spots(s, n, 0u64, top, wide, h, mut spots)
+    let end = wide - 12.0
+    for p in spots {
+        let what = p.what % 8u64
+        let on = hot == p.what
+        if what == HIT_FOLD { continue }
+        if on || what == HIT_STAGE { round_fill(mut v, p.x, p.y, p.w, p.h, 5.0, ink(if on { raised(th) } else { hovered(th) })) }
+        let color = ink(if on || what == HIT_STAGE { th.fg } else { soft(th) })
+        if what == HIT_PREV || what == HIT_NEXT { label_mid(mut v, if what == HIT_PREV { GLYPH_UP } else { GLYPH_DOWN }, p.x, p.y, p.w, p.h, color, glyph(10.0)) }
+        else { label_mid(mut v, diff_button(d, what), p.x, p.y, p.w, p.h, color, sans()) }
+        if p.y < DIFF_TOP - 8.0 { end = std.f32.min(end, p.x) }
+    }
+    let changes = d.diff_side_at.len()
+    if changes > 0u64 && end > 240.0 {
+        end -= 76.0
+        label_end(mut v, "${diff_now(d, beside, top, lh) + 1u64} of ${changes}", end, 0.0, 68.0, DIFF_TOP, ink(dimmed(th)), sans())
+        let less = "−${d.diff_removed}"
+        let less_w = v.measure_text(less, sans())
+        end -= less_w + 6.0
+        label(mut v, less, end, 0.0, less_w + 4.0, DIFF_TOP, del_fg, sans())
+        let more = "+${d.diff_added}"
+        let more_w = v.measure_text(more, sans())
+        end -= more_w + 8.0
+        label(mut v, more, end, 0.0, more_w + 4.0, DIFF_TOP, add_fg, sans())
+    }
+    label(mut v, "${d.diff_name_a} → ${d.diff_name_b}", 14.0, 0.0, std.f32.max(end - 22.0, 40.0), DIFF_TOP, ink(soft(th)), sans())
+}
+
+fn diff_button(d: Doc, what: u64) -> str {
+    match what {
+        HIT_FILE => "Open file"
+        HIT_STAGE => if d.diff_of == .Staged { "Unstage this change" } else { "Stage this change" }
+        _ => "Revert"
     }
 }

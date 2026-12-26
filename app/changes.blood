@@ -4,13 +4,17 @@ namespace hema
 // They share the scrolling and the place of their rows. Update, paint and hit-testing use the
 // geometry here.
 
-@derive(Copy, Eq) pub enum SideView { Files, Changes, Past }
+@derive(Copy, Eq) pub enum SideView { Files, Changes, Past, Found }
 
-/// The Changes tab from the top: the message, the button, the list. The last part stays below it.
-const COMMIT_Y: f32 = 42.0
-const COMMIT_H: f32 = 32.0
-const COMMIT_GO_Y: f32 = 82.0
-const CHANGE_HEAD: f32 = 126.0
+/// The Changes tab from the top: one box with the message and its button, then the list. What
+/// there is to send stays below it.
+const COMMIT_Y: f32 = 8.0
+const COMMIT_LINE: f32 = 18.0
+/// The strip of the box under the message, and the buttons in it.
+const COMMIT_BAR: f32 = 34.0
+const COMMIT_BTN: f32 = 26.0
+const COMMIT_GO_W: f32 = 132.0
+const COMMIT_WAYS_W: f32 = 28.0
 const CHANGE_FOOT: f32 = 44.0
 /// The end of a row that stages or unstages it.
 const CHANGE_ACT: f32 = 86.0
@@ -20,12 +24,23 @@ const PAST_ROW: f32 = 52.0
 /// Buttons of the Changes tab.
 const GIT_BOX: u64 = 0
 const GIT_GO: u64 = 1
-const GIT_PUSH: u64 = 2
-const GIT_PULL: u64 = 3
-const GIT_FETCH: u64 = 4
+const GIT_SYNC: u64 = 2
+const GIT_MORE: u64 = 3
+const GIT_WAYS: u64 = 4
+
+/// How tall the commit box is: two lines of message, growing to four.
+fn commit_box_h(s: State) -> f32 {
+    let lines: u64 = 1
+    for k in 0..s.commit_text.len() { if s.commit_text.byte(k) == 10u8 { lines += 1u64 } }
+    std.num.min(std.num.max(lines, 2u64), 4u64).to_f32() * COMMIT_LINE + 12.0 + COMMIT_BAR
+}
+
+/// Where the rows of changes start.
+fn change_head(s: State) -> f32 { COMMIT_Y + commit_box_h(s) + 12.0 }
 
 fn side_view(s: State) -> SideView {
     if s.past.vid != 0u64 && s.docs[s.cur].vid == s.past.vid { .Past }
+    else if s.hunt.shown { .Found }
     else if s.side_changes && s.branch.len() > 0u64 { .Changes }
     else { .Files }
 }
@@ -33,16 +48,17 @@ fn side_view(s: State) -> SideView {
 /// Room above the first row, which the tabs take in a repository.
 fn side_head(s: State) -> f32 {
     match side_view(s) {
-        .Files => if s.branch.len() > 0u64 { SIDE_HEAD + SIDE_TABS } else { SIDE_HEAD }
-        .Changes => CHANGE_HEAD
+        .Files => SIDE_HEAD
+        .Changes => change_head(s)
         .Past => PAST_HEAD
+        .Found => HUNT_HEAD
     }
 }
 
 fn side_row_h(s: State) -> f32 { if side_view(s) == .Past { PAST_ROW } else { SIDE_ROW } }
 
 fn side_rows(s: State) -> u64 {
-    match side_view(s) { .Files => s.tree.len(), .Changes => s.git_rows.len(), .Past => s.past.commits.len() }
+    match side_view(s) { .Files => s.tree.len(), .Changes => s.git_rows.len(), .Past => s.past.commits.len(), .Found => s.hunt.rows.len() }
 }
 
 /// How far the sidebar scrolls.
@@ -52,23 +68,22 @@ fn side_most(s: State) -> f32 {
 }
 
 fn change_most(s: State) -> f32 {
-    std.f32.max(s.git_rows.len().to_f32() * SIDE_ROW + CHANGE_HEAD + CHANGE_FOOT - body_h(s), 0.0)
+    std.f32.max(s.git_rows.len().to_f32() * SIDE_ROW + change_head(s) + CHANGE_FOOT - body_h(s), 0.0)
 }
 
 /// How far down the view on show is scrolled.
 fn side_at(s: State) -> f32 {
-    match side_view(s) { .Files => s.side_top, .Changes => s.change_top, .Past => s.past.top }
+    match side_view(s) { .Files => s.side_top, .Changes => s.change_top, .Past => s.past.top, .Found => s.hunt.top }
 }
 
 fn side_to(mut s: State, y: f32) {
     let to = std.f32.min(std.f32.max(y, 0.0), side_most(s))
-    match side_view(s) { .Files => s.side_top = to, .Changes => s.change_top = to, .Past => s.past.top = to }
+    match side_view(s) { .Files => s.side_top = to, .Changes => s.change_top = to, .Past => s.past.top = to, .Found => s.hunt.top = to }
 }
 
 /// What the pointer needs to know about the sidebar, so that moving over it reads no state.
 @derive(Copy) pub struct SideMap {
     view: SideView = .Files
-    tabs: bool = false
     wide: f32 = 0.0
     tall: f32 = 0.0
     head: f32 = 0.0
@@ -80,34 +95,37 @@ fn side_to(mut s: State, y: f32) {
 fn side_map(s: State) -> SideMap {
     let view = side_view(s)
     SideMap {
-        view, tabs: view != .Past && s.branch.len() > 0u64, wide: side_w(s), tall: body_h(s)
+        view, wide: side_w(s), tall: body_h(s)
         head: side_head(s), row_h: side_row_h(s), rows: side_rows(s), top: side_at(s)
     }
 }
 
-/// The widths of the three buttons under the changes.
-fn foot_w(wide: f32) -> f32 { std.f32.floor((wide - 32.0) / 3.0) }
-
 /// What stands at `(x, y)` of the sidebar.
 fn side_zone(m: SideMap, x: f32, y: f32) -> Zone {
-    if m.tabs && y < SIDE_HEAD + SIDE_ROW {
-        return if y < SIDE_HEAD || x < 8.0 || x >= m.wide - 8.0 { .Nowhere } else { .SideTabs(if x < m.wide / 2.0 { 0u64 } else { 1u64 }) }
-    }
     if m.view == .Changes {
         let inside = x >= 8.0 && x < m.wide - 8.0
         if y >= m.tall - CHANGE_FOOT {
-            let k = (std.f32.max(x - 8.0, 0.0) / (foot_w(m.wide) + 8.0)).to_u64()
-            return if inside && k < 3u64 && y >= m.tall - CHANGE_FOOT + 8.0 && y < m.tall - 6.0 { .Commit(GIT_PUSH + k) } else { .Nowhere }
+            let in_row = inside && y >= m.tall - CHANGE_FOOT + 8.0 && y < m.tall - 6.0
+            return if !in_row { .Nowhere } else if x >= m.wide - 8.0 - COMMIT_WAYS_W { .Commit(GIT_MORE) } else { .Commit(GIT_SYNC) }
         }
-        if inside && y >= COMMIT_Y && y < COMMIT_Y + COMMIT_H { return .Commit(GIT_BOX) }
-        if inside && y >= COMMIT_GO_Y && y < COMMIT_GO_Y + COMMIT_H { return .Commit(GIT_GO) }
+        let end = m.head - 12.0
+        if inside && y >= COMMIT_Y && y < end {
+            if y >= end - COMMIT_BAR {
+                let ways = m.wide - 14.0 - COMMIT_WAYS_W
+                if x >= ways { return .Commit(GIT_WAYS) }
+                if x >= ways - 6.0 - COMMIT_GO_W && x < ways - 6.0 { return .Commit(GIT_GO) }
+            }
+            return .Commit(GIT_BOX)
+        }
     }
+    if m.view == .Found && y >= 8.0 && y < 38.0 && x >= 8.0 && x < m.wide - 8.0 { return .HuntBox }
     if y < m.head { return .Nowhere }
     let row = ((y - m.head + m.top) / m.row_h).to_u64()
     // Below the files a click still counts as one on the sidebar.
     if m.view == .Files { return .Side(row) }
     if row >= m.rows { return .Nowhere }
     if m.view == .Past { return .Past(row) }
+    if m.view == .Found { return .Found(row) }
     if x >= m.wide - CHANGE_ACT { .ChangeAct(row) } else { .Change(row) }
 }
 
@@ -116,11 +134,13 @@ fn side_zone(m: SideMap, x: f32, y: f32) -> Zone {
 /// Show the changes in the sidebar, or the files again (`Ctrl+Shift+G`).
 fn toggle_changes(mut s: State) {
     if !has_repo(mut s) { return }
+    if s.hunt.shown { s.hunt.shown = false; s.side_changes = false }
     if s.side && s.side_changes { s.side_changes = false; s.commit_on = false } else { show_side_changes(mut s) }
 }
 
 fn show_side_changes(mut s: State) {
     if !s.side { toggle_sidebar(mut s) }
+    s.hunt.shown = false
     s.side_changes = true
     ask_git_status(mut s)
 }
@@ -142,43 +162,113 @@ fn press_commit(mut s: State, k: u64) {
         if t.len() == 0u64 { s.commit_on = true }
         commit_now(mut s, t)
     }
-    else if k == GIT_PUSH { git_do(mut s, .Push) }
-    else if k == GIT_PULL { git_do(mut s, .Pull) }
-    else if k == GIT_FETCH { git_do(mut s, .Fetch) }
+    else if k == GIT_SYNC { git_do(mut s, sync_cmd(s)) }
+    else if k == GIT_MORE { open_git_hub(mut s) }
+    else if k == GIT_WAYS { open_choice(mut s, .CommitWay) }
+}
+
+/// The one thing to do with the server now: pull what is there, else push what is not.
+fn sync_cmd(s: State) -> GitCmd {
+    if s.git.ready && !s.git.upstream { .Push }
+    else if s.git.behind > 0u64 { .Pull }
+    else if s.git.ahead > 0u64 { .Push }
+    else { .Fetch }
+}
+
+fn sync_label(s: State) -> str {
+    if s.git.ready && !s.git.upstream { copy_str("Publish branch") }
+    else if s.git.behind > 0u64 { "Pull ${s.git.behind}" }
+    else if s.git.ahead > 0u64 { "Push ${s.git.ahead}" }
+    else { copy_str("Fetch") }
 }
 
 /// Does typing go to the commit message? Not once it is out of sight.
 fn typing_commit(s: State) -> bool { s.commit_on && s.mode == .Edit && s.side && side_view(s) == .Changes }
 
-/// Text for the commit message. It is one line.
+/// Lend the text field's editing to the commit message, and give it back when called again.
+fn swap_commit(mut s: State) {
+    let text = copy_str(s.query)
+    s.query = copy_str(s.commit_text)
+    s.commit_text = move text
+    let tail = s.field_tail
+    s.field_tail = s.commit_tail
+    s.commit_tail = tail
+    let mark = s.field_mark
+    s.field_mark = s.commit_mark
+    s.commit_mark = mark
+}
+
+/// Text for the commit message, typed or pasted.
 fn type_commit(mut s: State, t: str) {
-    let end = std.bytes.find_byte2(t, 0u64, t.len(), 10u8, 13u8)
-    s.commit_text.push(t[0u64..end])
+    let clean = ""
+    for k in 0..t.len() { if t.byte(k) != 13u8 && is_cont(t.byte(k)) == false { clean.push(t[k..next_char(t, k)]) } }
+    let seeded = s.seeded
+    s.seeded = false
+    swap_commit(mut s)
+    field_insert(mut s, clean)
+    swap_commit(mut s)
+    s.seeded = seeded
+}
+
+/// Where the line with byte `at` of `t` starts and ends.
+fn text_line(t: str, at: u64) -> [u64; 2] {
+    let a = at
+    while a > 0u64 && t.byte(a - 1u64) != 10u8 { a -= 1u64 }
+    [a, std.bytes.find_byte(t, at, t.len(), 10u8)]
+}
+
+/// Home, End and the vertical arrows in a message of more than one line.
+fn commit_move(mut s: State, key: ui.KeyIn, keep: bool) {
+    let n = s.commit_text.len()
+    let at = n - std.num.min(s.commit_tail, n)
+    let line = text_line(s.commit_text, at)
+    let to = match key {
+        .Home => line[0u64]
+        .End => line[1u64]
+        .Up => if line[0u64] == 0u64 { 0u64 } else {
+            let up = text_line(s.commit_text, line[0u64] - 1u64)
+            std.num.min(up[0u64] + (at - line[0u64]), up[1u64])
+        }
+        _ => if line[1u64] >= n { n } else {
+            let down = text_line(s.commit_text, line[1u64] + 1u64)
+            std.num.min(down[0u64] + (at - line[0u64]), down[1u64])
+        }
+    }
+    while to > 0u64 && to < n && is_cont(s.commit_text.byte(to)) { to -= 1u64 }
+    s.commit_tail = n - to
+    if !keep { s.commit_mark = s.commit_tail }
 }
 
 /// A key while the message is typed. False leaves it to the rest of the app.
 fn commit_key(mut s: State, key: ui.KeyIn, mods: ui.Mods) -> bool {
-    let n = s.commit_text.len()
     match key {
         .Escape => s.commit_on = false
-        .Enter => press_commit(mut s, GIT_GO)
-        .Space => if !mods.cmd { s.commit_text.push(" ") }
-        .Backspace => {
-            let e = if mods.cmd { word_left(s.commit_text, n) } else { prev_char(s.commit_text, n) }
-            s.commit_text = copy_str(s.commit_text[0u64..e])
-        }
+        .Enter => if mods.shift { type_commit(mut s, "\n") } else { press_commit(mut s, GIT_GO) }
+        .Space => if !mods.cmd { type_commit(mut s, " ") }
+        .Home | .End | .Up | .Down => commit_move(mut s, key, mods.shift)
+        .Left | .Right | .Delete | .Backspace => commit_field(mut s, key, mods)
         .Char { ch } => {
             if !mods.cmd { return !mods.opt }
             let c = if ch >= 65u32 && ch <= 90u32 { ch + 32u32 } else { ch }
             if c == 118u32 { s.request = .Paste; return true }
             if c == 117u32 { s.commit_text = copy_str(""); return true }
-            // These would change or read the file behind it.
-            return c == 99u32 || c == 122u32 || c == 121u32 || c == 120u32 || c == 97u32 || c == 100u32 || c == 106u32 || c == 47u32
+            if c == 97u32 || c == 99u32 || c == 120u32 { commit_field(mut s, key, mods); return true }
+            // These would change the file behind it.
+            return c == 122u32 || c == 121u32 || c == 100u32 || c == 106u32 || c == 47u32
         }
         .F { .. } => return false
         _ => {}
     }
     true
+}
+
+fn commit_field(mut s: State, key: ui.KeyIn, mods: ui.Mods) {
+    let seeded = s.seeded
+    s.seeded = false
+    swap_commit(mut s)
+    let _ = field_key(mut s, key, mods)
+    swap_commit(mut s)
+    s.seeded = seeded
 }
 
 /// The file on row `k`, or nothing on a head or a stash.
@@ -238,8 +328,7 @@ fn press_act(mut s: State, k: u64) {
 /// What the button commits.
 fn commit_label(s: State) -> str {
     let n = s.git.staged.len()
-    if n == 1u64 { copy_str("Commit 1 file") }
-    else if n > 1u64 { "Commit ${n} files" }
+    if n > 0u64 { "Commit ${n} staged" }
     else if s.git.count == 0u64 { copy_str("Commit") }
     else if s.git.count == 1u64 { copy_str("Commit 1 file") }
     else { "Commit all ${s.git.count} files" }

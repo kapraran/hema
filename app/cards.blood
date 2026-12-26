@@ -4,7 +4,7 @@ namespace hema
 // the list of problems. At most one is open. Where it goes is worked out only while it is open.
 
 /// Which card is open.
-@derive(Copy, Eq) pub enum Card { Nothing, Author, Change, Name, Problems, About }
+@derive(Copy, Eq) pub enum Card { Nothing, Author, Change, Name, About }
 
 /// A change opened beside its mark. The old lines stay in `Doc.git_head_text`; this only points there.
 @derive(Copy) pub struct Peek {
@@ -14,6 +14,10 @@ namespace hema
     from: u64 = 0
     to: u64 = 0
     rows: u64 = 0
+    /// The first old line in view, and which change of the file this is.
+    top: u64 = 0
+    nth: u64 = 0
+    total: u64 = 0
 }
 
 /// Segoe MDL2 Assets, as in `view/paint`.
@@ -22,12 +26,10 @@ const GLYPH_UP: str = "\u{E70E}"
 const CARD_W: f32 = 420.0
 const CARD_PAD: f32 = 12.0
 const CARD_BTN: f32 = 28.0
-/// The change's old lines in view, and the strip of buttons under them.
+/// The change's old lines in view, the strip of buttons over them and the count under a long one.
 const PEEK_ROWS: u64 = 10
 const PEEK_BAR: f32 = 40.0
-const PROBLEM_W: f32 = 440.0
-const PROBLEM_ROW: f32 = 28.0
-const PROBLEM_ROWS: u64 = 8
+const PEEK_NOTE: f32 = 20.0
 const NAME_W: f32 = 460.0
 const DOC_LINE: f32 = 18.0
 
@@ -40,11 +42,10 @@ const DOC_LINE: f32 = 18.0
     ends: [f32; 5] = [0.0, 0.0, 0.0, 0.0, 0.0]
     count: u64 = 0
     btn_y: f32 = 0.0
-    first: u64 = 0
 }
 
 fn card_open(s: State) -> Card {
-    if s.about_open { .About } else if s.problems_open { .Problems } else if s.blame_card_open { .Author } else if s.peek.open { .Change } else if s.hover.open { .Name } else { .Nothing }
+    if s.about_open { .About } else if s.blame_card_open { .Author } else if s.peek.open { .Change } else if s.hover.open { .Name } else { .Nothing }
 }
 
 /// Put away whatever card is open.
@@ -52,7 +53,6 @@ fn close_cards(mut s: State) {
     s.about_open = false
     s.blame_card_open = false
     s.peek.open = false
-    s.problems_open = false
     hover_close(mut s)
 }
 
@@ -64,12 +64,12 @@ fn card_button(s: State, card: Card, k: u64) -> str {
             1u64 => copy_str("Line history")
             _ => "Copy hash ${s.blame_card_commit.short_sha}"
         }
+        // Staging keeps the work, so it comes first.
         .Change => match k {
-            0u64 => copy_str("Revert change")
-            1u64 => copy_str("Show all changes")
+            0u64 => copy_str("Stage")
+            1u64 => copy_str("Revert")
             2u64 => copy_str(GLYPH_UP)
-            3u64 => copy_str(GLYPH_DOWN)
-            _ => copy_str(GLYPH_CLOSE)
+            _ => copy_str(GLYPH_DOWN)
         }
         .Name => copy_str(if k == 0u64 { "Go to definition" } else { "Find uses" })
         .About => match k {
@@ -88,7 +88,7 @@ fn card_button(s: State, card: Card, k: u64) -> str {
 fn card_buttons(s: State, card: Card) -> u64 {
     match card {
         .Author => if s.blame_card_commit.uncommitted { 2u64 } else { 3u64 }
-        .Change => 5u64
+        .Change => 4u64
         .Name => if s.hover.word.len() > 0u64 { 2u64 } else { 0u64 }
         .About => 3u64
         _ => 0u64
@@ -154,18 +154,14 @@ fn card_box(s: State, card: Card, cw: f32) -> [f32; 4] {
             let spot = spot_of(s, s.docs[n].lines[last], cw)
             let w = std.f32.min(std.f32.max(pane_w(s) - gutter(s) - 24.0, 380.0), 760.0)
             let old = std.num.min(s.peek.rows, PEEK_ROWS)
-            place_card(s, spot, std.f32.min(w, room), old.to_f32() * lh + PEEK_BAR + (if old > 0u64 { 8.0 } else { 0.0 }))
+            let note = if s.peek.rows > PEEK_ROWS { PEEK_NOTE } else { 0.0 }
+            place_card(s, spot, std.f32.min(w, room), old.to_f32() * lh + PEEK_BAR + note + (if old > 0u64 { 6.0 } else { 0.0 }))
         }
         .Name => {
             let lines = hover_lines(s.hover.body)
             let h = 34.0 + (if lines > 0u64 { lines.to_f32() * DOC_LINE + 6.0 } else { 0.0 }) + (if s.hover.word.len() > 0u64 { CARD_BTN + 12.0 } else { 0.0 })
             let at = s.docs[n].lines[std.num.min(s.hover.line, s.docs[n].lines.len() - 1u64)] + s.hover.col
             place_card(s, spot_of(s, std.num.min(at, s.docs[n].text.len()), cw), std.f32.min(NAME_W, room), h)
-        }
-        .Problems => {
-            let rows = std.num.min(s.docs[n].lsp_diags.len(), PROBLEM_ROWS)
-            let h = rows.to_f32() * PROBLEM_ROW + 8.0
-            [side_w(s) + 8.0, std.f32.max(s.h - STATUS_H - h - 6.0, TAB_H), std.f32.min(PROBLEM_W, room), h]
         }
         .About => {
             let w = std.f32.min(410.0, std.f32.max(s.w - 32.0, 260.0))
@@ -180,9 +176,6 @@ fn card_box(s: State, card: Card, cw: f32) -> [f32; 4] {
 fn card_at(m: CardMap, x: f32, y: f32) -> u64 {
     let rx = x - m.at[0u64]
     let ry = y - m.at[1u64]
-    if m.card == .Problems {
-        return if ry < 4.0 || ry >= m.at[3u64] - 4.0 { NONE } else { m.first + ((ry - 4.0) / PROBLEM_ROW).to_u64() }
-    }
     if ry < m.btn_y || ry >= m.btn_y + CARD_BTN || rx < CARD_PAD { return NONE }
     for k in 0..m.count {
         if rx < m.ends[k] { return k }
@@ -210,13 +203,6 @@ fn press_card(mut s: State, k: u64) {
             s.docs[i].extra.clear()
             if k == 0u64 { s.request = .GotoDef } else { find_uses(mut s, word) }
         }
-        .Problems => {
-            let i = s.cur
-            if k < s.docs[i].lsp_diags.len() {
-                push_nav(mut s)
-                go_to_problem(mut s, k)
-            }
-        }
         .About => {
             if k == 0u64 {
                 if s.update_info.status == .Available {
@@ -243,33 +229,6 @@ fn find_uses(mut s: State, word: str) {
     s.query = copy_str(word)
     s.seeded = true
     s.request = .Search
-}
-
-/// Put the caret on problem `k`. The list stays open, to go through the others.
-fn go_to_problem(mut s: State, k: u64) {
-    let i = s.cur
-    let sp = s.docs[i].lsp_diags[k]
-    jump(mut s, sp.line)
-    let at = std.num.min(s.docs[i].lines[std.num.min(sp.line, s.docs[i].lines.len() - 1u64)] + sp.start, s.docs[i].text.len())
-    s.docs[i].caret = at
-    s.docs[i].anchor = at
-}
-
-/// Open or close the list of problems.
-fn toggle_problems(mut s: State) {
-    let was = s.problems_open
-    close_cards(mut s)
-    comp_close(mut s)
-    if was { return }
-    if s.docs[s.cur].lsp_diags.is_empty() { s.note = copy_str("There are no problems"); return }
-    s.problems_open = true
-    s.problems_first = 0u64
-}
-
-fn scroll_problems(mut s: State, down: bool) {
-    let n = s.docs[s.cur].lsp_diags.len()
-    let most = if n > PROBLEM_ROWS { n - PROBLEM_ROWS } else { 0u64 }
-    s.problems_first = if down { std.num.min(s.problems_first + 1u64, most) } else if s.problems_first > 0u64 { s.problems_first - 1u64 } else { 0u64 }
 }
 
 // ---- a change beside its mark -----------------------------------------------
@@ -302,8 +261,10 @@ fn open_peek(mut s: State, l: u64) {
 
 fn show_peek(mut s: State, h: GitHunk) {
     let i = s.cur
+    let nth: u64 = 0
+    while nth < s.docs[i].git_hunks.len() && s.docs[i].git_hunks[nth] != h { nth += 1u64 }
     s.peek = Peek {
-        open: true, hunk: h, rows: h.ob - h.oa
+        open: true, hunk: h, rows: h.ob - h.oa, nth, total: s.docs[i].git_hunks.len()
         from: nth_line(s.docs[i].git_head_text, h.oa), to: nth_line(s.docs[i].git_head_text, h.ob)
     }
 }
@@ -311,16 +272,30 @@ fn show_peek(mut s: State, h: GitHunk) {
 fn press_peek(mut s: State, k: u64) {
     let i = s.cur
     match k {
-        0u64 => revert_change(mut s)
-        1u64 => { let path = copy_str(s.docs[i].path); close_cards(mut s); show_changes(mut s, path) }
-        2u64 | 3u64 => {
+        0u64 => stage_peek(mut s)
+        1u64 => revert_change(mut s)
+        _ => {
             let n = next_hunk(s.docs[i], hunk_line(s.peek.hunk), k == 2u64)
             let h = s.docs[i].git_hunks[n]
             jump(mut s, hunk_line(h))
             show_peek(mut s, h)
         }
-        _ => close_cards(mut s)
     }
+}
+
+/// Stage the open change alone. Git reads the file from disk, so it has to be saved.
+fn stage_peek(mut s: State) {
+    let i = s.cur
+    let path = git_path(s)
+    if unsaved_in_way(mut s, path) { return }
+    let patch = make_patch(path, s.docs[i].git_head_text, s.docs[i].text, s.peek.hunk)
+    close_cards(mut s)
+    stage_change(mut s, path, patch, false)
+}
+
+fn scroll_peek(mut s: State, down: bool) {
+    let most = if s.peek.rows > PEEK_ROWS { s.peek.rows - PEEK_ROWS } else { 0u64 }
+    s.peek.top = if down { std.num.min(s.peek.top + 3u64, most) } else if s.peek.top > 3u64 { s.peek.top - 3u64 } else { 0u64 }
 }
 
 /// Put back the lines of the open change, or of the one at the caret, as one step to undo.

@@ -10,6 +10,8 @@ namespace hema
 //   words without closing the popup or losing the user's selection.
 
 const COMP_MAX: u64 = 64
+/// How far around the caret words are looked for.
+const WORD_REACH: u64 = 65536
 const COMP_SHOWN: u64 = 10
 const COMP_ROW_H: f32 = 26.0
 /// The list, and with what the chosen entry is beside it.
@@ -421,7 +423,7 @@ fn comp_typed(mut s: State) {
     if at < bytes.len() && is_word(bytes[at]) { return }
     // LSP trigger characters (`.`, `:`, `>`) open completion immediately when an LSP advertises completion.
     let prev = bytes[at - 1u64]
-    if s.lsp_status == .Ready && s.lsp_caps.completion && (prev == '.' || prev == ':' || prev == '>') {
+    if (prev == '.' || prev == ':' || prev == '>') && lsp_caps_now(s).completion {
         let trig = if prev == '.' { "." } else if prev == ':' { ":" } else { ">" }
         comp_gather_with(mut s, trig)
         s.comp_ui.auto = true
@@ -455,8 +457,8 @@ fn comp_gather_with(mut s: State, trigger: str) {
     comp_collect_local(s.docs[i], from, at, mut s.comp_ui.items)
     comp_collect_open_tabs(s, i, prefix, mut s.comp_ui.items)
     collect_keywords(s.docs[i].lang, prefix, mut s.comp_ui.items)
-    if s.comp_ui.items.is_empty() { s.comp_ui.open = false; return }
-    s.comp_ui.open = true
+    // The server is asked first: the list may open only when it answers.
+    s.comp_ui.open = false
     s.comp_ui.from = from
     s.comp_ui.end = at
     s.comp_ui.query = move prefix
@@ -465,8 +467,26 @@ fn comp_gather_with(mut s: State, trigger: str) {
     s.comp_ui.from_lsp = false
     s.comp_ui.req_id += 1u64
     let _ = lsp_request_comp(mut s, trigger)
+    if s.comp_ui.items.is_empty() { return }
+    s.comp_ui.open = true
     comp_refilter(mut s)
     if s.comp_ui.hits.is_empty() { comp_close(mut s) }
+}
+
+/// The server's suggestions came: add them to the open list, or open one if the caret waits
+/// where it was asked about. True when the list changed.
+fn comp_answered(mut s: State, items: Vec<CompItem>) -> bool {
+    if s.comp_ui.open { comp_merge_lsp(mut s, s.comp_ui.req_id, items); return true }
+    let i = s.cur
+    if i >= s.docs.len() || s.mode != .Edit || s.docs[i].caret != s.comp_ui.end || s.docs[i].caret != s.docs[i].anchor { return false }
+    if s.comp_ui.from > s.comp_ui.end || s.comp_ui.end > s.docs[i].text.len() { return false }
+    if s.docs[i].text[s.comp_ui.from..s.comp_ui.end] != s.comp_ui.query { return false }
+    s.comp_ui.items.clear()
+    s.comp_ui.open = true
+    s.comp_ui.auto = true
+    comp_merge_lsp(mut s, s.comp_ui.req_id, items)
+    if s.comp_ui.hits.is_empty() { comp_close(mut s); return false }
+    true
 }
 
 fn comp_clone_item(it: CompItem) -> CompItem {
@@ -491,8 +511,18 @@ fn comp_merge_lsp(mut s: State, req_id: u64, lsp_items: Vec<CompItem>) {
     let merged: Vec<CompItem> = []
     merged.reserve(std.num.min(lsp_items.len() + s.comp_ui.items.len(), COMP_MAX))
     let i: u64 = 0
+    // Those that fit what was typed come first: the list is cut to size after that.
+    let typed = lower_str(s.comp_ui.query)
+    let c0 = if typed.len() > 0u64 { typed.byte(0u64) } else { 0u8 }
+    let u0 = if c0 >= 'a' && c0 <= 'z' { c0 - 32u8 } else { c0 }
+    let pc = if typed.len() > 0u64 { typed.byte(pivot(typed)) } else { 0u8 }
+    let pu = if pc >= 'a' && pc <= 'z' { pc - 32u8 } else { pc }
+    let lc = if typed.len() > 0u64 { typed.byte(typed.len() - 1u64) } else { 0u8 }
+    let lu = if lc >= 'a' && lc <= 'z' { lc - 32u8 } else { lc }
     while i < lsp_items.len() && merged.len() < COMP_MAX {
-        merged.push(comp_clone_item(lsp_items[i]))
+        if typed.len() == 0u64 || fuzzy_score(lsp_items[i].label, typed, c0, u0, pc, pu, lc, lu) >= 0i64 {
+            merged.push(comp_clone_item(lsp_items[i]))
+        }
         i += 1u64
     }
     let j: u64 = 0
@@ -812,9 +842,7 @@ fn sig_open_at_caret(mut s: State, force: bool) {
     let same_call = s.sig.open && s.sig.call_at == ctx.open_at
     if same_call {
         s.sig.active = ctx.param_idx
-        if s.lsp_caps.signature && s.lsp_status == .Ready {
-            let _ = lsp_request_sig(mut s)
-        }
+        let _ = lsp_request_sig(mut s)
         return
     }
     let line = line_of(s.docs[i], ctx.open_at)

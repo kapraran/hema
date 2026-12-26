@@ -167,6 +167,11 @@ fn ranked(name: str, q: str, pass: u64) -> bool {
 
 /// Tag for open-tab entries inside `.Goto` hits (stored as `OPEN_TAB_FLAG + doc_idx`).
 const OPEN_TAB_FLAG: u64 = 1000000000
+/// The two rows of go-to when no file has the name.
+const HIT_CREATE: u64 = 2000000000
+const HIT_SEARCH: u64 = 2000000001
+/// What a file that is open already gets over one that is not.
+const OPEN_BONUS: i64 = 12
 const HELP_COUNT: u64 = 4
 
 fn help_prefix(k: u64) -> str {
@@ -191,7 +196,7 @@ fn help_desc(k: u64) -> str {
 /// Typing `>`, `@`, or `?` at the start of the unified `.Goto` palette switches modes in place.
 fn type_query(mut s: State, t: str) {
     if s.mode == .ConfirmReplace { return }
-    if s.seeded { s.query = copy_str("") }
+    if s.seeded { s.query = copy_str(""); s.seeded = false; field_reset(mut s) }
     if s.mode == .Goto && s.query.len() == 0u64 && t.len() > 0u64 {
         let ch = t.byte(0u64)
         let rest = if t.len() > 1u64 { copy_str(t[1u64..t.len()]) } else { copy_str("") }
@@ -211,7 +216,7 @@ fn type_query(mut s: State, t: str) {
             return
         }
     }
-    s.query.push(t)
+    field_insert(mut s, t)
     typed_query(mut s)
 }
 
@@ -219,7 +224,7 @@ fn typed_query(mut s: State) {
     s.seeded = false
     if s.mode == .Browse { browse_typed(mut s) }
     else if lists(s.mode) { refilter(mut s) }
-    else if s.mode == .Find { live_find(mut s) }
+    else if s.mode == .Find || s.mode == .Replace { live_find(mut s) }
     else if s.mode == .Search { s.hits.clear(); s.found.clear() }
 }
 
@@ -343,7 +348,10 @@ fn refilter(mut s: State) {
         }
         return
     }
-    let ql = lower_str(s.query)
+    // `name:12` looks for `name`; the line is used when it is opened.
+    let name = goto_name(s.query)
+    if name.len() == 0u64 { return }
+    let ql = lower_str(name)
     let c0 = ql.byte(0u64)
     let u0 = if c0 >= 'a' && c0 <= 'z' { c0 - 32u8 } else { c0 }
     let pc = ql.byte(pivot(ql))
@@ -355,9 +363,23 @@ fn refilter(mut s: State) {
     let i: u64 = 0
     while i < s.index.len() {
         let sc = fuzzy_score(s.index[i], ql, c0, u0, pc, pu, lc, lu)
-        if sc >= 0i64 { push_ranked(mut s.hits, mut scores, i, sc, PAL_MAX) }
+        if sc >= 0i64 {
+            let open = false
+            for d in s.docs { if d.path == s.index[i] { open = true; break } }
+            push_ranked(mut s.hits, mut scores, i, if open { sc + OPEN_BONUS } else { sc }, PAL_MAX)
+        }
         i += 1u64
     }
+    // Nothing by that name: offer to make it, or to look for it in the files.
+    if s.hits.is_empty() && !s.no_folder { s.hits.push(HIT_CREATE); s.hits.push(HIT_SEARCH) }
+}
+
+/// The file's name in a go-to query, without a `:line:column` after it.
+fn goto_name(q: str) -> str {
+    let t = parse_open_target(q)
+    let name = copy_str(t.path)
+    while name.ends_with(":") { name = copy_str(name[0u64..name.len() - 1u64]) }
+    name
 }
 
 fn is_find_mode(m: Mode) -> bool {
@@ -375,6 +397,8 @@ fn open_palette(mut s: State, mode: Mode) {
     s.commit_on = false
     s.mode = mode
     s.query = copy_str("")
+    field_reset(mut s)
+    if mode == .Replace || mode == .SearchReplace { s.needle = copy_str("") }
     s.theme = s.kept
     s.hits.clear()
     s.found.clear()
@@ -408,7 +432,7 @@ fn seed(mut s: State) {
     if picked { s.sought = copy_str(s.docs[i].text[a..b]) }
     s.query = copy_str(s.sought)
     s.seeded = s.query.len() > 0u64
-    if s.seeded && s.mode == .Find { count_found(mut s) }
+    if s.seeded && (s.mode == .Find || s.mode == .Replace) { count_found(mut s) }
 }
 
 /// Put away the prompt box and everything else that floats: whatever comes next starts clean.
@@ -432,7 +456,7 @@ const GIT_FIRST: u64 = 85
 const SPLIT_DOWN: u64 = 106
 const CMD_ABOUT: u64 = 107
 const CMD_CHECK_UPDATES: u64 = 108
-const ACTION_COUNT: u64 = 109
+const ACTION_COUNT: u64 = 110
 
 /// Entry `i` of the command palette: editor actions, then one per color scheme.
 fn command_name(i: u64) -> str {
@@ -466,6 +490,7 @@ fn command_name(i: u64) -> str {
         25u64 => "Edit: Move Line Up"
         26u64 => "Edit: Move Line Down"
         27u64 => "Selection: Add Next Occurrence"
+        109u64 => "Selection: Skip Occurrence"
         28u64 => "Goto: Symbol"
         29u64 => "File: Open File"
         30u64 => "File: Open Folder"
@@ -592,6 +617,7 @@ fn run_command(mut s: State, k: u64) {
         25u64 => command(mut s, .Up, true)
         26u64 => command(mut s, .Down, true)
         27u64 => shortcut(mut s, 100u32)
+        109u64 => shortcut(mut s, 107u32)
         28u64 => open_palette(mut s, .Symbol)
         29u64 => s.request = .PickFile
         30u64 => s.request = .PickFolder
@@ -768,11 +794,7 @@ fn submit(mut s: State) {
     }
     if s.mode == .Replace {
         if s.query.len() == 0u64 { return }
-        s.needle = copy_str(s.query)
-        s.sought = copy_str(s.query)
-        s.query = copy_str("")
-        s.seeded = false
-        s.mode = .ReplaceWith
+        swap_fields(mut s)
         // Show the first one while its replacement is typed.
         let from = if s.find_in_sel { s.sel_lo } else { s.origin }
         let opts = find_opts(s)
@@ -785,12 +807,9 @@ fn submit(mut s: State) {
     if s.mode == .ReplaceWith { replace_one(mut s); return }
     if s.mode == .SearchReplace {
         if s.query.len() == 0u64 { return }
-        s.needle = copy_str(s.query)
-        s.sought = copy_str(s.query)
-        s.query = copy_str("")
-        s.seeded = false
-        s.mode = .SearchReplaceWith
-        s.request = .Search
+        s.hits.clear()
+        s.found.clear()
+        swap_fields(mut s)
         return
     }
     if s.mode == .SearchReplaceWith {
@@ -815,6 +834,26 @@ fn submit(mut s: State) {
         let l = std.num.min(if want == 0u64 { 0u64 } else { want - 1u64 }, last)
         jump(mut s, l)
         return
+    }
+    let target = parse_open_target(s.query)
+    if s.hit < s.hits.len() && (s.hits[s.hit] == HIT_CREATE || s.hits[s.hit] == HIT_SEARCH) {
+        let create = s.hits[s.hit] == HIT_CREATE
+        let name = goto_name(s.query)
+        if create {
+            let dir = target_dir(s, "")
+            open_input(mut s, .NewFile, dir)
+            s.query = move name
+        } else {
+            open_palette(mut s, .Search)
+            s.query = move name
+            s.request = .Search
+        }
+        return
+    }
+    if target.line > 0u64 {
+        push_nav(mut s)
+        s.goto_line = target.line
+        s.goto_col = target.col
     }
     let path = if s.hit < s.hits.len() {
         let h = s.hits[s.hit]
@@ -844,12 +883,10 @@ fn prompt_key(mut s: State, key: ui.KeyIn) {
                 open_palette(mut s, .Goto)
                 return
             }
-            let e = if s.seeded { 0u64 } else { prev_char(s.query, s.query.len()) }
-            let cut = copy_str(s.query[0u64..e])
-            s.query = move cut
-            typed_query(mut s)
+            field_delete(mut s, true, false)
         }
-        .Space => { s.query.push(" "); typed_query(mut s) }
+        .Space => { field_insert(mut s, " "); typed_query(mut s) }
+        .Tab => swap_fields(mut s)
         // Over the heads of groups; the first row is one, so there is no going up to it.
         .Down => {
             let to = s.hit + 1u64

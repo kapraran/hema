@@ -56,11 +56,15 @@ pub struct GitDone {
     stashes: Vec<StashEntry> = []
     status: GitStatus = GitStatus {}
     fix: GitFix = .Nothing
+    /// Everything Git and its hooks said about a failure, up to `GIT_DETAIL_MAX`.
+    detail: str = ""
     /// A history was asked for as a tab.
     as_tab: bool = false
     refresh_branch: bool = false
     refresh_docs: bool = false
     re_blame: bool = false
+    /// One change of the file was staged or unstaged.
+    part: bool = false
     /// The commit message was used up.
     committed: bool = false
     /// The file whose edits were thrown away on purpose.
@@ -156,6 +160,20 @@ fn disk_text(path: str) -> str needs { std.sys.Fs } {
     }
 }
 
+const GIT_DETAIL_MAX: u64 = 16384
+
+/// What a failed command printed, its end kept when it is long: the reason comes last.
+fn git_detail(said: str, err: str) -> str {
+    let all = copy_str(said)
+    if said.len() > 0u64 && !said.ends_with("\n") { all.push("\n") }
+    all.push(err)
+    let n = all.len()
+    if n <= GIT_DETAIL_MAX { return all }
+    let from = n - GIT_DETAIL_MAX
+    while from < n && is_cont(all.byte(from)) { from += 1u64 }
+    copy_str(all[from..n])
+}
+
 /// The git command for an action, and what to say when it worked.
 fn action_args(job: GitJob, mut out: GitDone) -> Vec<str> {
     let verb = job.arg1
@@ -178,6 +196,10 @@ fn action_args(job: GitJob, mut out: GitDone) -> Vec<str> {
         out.note = copy_str("Changed the last commit")
         return if arg.len() > 0u64 { ["commit", "--amend", "-m", copy_str(arg)] } else { ["commit", "--amend", "--no-edit"] }
     }
+    if verb == "finish_merge" { out.committed = true; out.note = copy_str("Merge committed"); return ["commit", "--no-edit"] }
+    if verb == "abort_merge" { out.note = copy_str("Merge given up"); out.refresh_docs = true; return ["merge", "--abort"] }
+    // The files stay as they are and what was committed stays staged.
+    if verb == "undo_commit" { out.note = copy_str("Undid the last commit"); return ["reset", "-q", "--soft", "HEAD~1"] }
     out.refresh_docs = true
     if verb == "pull" { out.note = copy_str("Pulled"); out.refresh_branch = true; return ["pull"] }
     if verb == "switch_branch" { out.note = "Switched to ${arg}"; out.refresh_branch = true; return ["checkout", copy_str(arg), "--"] }
@@ -194,7 +216,30 @@ fn action_args(job: GitJob, mut out: GitDone) -> Vec<str> {
     []
 }
 
-fn run_git_action(job: GitJob, mut out: GitDone) needs { std.sys.Process } {
+/// Stage or unstage one change: the patch in `arg2` goes through a file beside Git's own.
+fn run_git_part(job: GitJob, mut out: GitDone) needs { std.sys.Process, std.sys.Fs } {
+    let off = job.arg1 == "unstage_part"
+    let at = run_git_args(["rev-parse", "--git-path", "hema.patch"], 20000000000u64)
+    if at[0u64].len() == 0u64 { out.note = git_reason(at[2u64]); return }
+    let file = copy_str(at[1u64].trim())
+    try { std.sys.write_text(file, job.arg2)? }
+    catch { std.sys.IoError { .. } => { out.note = copy_str("Could not write the change for Git"); return } }
+    let args: Vec<str> = ["apply", "--cached", "--whitespace=nowarn"]
+    if off { args.push("-R") }
+    args.push(copy_str(file))
+    let res = run_git_args(args, 20000000000u64)
+    try { std.sys.Fs.remove(file)? } catch { std.sys.IoError { .. } => {} }
+    if res[0u64].len() > 0u64 {
+        out.ok = true
+        out.part = true
+        out.note = copy_str(if off { "Unstaged this change" } else { "Staged this change" })
+    } else if res[2u64].contains("does not apply") || res[2u64].contains("patch failed") {
+        out.note = copy_str(if off { "What is staged has changed since" } else { "This change is already staged, or part of it is" })
+    } else { out.note = git_reason(res[2u64]) }
+}
+
+fn run_git_action(job: GitJob, mut out: GitDone) needs { std.sys.Process, std.sys.Fs } {
+    if job.arg1 == "stage_part" || job.arg1 == "unstage_part" { run_git_part(job, mut out); return }
     let args = action_args(job, mut out)
     if args.is_empty() { out.note = copy_str("Git cannot do that"); return }
     let far = job.arg1 == "push" || job.arg1 == "publish" || job.arg1 == "pull" || job.arg1 == "fetch"
@@ -202,9 +247,25 @@ fn run_git_action(job: GitJob, mut out: GitDone) needs { std.sys.Process } {
         let first = run_git_args(["add", "-A"], 20000000000u64)
         if first[0u64].len() == 0u64 { out.note = git_reason(first[2u64]); return }
     }
-    let res = run_git_args(args, if far { 60000000000u64 } else { 20000000000u64 })
+    // A commit runs the repository's hooks, which may build and test.
+    let commits = job.arg1 == "commit" || job.arg1 == "commit_all" || job.arg1 == "amend"
+    if job.arg1 == "finish_merge" && job.arg2.len() > 0u64 {
+        let add: Vec<str> = ["add", "--"]
+        let n = job.arg2.len()
+        let a: u64 = 0
+        while a < n {
+            let e = std.bytes.find_byte(job.arg2, a, n, 10u8)
+            add.push(copy_str(job.arg2[a..e]))
+            a = e + 1u64
+        }
+        let first = run_git_args(add, 20000000000u64)
+        if first[0u64].len() == 0u64 { out.note = git_reason(first[2u64]); return }
+    }
+    let commits = commits || job.arg1 == "finish_merge"
+    let res = run_git_args(args, if commits { 300000000000u64 } else if far { 60000000000u64 } else { 20000000000u64 })
     if res[0u64].len() > 0u64 { out.ok = true; return }
     let err = res[2u64]
+    out.detail = git_detail(res[1u64], err)
     if far && (err.contains("[rejected]") || err.contains("fetch first")) {
         out.note = copy_str("Push rejected: pull first")
         out.fix = .Pull
@@ -226,7 +287,7 @@ fn run_git_job(job: GitJob) -> GitDone needs { std.sys.Process, std.sys.Fs } {
     let name = base_name(job.path)
     match job.kind {
         .Head => {
-            let res = run_git_show_spec("HEAD:${job.path}", wait)
+            let res = run_git_show_spec("HEAD:./${job.path}", wait)
             if res[0u64].len() > 0u64 {
                 out.ok = true
                 out.text = copy_str(res[1u64])
@@ -260,23 +321,23 @@ fn run_git_job(job: GitJob) -> GitDone needs { std.sys.Process, std.sys.Fs } {
         .CommitDiff => {
             // arg1 = commit hash. The first commit of a file has nothing before it, and the one
             // that deleted it nothing after.
-            let both = run_git_all([["show", "${job.arg1}~1:${job.path}"], ["show", "${job.arg1}:${job.path}"]])
+            let both = run_git_all([["show", "${job.arg1}~1:./${job.path}"], ["show", "${job.arg1}:./${job.path}"]])
             out.left_text = copy_str(both[0u64])
             out.right_text = copy_str(both[1u64])
             out.ok = out.left_text.len() + out.right_text.len() > 0u64
             let short = if job.arg1.len() > 7u64 { job.arg1[0u64..7u64] } else { job.arg1 }
-            out.name_a = "${name} (${short}~1)"
-            out.name_b = "${name} (${short})"
+            out.name_a = "Before ${short}"
+            out.name_b = "Commit ${short}"
             if !out.ok { out.note = "${name} is not in that commit" }
         }
         .BranchDiff => {
             // arg1 = branch name. The other side is the open tab (`doc_vid`).
-            let res = run_git_show_spec("${job.arg1}:${job.path}", wait)
+            let res = run_git_show_spec("${job.arg1}:./${job.path}", wait)
             if res[0u64].len() > 0u64 {
                 out.ok = true
                 out.left_text = copy_str(res[1u64])
-                out.name_a = "${name} on ${job.arg1}"
-                out.name_b = move name
+                out.name_a = copy_str(job.arg1)
+                out.name_b = copy_str("Working copy")
             } else {
                 out.note = "${name} is not on ${job.arg1}"
             }
@@ -284,14 +345,14 @@ fn run_git_job(job: GitJob) -> GitDone needs { std.sys.Process, std.sys.Fs } {
         .FileDiff => {
             // arg1 = `staged` compares the last commit with what is staged, `loose` that with the
             // file as it is, and `head` the last commit with the file. arg2 says it is staged too.
-            let old = if job.arg1 == "loose" { ":${job.path}" } else { "HEAD:${job.path}" }
+            let old = if job.arg1 == "loose" { ":./${job.path}" } else { "HEAD:./${job.path}" }
             let sets: Vec<Vec<str>> = [["show", move old]]
-            if job.arg1 == "staged" { sets.push(["show", ":${job.path}"]) }
+            if job.arg1 == "staged" { sets.push(["show", ":./${job.path}"]) }
             let both = run_git_all(sets)
             out.left_text = copy_str(both[0u64])
             out.right_text = if job.arg1 == "staged" { copy_str(both[1u64]) } else { disk_text(job.path) }
-            out.name_a = if job.arg1 == "loose" && job.arg2 == "1" { "${name}, staged" } else { "${name}, last commit" }
-            out.name_b = if job.arg1 == "staged" { "${name}, staged" } else { move name }
+            out.name_a = copy_str(if job.arg1 == "loose" && job.arg2 == "1" { "Staged" } else { "Last commit" })
+            out.name_b = copy_str(if job.arg1 == "staged" { "Staged" } else { "Working copy" })
             out.ok = true
         }
         .Status => git_status_job(job.print, mut out)
@@ -366,6 +427,8 @@ fn apply_git_done(mut s: State, done: Vec<GitDone>) -> bool needs { std.sys.Fs, 
             if r.gen != s.git_status_gen { continue }
             s.git_status_wait = false
             if s.git_status_again { s.git_status_again = false; ask_git_status(mut s) }
+            let merging = s.git_dir.len() > 0u64 && small_text("${s.git_dir}/MERGE_HEAD").len() > 0u64
+            if merging != s.merging { s.merging = merging; any = true }
             // The same answer again changes nothing on screen.
             if !r.ok || r.status.print == s.git.print { continue }
             // A commit made elsewhere: what the open files are compared with has changed.
@@ -375,6 +438,7 @@ fn apply_git_done(mut s: State, done: Vec<GitDone>) -> bool needs { std.sys.Fs, 
             s.git = move r.status
             s.stashes = move r.stashes
             lay_changes(mut s)
+            mark_folders(mut s)
             relay_git_list(mut s)
             any = true
             continue
@@ -435,11 +499,19 @@ fn apply_git_done(mut s: State, done: Vec<GitDone>) -> bool needs { std.sys.Fs, 
                 let title = "${base_name(r.path)} changes"
                 // An open tab stands for its file, unsaved edits and all.
                 let idx = doc_by_vid(s, r.doc_vid)
+                // One change of the diff on screen was staged: keep the place in it.
+                let again = s.diff_again
+                s.diff_again = false
+                let c = s.cur
+                if again && (s.docs[c].view_mode != .Diff || s.docs[c].diff_path != r.path) { continue }
+                let top = s.docs[c].top
                 if idx == NONE { open_diff_as(mut s, title, r.path, r.name_a, r.left_text, r.name_b, r.right_text) }
                 else {
                     let right = copy_str(s.docs[idx].text)
                     open_diff_as(mut s, title, r.path, r.name_a, r.left_text, r.name_b, right)
                 }
+                if r.kind == .FileDiff { mark_diff(mut s, s.cur, if r.name_b == "Staged" { .Staged } else { .Loose }) }
+                if again { scroll_to(mut s, top) }
             }
             .StashDiff => {
                 if r.ok {
@@ -457,9 +529,13 @@ fn apply_git_done(mut s: State, done: Vec<GitDone>) -> bool needs { std.sys.Fs, 
                     s.git_fix = .Nothing
                     if r.committed { s.commit_text = copy_str(""); s.commit_on = false }
                     after_action(mut s, r)
+                    if r.committed && s.push_after { s.push_after = false; git_do(mut s, .Push) }
+                    if r.part { diff_after_part(mut s, r.path) }
                     s.note = copy_str(r.note)
                 } else {
+                    s.push_after = false
                     s.git_failed = copy_str(r.note)
+                    s.git_detail = copy_str(r.detail)
                     s.git_fix = r.fix
                 }
                 // The index stamp would find this too, a little later.

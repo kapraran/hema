@@ -71,7 +71,8 @@ fn comp_rect(s: State, cw: f32) -> [f32; 4] {
     let i = s.cur
     let rows = std.num.min(s.comp_ui.hits.len(), COMP_SHOWN)
     let told = comp_told(s)
-    let h = std.f32.max(rows.to_f32() * COMP_ROW_H + 8.0, if told { 5.0 * COMP_ROW_H } else { 0.0 })
+    // One more line under the rows says which keys accept.
+    let h = std.f32.max((rows + 1u64).to_f32() * COMP_ROW_H + 8.0, if told { 5.0 * COMP_ROW_H } else { 0.0 })
     let room = std.f32.max(s.w - side_w(s) - 24.0, 180.0)
     let w = std.f32.min(if told { COMP_W } else { COMP_LIST_W }, room)
     place_card(s, spot_of(s, std.num.min(s.comp_ui.from, s.docs[i].text.len()), cw), w, h)
@@ -110,11 +111,8 @@ fn paint_comp_popup(mut v: ui.View<Msg>, s: State, w: f32, h: f32, cw: f32) {
         let active = k == s.comp_ui.selected
         if active { round_fill(mut v, 4.0, y, list - 8.0, COMP_ROW_H, 5.0, ink(picked(th))) }
         let kcol = comp_kind_color(th, it.kind)
-        if it.from_lsp {
-            round_fill(mut v, 8.0, y + COMP_ROW_H * 0.5 - 2.0, 4.0, 4.0, 2.0, ink(th.accent))
-        }
         let name = it.label
-        let nx: f32 = if it.from_lsp { 17.0 } else { 14.0 }
+        let nx: f32 = 14.0
         label(mut v, name, nx, y, list - 96.0, COMP_ROW_H, ink(if active { th.fg } else { soft(th) }), mono)
         // What was typed stands out, painted over the start of the name.
         if typed > 0u64 && typed < name.len() && same_start(name, s.comp_ui.query) {
@@ -125,6 +123,8 @@ fn paint_comp_popup(mut v: ui.View<Msg>, s: State, w: f32, h: f32, cw: f32) {
         y += COMP_ROW_H
         k += 1u64
     }
+    let how: str = if s.comp_ui.auto { "Tab accepts" } else { "Enter or Tab accepts" }
+    label(mut v, how, 14.0, h - COMP_ROW_H - 2.0, list - 20.0, COMP_ROW_H, ink(faint(th)), sans())
     if w <= COMP_LIST_W || !comp_told(s) { return }
     let id = s.comp_ui.hits[s.comp_ui.selected]
     fill(mut v, list, 8.0, 1.0, h - 16.0, ink(seam(th)))
@@ -140,7 +140,38 @@ fn paint_comp_popup(mut v: ui.View<Msg>, s: State, w: f32, h: f32, cw: f32) {
         if line < s.docs[s.cur].lines.len() { doc_comment_above(s.docs[s.cur], line) } else { copy_str("") }
     }
     if doc.len() == 0u64 { return }
+    doc = plain_markdown(doc)
     let _ = v.paint_text(doc, ui.PaintText { at: ui.Rect.new(x, 34.0, wide, std.f32.max(h - 42.0, 18.0)), color: ink(dimmed(th)), font: sans() })
+}
+
+/// Documentation without its Markdown marks: fence lines, backticks, bold and heading signs.
+fn plain_markdown(doc: str) -> str {
+    let out = ""
+    let a: u64 = 0
+    let n = doc.len()
+    let fenced = false
+    while a < n {
+        let b = std.bytes.find_byte(doc, a, n, 10u8)
+        let line = doc[a..b]
+        a = b + 1u64
+        if line.trim().starts_with("```") { fenced = !fenced; continue }
+        if out.len() > 0u64 { out.push("\n") }
+        if fenced { out.push(line); continue }
+        let from: u64 = 0
+        while from < line.len() && (line.byte(from) == '#' || (from > 0u64 && line.byte(from) == ' ' && line.byte(0u64) == '#')) { from += 1u64 }
+        let done = from
+        let k = from
+        while k < line.len() {
+            let mark: u64 = if line.byte(k) == '`' { 1u64 } else if line.byte(k) == '*' && k + 1u64 < line.len() && line.byte(k + 1u64) == '*' { 2u64 } else { 0u64 }
+            if mark > 0u64 {
+                out.push(line[done..k])
+                k += mark
+                done = k
+            } else { k += 1u64 }
+        }
+        out.push(line[done..line.len()])
+    }
+    out
 }
 
 /// `name` starts with `typed`, letter case aside.

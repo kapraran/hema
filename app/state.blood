@@ -8,6 +8,10 @@ const TAB_H: f32 = 38.0
 /// and how wide it stays with the sidebar hidden.
 const NAME_X: f32 = 40.0
 const TOGGLE_W: f32 = 30.0
+/// The buttons that switch the sidebar between files and changes.
+const VIEW_BTN: f32 = 28.0
+/// Height of the name shown under an icon button.
+const TIP_H: f32 = 26.0
 const BLOCK_W: f32 = 78.0
 const STATUS_H: f32 = 26.0
 /// The sidebar's width at first, and how far it can be dragged.
@@ -36,7 +40,7 @@ const LINE_H: f32 = 20.0
 const SIDE_ROW: f32 = 26.0
 /// Room above the first sidebar row, and what the Files and Changes tabs add to it in a repository.
 const SIDE_HEAD: f32 = 6.0
-const SIDE_TABS: f32 = 34.0
+
 const GUTTER: f32 = 62.0
 const PAL_W: f32 = 580.0
 /// The find and replace box, which sits in the corner so the matches stay in view.
@@ -50,6 +54,13 @@ const PAL_HEAD: f32 = 50.0
 /// One find toggle, and the space right of the last.
 const FLAG_W: f32 = 28.0
 const FLAG_END: f32 = 10.0
+/// The replace field's row under the find field, and its two buttons.
+const REPLACE_ROW: f32 = 36.0
+const REPLACE_W: f32 = 74.0
+const ALL_W: f32 = 44.0
+const BOX_REPLACE: u64 = 100
+const BOX_ALL: u64 = 101
+const BOX_FIELD: u64 = 102
 /// The strip at the editor's right edge that grabs the scroll bar.
 const BAR_W: f32 = 12.0
 const PAL_SHOWN: u64 = 12
@@ -64,7 +75,17 @@ const ARMED_QUIT: u64 = 18446744073709551615
 @derive(Copy, Eq) pub enum InputKind { NewFile, NewFolder, Rename, Delete, GitCommit, GitAmend, GitStash, GitStashU, GitBranch }
 
 @derive(Copy, Eq) pub enum Request {
-    Nothing, Start, OpenPick, OpenFolder, Save, Copy, Cut, Paste, Quit, Search, ReplaceFiles, GotoDef
+    Nothing, Start, OpenPick, OpenFolder, Save, Copy, Cut, Paste, CopyField, Quit, Search, ReplaceFiles, GotoDef
+    /// Buttons of the warning bar.
+    SaveClose, SaveAll, CompareDisk
+    /// Commit the merge under way.
+    FinishMerge
+    /// Show the rest of the long folder at row `State.folder_next`.
+    ShowMore
+    /// Open what the failed Git command said in a tab.
+    GitDetail
+    /// Open the log of server `State.target_server` in a tab.
+    ServerLog
     /// Open the file browser.
     PickFile, PickFolder, PickSave
     /// Read `State.browse_dir` into the browser.
@@ -132,6 +153,9 @@ const ARMED_QUIT: u64 = 18446744073709551615
     Lsp
     /// The Files (0) and Changes (1) tabs of the sidebar.
     SideTabs(u64)
+    /// The query over the search results, and a row of them.
+    HuntBox
+    Found(u64)
     /// A button of the Changes tab (`GIT_BOX` and so on).
     Commit(u64)
     /// A row of the Changes tab, and the word at its end that stages or unstages it.
@@ -147,6 +171,8 @@ const ARMED_QUIT: u64 = 18446744073709551615
     Mark
     /// A button or row of the card over the code, `NONE` off them.
     Card(u64)
+    /// Something to press in a diff: its pane, and what (`DiffSpot`).
+    Diff(u64, u64)
 }
 
 /// The window buttons, which `app/frame` keeps up with.
@@ -165,7 +191,12 @@ pub struct Node {
     depth: u64
     dir: bool
     open: bool = false
+    /// The row that shows the rest of a long folder; `path` is that folder.
+    more: bool = false
 }
+
+/// What a click with a key held does: go to the definition, add a cursor, start a column.
+@derive(Copy, Eq) pub enum ModClick { Goto, Add, Box }
 
 pub enum Msg {
     Init
@@ -188,6 +219,8 @@ pub enum Msg {
     FoldClick(u64, u64)
     /// Click inside split pane `p` (pane, line, col, shift, clicks)
     PaneClick(u64, u64, u64, bool, u32)
+    /// The same with Ctrl, Ctrl+Shift or Alt held: goes to that pane first
+    PaneModClick(u64, u64, u64, ModClick)
     /// Scroll wheel inside split pane `p`
     PaneWheel(u64, f32)
     Drag(u64, u64)
@@ -243,6 +276,7 @@ pub enum Msg {
     ShowMenu(Menu)
     /// The highlighted menu entry, `NONE` off the entries.
     MenuHot(u64)
+    MenuScroll(f32)
     MenuPick(u64)
     /// The right button was pressed at this point of the window.
     RightClick(f32, f32)
@@ -258,6 +292,10 @@ pub enum Msg {
     LspPick
     /// Clicks on what the zones of the same names stand for.
     SideTab(u64)
+    /// A click on the query over the results, on one of them, and a batch that came in.
+    HuntEdit
+    HuntPick(u64)
+    HuntReady
     CommitPick(u64)
     ChangePick(u64)
     ChangeActPick(u64)
@@ -270,8 +308,10 @@ pub enum Msg {
     MarkPick(u64)
     /// A press on the open card (`Zone.Card`).
     CardPick(u64)
-    /// The wheel over the problems list: true moves it down.
-    ProblemWheel(bool)
+    /// A press on what `Zone.Diff` of the same numbers stands for.
+    DiffPick(u64, u64)
+    /// The wheel over the old lines of a change.
+    PeekWheel(bool)
     /// How wide a column of code is drawn now, and what the pointer is over. Sent once per text size.
     Cell(f32, Zone)
     /// A language server pushed fresh diagnostics or completions.
@@ -369,6 +409,8 @@ pub struct State {
     /// Line and column to jump to once the picked file is open (0 = none).
     goto_line: u64 = 0
     goto_col: u64 = 0
+    /// A change to put back once that file is open.
+    put_back: PutBack = PutBack {}
     /// The text being replaced, while the replacement is typed.
     needle: str = ""
     found: Vec<Found> = []
@@ -383,11 +425,6 @@ pub struct State {
     /// Matches of the find box (counted up to `COUNT_MAX`), and which one is selected (0 = past those).
     matches: u64 = 0
     match_at: u64 = 0
-    /// Tab completion: the candidates, which one is in the text, and where.
-    comp: Vec<str> = []
-    comp_at: u64 = 0
-    comp_from: u64 = 0
-    comp_end: u64 = 0
     request: Request = .Nothing
     /// The open folder, absolute, with forward slashes.
     root: str = ""
@@ -401,6 +438,13 @@ pub struct State {
     menu_x: f32 = 0.0
     menu_y: f32 = 0.0
     menu_hot: u64 = 18446744073709551615
+    /// How far down a menu too tall for the window is scrolled.
+    menu_scroll: f32 = 0.0
+    /// The prompt's caret and the other end of its selection, in bytes from the end of the text.
+    field_tail: u64 = 0
+    field_mark: u64 = 0
+    /// Text the prompt cut or copied, on its way to the clipboard.
+    clip_out: str = ""
     /// The path a right-click menu acts on; empty for the current tab's.
     target: str = ""
     /// A git command from such a menu is running: it is about `target`, not the current tab.
@@ -467,24 +511,41 @@ pub struct State {
     git_status_wait: bool = false
     /// Something changed since, so another is due after it.
     git_status_again: bool = false
+    /// A merge is under way: `MERGE_HEAD` is there.
+    merging: bool = false
+    /// Long folders shown whole, and the folders with a change somewhere inside.
+    full_dirs: Vec<str> = []
+    changed_dirs: Vec<str> = []
+    /// Where the repository keeps itself, found once per folder.
+    git_dir: str = ""
     /// `.git/index` and `.git/HEAD` when the status was last asked for.
     git_seen: [Stamp; 2] = [Stamp {}, Stamp {}]
     /// The command under way ("Pushing…"), and the last one that failed.
     git_busy: str = ""
     git_failed: str = ""
     git_fix: GitFix = .Nothing
+    /// All that the failed command said, for the Details button.
+    git_detail: str = ""
     /// The sidebar shows the changes, how far down, and the commit message being typed.
     side_changes: bool = false
     change_top: f32 = 0.0
     commit_text: str = ""
     commit_on: bool = false
+    /// The caret and selection of the message, as distances from its end.
+    commit_tail: u64 = 0
+    commit_mark: u64 = 0
+    /// Push once the commit under way is made.
+    push_after: bool = false
+    /// Find in files and what it found, shown in the sidebar.
+    hunt: Hunt = Hunt {}
     /// The history tab: the document that shows it, and its commits.
     past: Past = Past {}
     /// The change opened beside its mark.
     peek: Peek = Peek {}
     /// The problems list over the status bar, and its first row in view.
-    problems_open: bool = false
-    problems_first: u64 = 0
+    /// The list of problems as it was opened, and those of files no tab shows.
+    problems: Vec<Problem> = []
+    far_problems: Vec<Problem> = []
     /// About Hema card and latest-release check state.
     about_open: bool = false
     update_info: UpdateInfo = UpdateInfo {}
@@ -497,6 +558,8 @@ pub struct State {
     now_sec: i64 = 0
     /// Open tab indices offered by the diff target picker (`Choice.DiffTab`).
     diff_cands: Vec<u64> = []
+    /// The diff asked for is the one on screen again, after part of it was staged.
+    diff_again: bool = false
     /// Split panes (empty = single-pane mode; 2 to `MAX_PANES` when split), the one in front, and how
     /// they are arranged. Read that through `grid_of`.
     panes: Vec<Pane> = []
@@ -529,6 +592,8 @@ pub struct State {
     /// The open terminals, and the last id given to one.
     terms: Vec<TermView> = []
     term_ids: u64 = 0
+    /// The tab Ctrl+` came from.
+    term_back: u64 = 0
     /// Targets from the command line, opened by `load_start`.
     start_open: Vec<OpenTarget> = []
     /// Handle of the single-instance mutex, held for the life of the window.
@@ -543,10 +608,15 @@ pub struct State {
     hover: HoverState = HoverState {}
     /// How wide a column of code is, as the painter last measured it, 0 before the first time.
     cell_w: f32 = 0.0
-    /// Set once a language server is attached: it then supplies the problems.
-    lsp_status: LspStatus = .Off
-    lsp_caps: LspCaps = LspCaps {}
-    lsp_out: Vec<str> = []
+    /// One language server per language that was asked for. A ready one supplies the problems.
+    lsp_servers: Vec<LspServer> = []
+    /// The path a server was last looked for, and the last id a server was started with.
+    lsp_looked: str = ""
+    lsp_server_ids: u64 = 0u64
+    target_server: u64 = 0u64
+    /// Where the caret was when a definition was asked for.
+    lsp_def_at: u64 = 0u64
+    lsp_def_path: str = ""
     lsp_req_id: u64 = 1u64
     lsp_hover_req: u64 = 0u64
     lsp_hover_pointer: bool = false
@@ -556,8 +626,6 @@ pub struct State {
     lsp_comp_req: u64 = 0u64
     lsp_sig_req: u64 = 0u64
     lsp_sig_path: str = ""
-    lsp_server_name: str = ""
-    lsp_root: str = ""
 }
 
 pub fn new_state() -> State {

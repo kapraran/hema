@@ -321,7 +321,7 @@ fn use_settings(mut s: State, move set: Settings) {
     if side_changed { s.side = new_side }
     if wide_changed { s.side_wide = new_wide }
     if map_changed { s.map = new_map }
-    if diags_turned_off && s.lsp_status != .Ready {
+    if diags_turned_off && lsp_ready_at(s, s.cur) == NONE {
         let k: u64 = 0
         while k < s.docs.len() {
             s.docs[k].lsp_diags.clear()
@@ -392,7 +392,7 @@ fn toggle_git_gutter(mut s: State) {
 
 fn toggle_diagnostics(mut s: State) {
     s.settings.diagnostics = !s.settings.diagnostics
-    if !s.settings.diagnostics && s.lsp_status != .Ready {
+    if !s.settings.diagnostics && lsp_ready_at(s, s.cur) == NONE {
         let k: u64 = 0
         while k < s.docs.len() {
             s.docs[k].lsp_diags.clear()

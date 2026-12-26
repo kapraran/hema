@@ -260,6 +260,14 @@ fn paint_side(mut v: ui.View<Msg>, s: State, height: f32) {
         if s.tree[k].dir {
             label_mid(mut v, if s.tree[k].open { GLYPH_DOWN } else { GLYPH_RIGHT }, x, y, 12.0, SIDE_ROW, if hover { bright } else { quiet }, glyph(8.0))
             label(mut v, s.tree[k].name, at, y, room, SIDE_ROW, ink_name, sans())
+            // Something inside a shut folder has changed.
+            if has_git && !s.tree[k].open {
+                for d in s.changed_dirs {
+                    if d == s.tree[k].path { round_fill(mut v, side - 22.0, y + SIDE_ROW / 2.0 - 3.0, 6.0, 6.0, 3.0, ink(th.number)); break }
+                }
+            }
+        } else if s.tree[k].more {
+            label(mut v, s.tree[k].name, at, y, room, SIDE_ROW, if hover { bright } else { quiet }, sans())
         } else {
             let cut = stem_len(s.tree[k].name)
             let n = s.tree[k].name.len()
@@ -286,7 +294,7 @@ fn paint_side(mut v: ui.View<Msg>, s: State, height: f32) {
         k += 1u64
     }
     paint_side_scroll(mut v, s, height, side)
-    if s.branch.len() > 0u64 { paint_side_tabs(mut v, s, th, side) }
+    paint_side_head(mut v, th, side, SIDE_HEAD)
 }
 
 /// The scroll bar of whichever view the sidebar shows, bounded inside the scrollable area.

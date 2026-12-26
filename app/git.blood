@@ -8,10 +8,50 @@ const GIT_ADDED: u8 = 1
 const GIT_MODIFIED: u8 = 2
 const GIT_DELETED: u8 = 3
 
-/// Read the current git branch name (or short detached SHA) directly from `.git/HEAD`.
+/// How far above the open folder a repository is looked for.
+const GIT_UP: u64 = 24
+
+/// The file's text, empty when there is none.
+fn small_text(path: str) -> str needs { std.sys.Fs } {
+    try { std.sys.Fs.read_text(path)? }
+    catch {
+        std.sys.IoError { .. } => copy_str("")
+        std.Malformed { .. } => copy_str("")
+    }
+}
+
+/// Where Git keeps the repository the open folder is in: `.git` here or in a folder above, or the
+/// place a `.git` file points to (a worktree or a submodule). Empty outside a repository.
+fn find_git_dir() -> str needs { std.sys.Fs } {
+    let up = ""
+    for _depth in 0..GIT_UP {
+        if small_text("${up}.git/HEAD").len() > 0u64 { return "${up}.git" }
+        let link = small_text("${up}.git")
+        if link.starts_with("gitdir: ") {
+            let to = link[8u64..link.len()].trim()
+            let far = to.len() > 1u64 && (to.byte(0u64) == '/' || to.byte(1u64) == ':')
+            return if far { copy_str(to) } else { "${up}${to}" }
+        }
+        up.push("../")
+    }
+    copy_str("")
+}
+
+/// Where the branches are: a worktree shares them with the repository it came from.
+fn git_common_dir(dir: str) -> str needs { std.sys.Fs } {
+    let link = small_text("${dir}/commondir")
+    let to = link.trim()
+    if to.len() == 0u64 { return copy_str(dir) }
+    let far = to.len() > 1u64 && (to.byte(0u64) == '/' || to.byte(1u64) == ':')
+    if far { copy_str(to) } else { "${dir}/${to}" }
+}
+
+/// Read the current git branch name (or short detached SHA) directly from the repository's `HEAD`.
 fn read_git_branch() -> str needs { std.sys.Fs } {
     try {
-        let raw = std.sys.Fs.read_text(".git/HEAD")?
+        let dir = find_git_dir()
+        if dir.len() == 0u64 { return copy_str("") }
+        let raw = std.sys.Fs.read_text("${dir}/HEAD")?
         let e = raw.len()
         while e > 0u64 && (raw.byte(e - 1u64) == 10u8 || raw.byte(e - 1u64) == 13u8 || raw.byte(e - 1u64) == 32u8) {
             e -= 1u64
@@ -312,9 +352,10 @@ fn parse_packed_refs(text: str, mut out: Vec<str>) {
 /// Collect local branch names from `.git/refs/heads` and `.git/packed-refs`, without running git.
 fn list_git_branches(mut out: Vec<str>) needs { std.sys.Fs } {
     out.clear()
-    walk_ref_heads(".git/refs/heads", "", 0u64, mut out)
+    let dir = git_common_dir(find_git_dir())
+    walk_ref_heads("${dir}/refs/heads", "", 0u64, mut out)
     try {
-        let packed = std.sys.Fs.read_text(".git/packed-refs")?
+        let packed = std.sys.Fs.read_text("${dir}/packed-refs")?
         parse_packed_refs(packed, mut out)
     } catch {
         std.sys.IoError { .. } => {}

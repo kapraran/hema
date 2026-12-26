@@ -44,9 +44,9 @@ fn current_folder() -> str needs { std.sys.Fs } {
 // ---- the sidebar tree -------------------------------------------------------
 
 /// List `dir` again, going into only the directories that were open before.
-fn relist(dir: str, depth: u64, open_dirs: Vec<str>, ignores: Vec<IgnoreRule>, mut out: Vec<Node>) needs { std.sys.Fs } {
+fn relist(dir: str, depth: u64, open_dirs: Vec<str>, full: Vec<str>, ignores: Vec<IgnoreRule>, mut out: Vec<Node>) needs { std.sys.Fs } {
     let here: Vec<Node> = []
-    list_dir(dir, depth, ignores, mut here)
+    list_dir(dir, depth, ignores, tree_most(full, dir), mut here)
     for n in here {
         let open = false
         if n.dir {
@@ -54,8 +54,8 @@ fn relist(dir: str, depth: u64, open_dirs: Vec<str>, ignores: Vec<IgnoreRule>, m
                 if od == n.path { open = true; break }
             }
         }
-        out.push(Node { path: copy_str(n.path), name: copy_str(n.name), depth, dir: n.dir, open })
-        if open { relist(n.path, depth + 1u64, open_dirs, ignores, mut out) }
+        out.push(Node { path: copy_str(n.path), name: copy_str(n.name), depth, dir: n.dir, open, more: n.more })
+        if open { relist(n.path, depth + 1u64, open_dirs, full, ignores, mut out) }
     }
 }
 
@@ -69,7 +69,7 @@ fn refresh_tree(mut s: State) -> bool needs { std.sys.Fs } {
         if o.dir && o.open { open_dirs.push(copy_str(o.path)) }
     }
     let next: Vec<Node> = []
-    relist(".", 0u64, open_dirs, s.ignores, mut next)
+    relist(".", 0u64, open_dirs, s.full_dirs, s.ignores, mut next)
     let same = next.len() == s.tree.len()
     let k: u64 = 0
     while same && k < next.len() {
@@ -95,12 +95,15 @@ fn show_folder(mut s: State) needs { std.sys.Fs, Win32 } {
     s.ignores.clear()
     s.tree.clear()
     s.index.clear()
+    // The old folder's servers go; the new folder's start as its files are looked at.
+    lsp_drop_all(mut s)
     s.side_top = 0.0
     forget_git(mut s)
     if s.no_folder { return }
     ask_git_status(mut s)
     load_gitignore(mut s)
-    list_dir(".", 0u64, s.ignores, mut s.tree)
+    s.full_dirs.clear()
+    list_dir(".", 0u64, s.ignores, TREE_MOST, mut s.tree)
     watch_folder(mut s)
 }
 

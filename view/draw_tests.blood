@@ -99,7 +99,8 @@ test "the find toggles can be clicked" {
     let w = ui.Scene.open<Msg>(4096, 1200.0, 760.0)
     let sh = ui.FakeShell {}
     let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
-    let x = side_w(s) + pal_x(s) + pal_w(s) - FLAG_END - 3.0 * FLAG_W + 5.0
+    // Three toggles, then previous, next and close.
+    let x = side_w(s) + pal_x(s) + pal_w(s) - FLAG_END - 6.0 * FLAG_W + 5.0
     w.input_with(mut s, .Down { x, y: TOP + PAL_Y + 20.0 }, draw, test_on)
     assert s.find_case && s.mode == .Find && s.matches == 1u64
 }
@@ -226,7 +227,7 @@ test "a double click on a split pane's empty tab bar starts the tab in that pane
     split_pane(mut s, false)
     assert s.pane == 1u64
     double_click(mut s, side_w(s) + pane_w(s) - 20.0, 20.0)
-    assert s.pane == 0u64 && s.panes[0u64].tabs.len() == 2u64 && s.panes[1u64].tabs.len() == 1u64
+    assert s.pane == 0u64 && s.panes[0u64].tabs.len() == 3u64 && s.panes[1u64].tabs.len() == 1u64
     assert s.docs.len() == 3u64 && s.docs[s.cur].path.len() == 0u64
     double_click(mut s, 900.0, 20.0)
     assert s.pane == 1u64 && s.panes[1u64].tabs.len() == 2u64 && s.docs.len() == 4u64
@@ -395,13 +396,20 @@ test "a click in the gutter folds, in either pane" {
     let sh = ui.FakeShell {}
     let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
     let there = pane_doc(s, 1u64)
-    let x = side_w(s) + pane_w(s) + 6.0
+    // The arrow stands at the gutter's right end.
+    let x = side_w(s) + pane_w(s) + gutter(s) - 8.0
     let y = TAB_H + 5.0
     w.input_with(mut s, .Move { x, y }, draw, test_on)
     assert s.zone == .Gutter && s.pointer == ui.PointerCursor.Pointer
     let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
     w.input_with(mut s, .Down { x, y }, draw, test_on)
     assert s.pane == 1u64 && s.docs[there].folds.len() == 1u64
+    w.input_with(mut s, .Up { x, y }, draw, test_on)
+    // The line number selects its line and folds nothing.
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let at = side_w(s) + pane_w(s) + 6.0
+    w.input_with(mut s, .Down { x: at, y }, draw, test_on)
+    assert s.docs[there].folds.len() == 1u64 && sel_from(s.docs[there]) == 0u64 && sel_to(s.docs[there]) > 0u64
 }
 
 /// Drag slowly over a few rows below folded blocks, and check nothing scrolls away.

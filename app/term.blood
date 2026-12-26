@@ -54,7 +54,7 @@ fn term_at(s: State, d: u64) -> u64 {
 }
 
 /// What a tab is called.
-fn tab_name(d: Doc) -> str { if d.term != 0u64 || d.view_mode == .Diff { copy_str(d.title) } else { base_name(d.path) } }
+fn tab_name(d: Doc) -> str { if d.term != 0u64 || d.view_mode == .Diff || (d.path.len() == 0u64 && d.title.len() > 0u64) { copy_str(d.title) } else { base_name(d.path) } }
 
 /// A shell names itself by its path at first; its name says enough.
 fn term_title(raw: str) -> str {
@@ -80,6 +80,23 @@ fn new_term(mut s: State) {
         s.docs.push(move d)
         s.cur = s.docs.len() - 1u64
     }
+}
+
+/// Ctrl+`: to the terminal, and from it back to the file; with none yet, a new one.
+fn toggle_term(mut s: State) {
+    close_palette(mut s)
+    if s.docs[s.cur].term != 0u64 {
+        if s.term_back < s.docs.len() && s.docs[s.term_back].term == 0u64 { pick_tab(mut s, s.term_back); return }
+        for k in 0..s.docs.len() { if s.docs[k].term == 0u64 { pick_tab(mut s, k); return } }
+        return
+    }
+    s.term_back = s.cur
+    let k = s.docs.len()
+    while k > 0u64 {
+        k -= 1u64
+        if s.docs[k].term != 0u64 { pick_tab(mut s, k); return }
+    }
+    new_term(mut s)
 }
 
 /// Forget the terminal of a tab that is closing; the window loop ends its shell.
@@ -445,13 +462,17 @@ fn end_live(move l: Live) -> Shellproc {
     p
 }
 
-/// Close the tabs whose shell has ended. Asked a few times a second.
-fn reap(mut s: State, live: Vec<Live>) -> bool needs { Con } {
+/// Mark the tabs whose shell has ended: their last output stays to be read. Asked a few times
+/// a second.
+fn reap(mut s: State, mut live: Vec<Live>) -> bool needs { Con } {
     let any = false
     for k in 0..live.len() {
         if live[k].process == 0u64 || Con.wait_for(live[k].process, 0u32) != 0u32 { continue }
+        let code: u32 = 0
+        let _ = Con.exit_code(live[k].process, mut code)
+        live[k].process = 0u64
         let d = term_tab(s, live[k].id)
-        if d != NONE { drop_tab(mut s, d); any = true }
+        if d != NONE { s.docs[d].title = "Ended with ${code}"; any = true }
     }
     any
 }

@@ -7,7 +7,7 @@ namespace hema
 fn map_first(s: State, height: f32) -> u64 {
     let n = s.cur
     let rows = (height / MAP_ROW).to_u64()
-    let total = s.docs[n].lines.len()
+    let total = visible_line_count(s.docs[n])
     if total <= rows { return 0u64 }
     let mt = max_top(s)
     if mt <= 0.0 { return 0u64 }
@@ -21,12 +21,14 @@ fn paint_map(mut v: ui.View<Msg>, s: State, height: f32) {
     let d = s.docs[n]
     if d.blank || is_readonly_doc(d) { return }
     let first = map_first(s, height)
-    let view_slot = (d.top / line_h(s)).to_u64()
-    let view_first = if d.folds.is_empty() { view_slot } else { visual_to_doc_line(d, view_slot) }
+    // One row per line on show: folded lines take no room here either.
+    let view_first = (d.top / line_h(s)).to_u64()
     let nlines = d.lines.len()
+    let total = visible_line_count(d)
+    let from = visual_to_doc_line(d, first)
     let box_y = view_first.to_f32() * MAP_ROW - first.to_f32() * MAP_ROW
     let on = s.map_grab || s.zone == .Map
-    let shown = std.num.min(page(s), std.num.max(nlines, view_first + 1u64) - view_first)
+    let shown = std.num.min(page(s), std.num.max(total, view_first + 1u64) - view_first)
     round_fill(mut v, 0.0, box_y, MAP_W - 6.0, shown.to_f32() * MAP_ROW, 4.0, ink(mix(th.bg, th.fg, if on { 28u32 } else { 16u32 })))
 
     // Diagnostic background row tints (painted behind line bars, O(visible) via binary search).
@@ -37,13 +39,13 @@ fn paint_map(mut v: ui.View<Msg>, s: State, height: f32) {
     let err_bg = ink(mix(th.bg, ALARM_RED, 28u32))
     let warn_bg = ink(mix(th.bg, th.number, 24u32))
     if has_diags {
-        let max_line = std.num.min(first + (height / MAP_ROW).to_u64() + 1u64, nlines)
-        let dt = diag_lower_bound(d.lsp_diags, first)
+        let max_line = std.num.min(visual_to_doc_line(d, first + (height / MAP_ROW).to_u64()) + 1u64, nlines)
+        let dt = diag_lower_bound(d.lsp_diags, from)
         let last_tinted = max_line + 1u64
         while dt < d.lsp_diags.len() && d.lsp_diags[dt].line < max_line {
             let sp = d.lsp_diags[dt]
-            if sp.line != last_tinted && (sp.sev == .Error || sp.sev == .Warning) {
-                fill(mut v, 4.0, (sp.line - first).to_f32() * MAP_ROW, MAP_W - 10.0, 3.0, if sp.sev == .Error { err_bg } else { warn_bg })
+            if sp.line != last_tinted && (sp.sev == .Error || sp.sev == .Warning) && line_shown(d, sp.line) {
+                fill(mut v, 4.0, map_y(d, sp.line, first), MAP_W - 10.0, 3.0, if sp.sev == .Error { err_bg } else { warn_bg })
                 last_tinted = sp.line
             }
             dt += 1u64
@@ -62,9 +64,10 @@ fn paint_map(mut v: ui.View<Msg>, s: State, height: f32) {
     let g_len = d.git_marks.len()
     let tab = d.tab
     let bytes: [u8] = d.text
-    let l = first
+    let l = from
+    let row: u64 = 0
     while l < nlines {
-        let y = (l - first).to_f32() * MAP_ROW
+        let y = row.to_f32() * MAP_ROW
         if y > height { break }
         let gm: u8 = if has_git && l < g_len { d.git_marks[l] } else { GIT_CLEAN }
         if gm == GIT_ADDED {
@@ -92,22 +95,23 @@ fn paint_map(mut v: ui.View<Msg>, s: State, height: f32) {
             let bar_w = std.f32.min((e - i).to_f32(), std.f32.max(MAP_W - bar_x - 8.0, 2.0))
             fill(mut v, bar_x, y, bar_w, 2.0, bar_col)
         }
-        l += 1u64
+        row += 1u64
+        l = next_visible_line(d, l + 1u64)
     }
 
     // The caret's line on the left.
     let mark = ink(th.accent)
     let at = line_of(d, d.caret)
-    if at >= first && at < l { fill(mut v, 0.0, (at - first).to_f32() * MAP_ROW, 4.0, 2.5, mark) }
+    if at >= from && at < l && line_shown(d, at) { fill(mut v, 0.0, map_y(d, at, first), 4.0, 2.5, mark) }
 
     // Diagnostic markers on the right edge (Error, Warning, Info — O(visible)).
     if has_diags {
-        let di = diag_lower_bound(d.lsp_diags, first)
+        let di = diag_lower_bound(d.lsp_diags, from)
         while di < d.lsp_diags.len() && d.lsp_diags[di].line < l {
             let sp = d.lsp_diags[di]
-            if sp.sev == .Error || sp.sev == .Warning || sp.sev == .Info {
+            if (sp.sev == .Error || sp.sev == .Warning || sp.sev == .Info) && line_shown(d, sp.line) {
                 let dc = if sp.sev == .Error { err_ink } else if sp.sev == .Warning { warn_ink } else { info_ink }
-                fill(mut v, MAP_W - 6.0, (sp.line - first).to_f32() * MAP_ROW, 5.0, 2.5, dc)
+                fill(mut v, MAP_W - 6.0, map_y(d, sp.line, first), 5.0, 2.5, dc)
             }
             di += 1u64
         }
@@ -115,17 +119,25 @@ fn paint_map(mut v: ui.View<Msg>, s: State, height: f32) {
 
     let wanted = sought_now(s)
     // One pass over the bytes shown. A regular expression is too slow to run over this many lines.
-    if wanted.len() == 0u64 || l == first { return }
+    if wanted.len() == 0u64 || l == from { return }
     let opts = if s.mode == .Find || s.mode == .ReplaceWith { find_opts(s) } else { vim_search_opts(s) }
     if opts.regex { return }
     let piv = pivot(wanted)
     let end = shown_end(d, l - 1u64)
-    let k = first
+    let k = from
     while k < l {
         let hit = scan_match(d.text, d.lines[k], end, wanted, opts, piv)
         let m = if hit is .Some(m) { m.anchor } else { break }
         while k + 1u64 < l && d.lines[k + 1u64] <= m { k += 1u64 }
-        fill(mut v, MAP_W - 5.0, (k - first).to_f32() * MAP_ROW, 4.0, 2.0, mark)
+        if line_shown(d, k) { fill(mut v, MAP_W - 5.0, map_y(d, k, first), 4.0, 2.0, mark) }
         k += 1u64
     }
 }
+
+/// Is `line` outside every fold?
+fn line_shown(d: Doc, line: u64) -> bool {
+    d.folds.is_empty() || visual_to_doc_line(d, doc_to_visual_line(d, line)) == line
+}
+
+/// Where a line on show at or after the map's first row is drawn.
+fn map_y(d: Doc, line: u64, first: u64) -> f32 { (doc_to_visual_line(d, line) - first).to_f32() * MAP_ROW }

@@ -1,0 +1,37 @@
+namespace hema
+
+/// `a.go` with one conflict, in a repository that is merging.
+fn torn_file() -> State {
+    let s = repo_with("a\n", "x\n<<<<<<< HEAD\nmine\n=======\ntheirs\n>>>>>>> other\ny\n")
+    s.merging = true
+    s.git.loose.push(ChangedFile { path: copy_str("a.go"), kind: 'U' })
+    s
+}
+
+test "a button after a conflict marker takes a side, and undo puts it back" {
+    let want = ["x\nmine\ny\n", "x\ntheirs\ny\n", "x\nmine\ntheirs\ny\n"]
+    for k in 0..3u64 {
+        let s = torn_file()
+        let before = copy_str(s.docs[0u64].text)
+        assert conflicted(s, 0u64)
+        let col = mark_cols(12u64, k)[0u64] + 1u64
+        update(mut s, .Click(1u64, col, false, 1u32))
+        assert s.docs[0u64].text == want[k]
+        update(mut s, .Key(ui.KeyIn.Char { ch: 122u32 }, ui.Mods { cmd: true }))
+        assert s.docs[0u64].text == before
+    }
+}
+
+test "nothing is committed while a file is in conflict" {
+    let s = torn_file()
+    s.git.count = 1u64
+    commit_now(mut s, "x")
+    assert s.git_jobs.is_empty() && s.note == "Resolve the conflicts first"
+}
+
+test "the text of a marker line is still just text" {
+    let s = torn_file()
+    update(mut s, .Click(1u64, 3u64, false, 1u32))
+    assert s.docs[0u64].caret == 5u64
+    assert bar_kind(s) == .Merge && bar_button(s, .Merge, 0u64) == "Finish merge"
+}

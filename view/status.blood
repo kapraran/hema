@@ -1,14 +1,12 @@
 namespace hema
 
-// The status bar, which turns red while unsaved work waits for a second press.
+// The status bar: the branch, problems and one message on the left, the caret and the file's
+// settings on the right. It turns red, with buttons, while something waits for an answer.
 
-/// A warning across the whole bar: the one place that is solid red.
-fn paint_alarm(mut v: ui.View<Msg>, what: str, width: f32) {
-    fill(mut v, 0.0, 0.0, width, STATUS_H, ink(ALARM_RED))
-    label(mut v, what, 16.0, 0.0, width - 32.0, STATUS_H, ink(0xffffff), sans())
-}
+const GLYPH_ERROR: str = "\u{E783}"
+const GLYPH_WARN: str = "\u{E7BA}"
 
-/// Short path for the status bar: workspace-relative when inside `root`, else left-truncated.
+/// Short path for a message: workspace-relative when inside `root`, else left-truncated.
 /// Avoids allocating when `root` and `path` already use forward slashes.
 fn status_path(root: str, path: str) -> str {
     let p_has_bs = std.bytes.find_byte(path, 0u64, path.len(), 92u8) < path.len()
@@ -33,15 +31,34 @@ fn status_path(root: str, path: str) -> str {
     "…${p[from..p.len()]}"
 }
 
-/// Where the indentation, line ending and language start, and where the last one ends. All at
-/// `width` when the bar shows something else.
-fn status_marks(mut v: ui.View<Msg>, s: State, width: f32) -> [f32; 4] {
+/// Where the caret place, indentation, line ending and language start, and where the last one
+/// ends. All at `width` when the bar shows something else.
+fn status_marks(mut v: ui.View<Msg>, s: State, width: f32) -> [f32; 5] {
     let d = s.docs[s.cur]
-    if d.blank || !can_edit(d) || bar_taken(s) || s.git_failed.len() > 0u64 { return [width, width, width, width] }
+    if d.blank || !can_edit(d) || d.view_mode != .Source || bar_taken(s) || s.git_failed.len() > 0u64 { return [width, width, width, width, width] }
     let end = width - 6.0
-    let lang = end - v.measure_text(d.lang.label(), sans()) - 20.0
-    let ending = lang - v.measure_text(ending_name(d), sans()) - 20.0
-    [ending - v.measure_text(indent_name(d), sans()) - 20.0, ending, lang, end]
+    let lang = end - v.measure_text(d.lang.label(), sans()) - (if lsp_trouble(s) { 36.0 } else { 20.0 })
+    // A narrow window gives up the line ending first, then the indentation.
+    let ending = if width >= 700.0 { lang - v.measure_text(ending_name(d), sans()) - 20.0 } else { lang }
+    let indent = if width >= 620.0 { ending - v.measure_text(indent_name(d), sans()) - 20.0 } else { ending }
+    [indent - v.measure_text(place_name(d), sans()) - 20.0, indent, ending, lang, end]
+}
+
+fn place_name(d: Doc) -> str {
+    let l = line_of(d, d.caret)
+    "Ln ${l + 1u64}, Col ${column(d.text, d.lines[l], d.caret, d.tab) + 1u64}"
+}
+
+/// How much is selected: characters, or lines when there is a great deal. Empty without any.
+fn picked_name(d: Doc) -> str {
+    if !d.extra.is_empty() { return "${d.extra.len() + 1u64} cursors" }
+    let a = sel_from(d)
+    let b = sel_to(d)
+    if b <= a { return copy_str("") }
+    if b - a > 65536u64 { return "${line_of(d, b) - line_of(d, a) + 1u64} lines selected" }
+    let n: u64 = 0
+    for k in a..b { if !is_cont(d.text.byte(k)) { n += 1u64 } }
+    "${n} selected"
 }
 
 fn ending_name(d: Doc) -> str { if is_crlf(d) { "CRLF" } else { "LF" } }
@@ -53,29 +70,41 @@ fn indent_name(d: Doc) -> str {
     }
 }
 
+/// The current file's language server is not running.
+fn lsp_trouble(s: State) -> bool {
+    if s.lsp_servers.is_empty() { return false }
+    let k = lsp_at(s, s.docs[s.cur].path)
+    k != NONE && s.lsp_servers[k].status == .Failed
+}
+
+fn lsp_starting(s: State) -> bool {
+    if s.lsp_servers.is_empty() { return false }
+    let k = lsp_at(s, s.docs[s.cur].path)
+    k != NONE && s.lsp_servers[k].status == .Starting
+}
+
 /// The whole bar shows a warning, a question or Vim's command line.
 fn bar_taken(s: State) -> bool {
     s.armed != 0u64 || s.git_ask != .Nothing || s.docs[s.cur].conflict || s.docs[s.cur].gone || (s.settings.vim && s.vim.line_on)
 }
 
-/// Buttons of the bar: the left edge and width of each, against its right end.
+/// Buttons of the bar, left to right, against its right end: the left edge and width of each.
 @derive(Copy) pub struct BarMap {
     kind: BarKind = .Nothing
-    at: [f32; 2] = [0.0, 0.0]
-    wide: [f32; 2] = [0.0, 0.0]
+    at: [f32; 3] = [0.0, 0.0, 0.0]
+    wide: [f32; 3] = [0.0, 0.0, 0.0]
 }
 
 fn bar_map(mut v: ui.View<Msg>, s: State, width: f32) -> BarMap {
     let m = BarMap { kind: bar_kind(s) }
     if m.kind == .Nothing { return m }
     let x = width - 6.0
-    for k in 0..2u64 {
-        // A failure nothing gets past has only the button that puts it away.
-        if m.kind == .Fix && k == 1u64 && s.git_fix == .Nothing { break }
-        let b = if m.kind == .Fix && s.git_fix == .Nothing { 0u64 } else { 1u64 - k }
-        m.wide[b] = std.f32.round(v.measure_text(bar_button(s, m.kind, b), sans())) + 20.0
-        x -= m.wide[b]
-        m.at[b] = x
+    let k = bar_count(s, m.kind)
+    while k > 0u64 {
+        k -= 1u64
+        m.wide[k] = std.f32.round(v.measure_text(bar_button(s, m.kind, k), sans())) + 20.0
+        x -= m.wide[k]
+        m.at[k] = x
         x -= 6.0
     }
     m
@@ -83,18 +112,50 @@ fn bar_map(mut v: ui.View<Msg>, s: State, width: f32) -> BarMap {
 
 /// The button under `x`, or `NONE`.
 fn bar_at(m: BarMap, x: f32) -> u64 {
-    for k in 0..2u64 { if m.wide[k] > 0.0 && x >= m.at[k] && x < m.at[k] + m.wide[k] { return k } }
+    for k in 0..3u64 { if m.wide[k] > 0.0 && x >= m.at[k] && x < m.at[k] + m.wide[k] { return k } }
     NONE
 }
 
 fn paint_bar(mut v: ui.View<Msg>, s: State, m: BarMap, th: Theme) {
-    let red = m.kind == .Ask
-    for k in 0..2u64 {
+    let red = m.kind != .Fix && m.kind != .Merge
+    for k in 0..3u64 {
         if m.wide[k] <= 0.0 { continue }
         let lit = s.zone == .Bar(k)
         let back = if red { mix(ALARM_RED, 0xffffff, if lit { 90u32 } else { 45u32 }) } else if lit { picked(th) } else { raised(th) }
         round_fill(mut v, m.at[k], 3.0, m.wide[k], STATUS_H - 6.0, 4.0, ink(back))
         label_mid(mut v, bar_button(s, m.kind, k), m.at[k], 0.0, m.wide[k], STATUS_H, ink(if red { 0xffffff } else if lit { th.fg } else { soft(th) }), sans())
+    }
+}
+
+/// What the red bar says.
+fn bar_words(s: State, kind: BarKind) -> str {
+    let n = s.cur
+    match kind {
+        .Ask => git_question(s)
+        .Tab => "${tab_name(s.docs[std.num.min(s.armed - 1u64, s.docs.len() - 1u64)])} is not saved"
+        .Quit => {
+            let lost = lost_on_quit(s)
+            if lost == 1u64 { copy_str("1 file is not saved") } else { "${lost} files are not saved" }
+        }
+        .Gone => "${tab_name(s.docs[n])} was deleted on disk"
+        .Merge => {
+            let left: u64 = 0
+            for f in s.git.loose { if f.kind == 'U' { left += 1u64 } }
+            if left == 0u64 { copy_str("Merging") } else if left == 1u64 { copy_str("Merging, 1 file in conflict") } else { "Merging, ${left} files in conflict" }
+        }
+        _ => "${tab_name(s.docs[n])} changed on disk"
+    }
+}
+
+/// A hollow three-node Git branch (10.5 by 13.5 px) with its top left at `(x, y)`.
+fn paint_branch_icon(mut v: ui.View<Msg>, x: f32, y: f32, fg: ui.Color) {
+    let clear = ui.Color.clear()
+    round_fill(mut v, x + 1.6, y + 4.0, 1.3, 5.5, 0.65, fg)
+    round_fill(mut v, x + 7.6, y + 4.0, 1.3, 4.0, 0.65, fg)
+    round_fill(mut v, x + 2.5, y + 6.7, 6.4, 1.3, 0.65, fg)
+    let dots: [[f32; 2]; 3] = [[0.0, 0.0], [0.0, 9.0], [6.0, 0.0]]
+    for at in dots {
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x + at[0u64], y + at[1u64], 4.5, 4.5), fill: clear, radius: 2.25, border_w: 1.35, border_color: fg })
     }
 }
 
@@ -108,120 +169,73 @@ fn status_branch_w(mut v: ui.View<Msg>, s: State) -> f32 {
 
 fn paint_branch_chip(mut v: ui.View<Msg>, s: State, bw: f32, th: Theme, base_color: ui.Color) {
     let hover = s.zone == .Branch
-    let active = s.mode == .Choose && s.choosing == .GitHub
+    let active = s.mode == .Choose && (s.choosing == .GitHub || s.choosing == .Branch)
     if hover || active {
         round_fill(mut v, 6.0, 3.0, bw - 2.0, STATUS_H - 5.0, 4.0, ink(if active { raised(th) } else { hovered(th) }))
     }
     let fg = if hover || active { ink(th.fg) } else { base_color }
-    // Hollow 3-node Git branch icon (10.5 x 13.5 px, centered in STATUS_H).
-    let clear = ui.Color.clear()
-    round_fill(mut v, 14.6, 10.5, 1.3, 5.5, 0.65, fg)
-    round_fill(mut v, 20.6, 10.5, 1.3, 4.0, 0.65, fg)
-    round_fill(mut v, 15.5, 13.2, 6.4, 1.3, 0.65, fg)
-    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(13.0, 6.5, 4.5, 4.5), fill: clear, radius: 2.25, border_w: 1.35, border_color: fg })
-    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(13.0, 15.5, 4.5, 4.5), fill: clear, radius: 2.25, border_w: 1.35, border_color: fg })
-    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(19.0, 6.5, 4.5, 4.5), fill: clear, radius: 2.25, border_w: 1.35, border_color: fg })
+    paint_branch_icon(mut v, 13.0, 6.5, fg)
     label(mut v, s.branch, 28.0, 0.0, bw - 30.0, STATUS_H, fg, sans())
     let state = branch_state(s)
     if state.len() > 0u64 {
         let x = 40.0 + v.measure_text(s.branch, sans())
-        label(mut v, state, x, 0.0, bw - x + 6.0, STATUS_H, if hover || active { fg } else { ink(th.fg) }, sans())
+        label(mut v, state, x, 0.0, bw - x + 6.0, STATUS_H, ink(faint(th)), sans())
     }
-}
-
-/// Label for the active file's LSP indicator in the status bar, empty when inactive or not an LSP file.
-fn lsp_badge_label(s: State) -> str {
-    let d = s.docs[s.cur]
-    if !s.settings.lsp_enabled || s.lsp_status == .Off || d.blank || !can_edit(d) || !is_lsp_file(s, d.path) || bar_taken(s) || s.git_failed.len() > 0u64 {
-        return copy_str("")
-    }
-    match s.lsp_status {
-        .Starting => copy_str("LSP…")
-        .Ready => if s.lsp_server_name.len() > 0u64 { copy_str(s.lsp_server_name) } else { copy_str("LSP") }
-        .Failed => copy_str("LSP failed")
-        .Off => copy_str("")
-    }
-}
-
-/// Width of the active-file LSP indicator on the left of the bar, 0 when hidden.
-fn status_lsp_badge_w(mut v: ui.View<Msg>, s: State) -> f32 {
-    let lbl = lsp_badge_label(s)
-    if lbl.len() == 0u64 { return 0.0 }
-    v.measure_text(lbl, sans()) + 24.0
-}
-
-fn paint_lsp_badge(mut v: ui.View<Msg>, s: State, x: f32, w: f32, th: Theme, base_color: ui.Color) {
-    let lbl = lsp_badge_label(s)
-    let dot = match s.lsp_status {
-        .Ready => ink(th.added)
-        .Starting => ink(th.number)
-        .Failed => ink(ALARM_RED)
-        .Off => base_color
-    }
-    let fg = if s.lsp_status == .Failed { ink(ALARM_RED) } else { base_color }
-    round_fill(mut v, x + 7.0, 10.0, 6.0, 6.0, 3.0, dot)
-    label(mut v, lbl, x + 17.0, 0.0, w - 19.0, STATUS_H, fg, sans())
 }
 
 /// Width of the button that counts the problems of the file, 0 while there are none.
 fn status_lsp_w(mut v: ui.View<Msg>, s: State) -> f32 {
-    if s.docs[s.cur].lsp_diags.is_empty() || !s.settings.diagnostics || s.docs[s.cur].blank || !can_edit(s.docs[s.cur]) || bar_taken(s) { return 0.0 }
-    v.measure_text(problem_count(s.docs[s.cur]), sans()) + 26.0
+    let d = s.docs[s.cur]
+    if d.lsp_diags.is_empty() || !s.settings.diagnostics || d.blank || !can_edit(d) || bar_taken(s) { return 0.0 }
+    let e = d.lsp_errs
+    let w = d.lsp_warns
+    let wide: f32 = 8.0
+    if e > 0u64 { wide += v.measure_text("${e}", sans()) + 24.0 }
+    if w > 0u64 { wide += v.measure_text("${w}", sans()) + 24.0 }
+    if e == 0u64 && w == 0u64 { wide += v.measure_text(problem_count(d), sans()) + 8.0 }
+    wide
 }
 
 fn problem_count(d: Doc) -> str {
     let e = d.lsp_errs
     let w = d.lsp_warns
-    let total = d.lsp_diags.len()
-    if e > 0u64 && w > 0u64 {
-        "${e}E ${w}W"
-    } else if e > 0u64 {
-        if e == 1u64 { copy_str("1 error") } else { "${e} errors" }
-    } else if w > 0u64 {
-        if w == 1u64 { copy_str("1 warning") } else { "${w} warnings" }
-    } else if total == 1u64 {
-        copy_str("1 info")
-    } else {
-        "${total} info"
-    }
+    let errors = if e == 1u64 { copy_str("1 error") } else { "${e} errors" }
+    let warnings = if w == 1u64 { copy_str("1 warning") } else { "${w} warnings" }
+    if e > 0u64 && w > 0u64 { "${errors}, ${warnings}" }
+    else if e > 0u64 { errors }
+    else if w > 0u64 { warnings }
+    else if d.lsp_diags.len() == 1u64 { copy_str("1 note") }
+    else { "${d.lsp_diags.len()} notes" }
 }
 
 fn paint_lsp_chip(mut v: ui.View<Msg>, s: State, d: Doc, x: f32, w: f32, th: Theme, base_color: ui.Color) {
     let hover = s.zone == .Lsp
-    let active = s.problems_open
+    let active = s.mode == .Choose && s.choosing == .Problem
     if hover || active {
         round_fill(mut v, x, 3.0, w, STATUS_H - 5.0, 4.0, ink(if active { raised(th) } else { hovered(th) }))
     }
-    round_fill(mut v, x + 7.0, 10.0, 6.0, 6.0, 3.0, if d.lsp_errs > 0u64 { ink(ALARM_RED) } else { ink(th.number) })
-    label(mut v, problem_count(d), x + 18.0, 0.0, w - 20.0, STATUS_H, if hover || active { ink(th.fg) } else { base_color }, sans())
+    let fg = if hover || active { ink(th.fg) } else { base_color }
+    let at = x + 8.0
+    let kinds = [d.lsp_errs, d.lsp_warns]
+    for k in 0..2u64 {
+        if kinds[k] == 0u64 { continue }
+        let tone = if k == 0u64 { ink(ALARM_RED) } else { ink(th.number) }
+        label(mut v, if k == 0u64 { GLYPH_ERROR } else { GLYPH_WARN }, at, 0.0, 14.0, STATUS_H, tone, glyph(11.0))
+        let n = "${kinds[k]}"
+        let wide = v.measure_text(n, sans()) + 2.0
+        label(mut v, n, at + 17.0, 0.0, wide, STATUS_H, fg, sans())
+        at += wide + 22.0
+    }
+    if d.lsp_errs == 0u64 && d.lsp_warns == 0u64 { label(mut v, problem_count(d), at, 0.0, w - 8.0, STATUS_H, fg, sans()) }
 }
 
-fn paint_status(mut v: ui.View<Msg>, s: State, width: f32, marks: [f32; 4], branch_w: f32, lsp_badge_w: f32, lsp_w: f32, bar: BarMap) {
+fn paint_status(mut v: ui.View<Msg>, s: State, width: f32, marks: [f32; 5], branch_w: f32, lsp_w: f32, bar: BarMap) {
     let th = theme(s.theme)
     let n = s.cur
-    if bar.kind == .Ask {
-        paint_alarm(mut v, git_question(s), width)
+    if bar.kind != .Nothing && bar.kind != .Fix && bar.kind != .Merge {
+        fill(mut v, 0.0, 0.0, width, STATUS_H, ink(ALARM_RED))
+        label(mut v, bar_words(s, bar.kind), 16.0, 0.0, std.f32.max(bar.at[0u64] - 28.0, 40.0), STATUS_H, ink(0xffffff), sans())
         paint_bar(mut v, s, bar, th)
-        return
-    }
-    if s.armed != 0u64 {
-        let what = if s.armed == ARMED_QUIT {
-            "${lost_on_quit(s)} unsaved — Ctrl+S saves, close again to discard"
-        } else {
-            "${base_name(s.docs[s.armed - 1u64].path)} is not saved — close it again to discard, Ctrl+S saves"
-        }
-        paint_alarm(mut v, what, width)
-        return
-    }
-    if s.docs[n].conflict || s.docs[n].gone {
-        let what = if s.docs[n].gone {
-            "Deleted on disk — Ctrl+S puts it back"
-        } else if s.overwrite == n + 1u64 {
-            "Changed on disk — Ctrl+S again overwrites it with yours"
-        } else {
-            "Changed on disk — Ctrl+S twice overwrites, File ▸ Reload takes theirs"
-        }
-        paint_alarm(mut v, what, width)
         return
     }
     fill(mut v, 0.0, 0.0, width, 1.0, ink(seam(th)))
@@ -231,112 +245,101 @@ fn paint_status(mut v: ui.View<Msg>, s: State, width: f32, marks: [f32; 4], bran
         label(mut v, "${prefix}${s.vim.line}", 16.0, 0.0, width - 32.0, STATUS_H, ink(th.fg), ui.Font.sized(12.0, ui.FACE_MONO))
         return
     }
-    let left_x: f32 = if branch_w > 0.0 {
+    let left_x: f32 = 16.0
+    if branch_w > 0.0 {
         paint_branch_chip(mut v, s, branch_w, th, color)
-        branch_w + 14.0
-    } else {
-        16.0
-    }
-    let badge_x: f32 = if branch_w > 0.0 { branch_w + 10.0 } else { 8.0 }
-    if lsp_badge_w > 0.0 {
-        paint_lsp_badge(mut v, s, badge_x, lsp_badge_w, th, color)
-        left_x = badge_x + lsp_badge_w + 10.0
+        left_x = branch_w + 14.0
     }
     if lsp_w > 0.0 {
-        let chip_x = if lsp_badge_w > 0.0 { badge_x + lsp_badge_w + 6.0 } else { badge_x }
+        let chip_x = if branch_w > 0.0 { branch_w + 10.0 } else { 8.0 }
         paint_lsp_chip(mut v, s, s.docs[n], chip_x, lsp_w, th, color)
         left_x = chip_x + lsp_w + 10.0
     }
+    if bar.kind == .Merge {
+        label(mut v, bar_words(s, bar.kind), left_x + 2.0, 0.0, std.f32.max(bar.at[0u64] - left_x - 14.0, 40.0), STATUS_H, ink(th.fg), sans())
+        paint_bar(mut v, s, bar, th)
+        return
+    }
     if bar.kind == .Fix {
         // Why the last command failed, and what would get past it.
-        let end = if bar.wide[1u64] > 0.0 { std.f32.min(bar.at[0u64], bar.at[1u64]) } else { bar.at[0u64] }
-        round_fill(mut v, left_x + 2.0, 10.0, 6.0, 6.0, 3.0, ink(ALARM_RED))
-        label(mut v, s.git_failed, left_x + 16.0, 0.0, std.f32.max(end - left_x - 28.0, 40.0), STATUS_H, ink(th.fg), sans())
+        label(mut v, GLYPH_ERROR, left_x + 2.0, 0.0, 14.0, STATUS_H, ink(ALARM_RED), glyph(11.0))
+        label(mut v, s.git_failed, left_x + 20.0, 0.0, std.f32.max(bar.at[0u64] - left_x - 32.0, 40.0), STATUS_H, ink(th.fg), sans())
         paint_bar(mut v, s, bar, th)
         return
     }
-    if s.docs[n].blank {
-        label(mut v, s.note, left_x, 0.0, std.f32.max(width - left_x - 16.0, 40.0), STATUS_H, color, sans())
-        return
-    }
-    if s.docs[n].view_mode == .Diff {
-        let d = s.docs[n]
-        let sum = if d_is_equal(d) { copy_str("No changes") } else { "+${d.diff_added}  −${d.diff_removed}" }
-        let end = if bar.kind == .Hunks { bar.at[0u64] } else { width }
-        label(mut v, "${d.title}     ${sum}     ${s.note}", left_x, 0.0, std.f32.max(end - left_x - 16.0, 60.0), STATUS_H, color, sans())
-        paint_bar(mut v, s, bar, th)
-        return
-    }
-    if s.docs[n].term != 0u64 {
-        let t = term_at(s, n)
-        let back = if t == NONE { 0u64 } else { s.terms[t].snap.scroll.viewport_offset }
-        label(mut v, if back > 0u64 { "${back} lines back     ${s.note}" } else { copy_str(s.note) }, left_x, 0.0, std.f32.max(width - left_x - 140.0, 60.0), STATUS_H, color, sans())
-        label_end(mut v, "Terminal", width - 136.0, 0.0, 120.0, STATUS_H, color, sans())
-        return
-    }
-    if s.docs[n].unopened.len() > 0u64 {
-        let info = if s.docs[n].size_bytes > 0u64 { "${s.docs[n].unopened}  ·  ${format_bytes(s.docs[n].size_bytes)}" } else { copy_str(s.docs[n].unopened) }
-        label(mut v, info, left_x, 0.0, std.f32.max(width - left_x - 16.0, 40.0), STATUS_H, color, sans())
-        return
-    }
-    if is_img_doc(s.docs[n]) {
-        let scale = image_scale(s.docs[n], pane_w(s), code_h(s), s.settings.image_upscale)
-        let pct = std.f32.round(scale * 100.0).to_u64()
-        let left_info = "${s.docs[n].img_w} × ${s.docs[n].img_h}     ${image_format_name(s.docs[n].img_fmt)}     ${format_bytes(s.docs[n].size_bytes)}     ${s.note}"
-        label(mut v, left_info, left_x, 0.0, std.f32.max(width - left_x - 240.0, 60.0), STATUS_H, color, sans())
-        let fit_tag = if s.docs[n].img_zoom == 0.0 { " (Fit)" } else { "" }
-        label_end(mut v, "${pct}%${fit_tag}     Read-only", width - 236.0, 0.0, 220.0, STATUS_H, color, sans())
-        return
-    }
-    if s.docs[n].view_mode == .Hex && !s.docs[n].hex_bytes.is_empty() {
-        let shown = s.docs[n].hex_bytes.len()
-        let size_note = if s.docs[n].size_bytes > shown { "first ${format_bytes(shown)} of ${format_bytes(s.docs[n].size_bytes)}" } else { format_bytes(shown) }
-        label(mut v, "${status_path(s.root, s.docs[n].path)}     ${size_note}     ${s.note}", left_x, 0.0, std.f32.max(width - left_x - 200.0, 60.0), STATUS_H, color, sans())
-        label_end(mut v, "Hex     Read-only", width - 196.0, 0.0, 180.0, STATUS_H, color, sans())
-        return
-    }
-    if s.docs[n].view_mode == .Table {
-        let delim = csv_delim(s.docs[n])
-        let kind = if delim == 9u8 { "TSV Table" } else { "CSV Table" }
-        let rows = table_rows(s.docs[n])
-        label(mut v, "${status_path(s.root, s.docs[n].path)}     ${rows} rows     ${s.note}", left_x, 0.0, std.f32.max(width - left_x - 220.0, 60.0), STATUS_H, color, sans())
-        label_end(mut v, "${kind}     Read-only", width - 216.0, 0.0, 200.0, STATUS_H, color, sans())
-        return
-    }
-    if s.docs[n].view_mode == .Markdown {
-        let lines = s.docs[n].lines.len()
-        label(mut v, "${status_path(s.root, s.docs[n].path)}     ${lines} lines     ${s.note}", left_x, 0.0, std.f32.max(width - left_x - 240.0, 60.0), STATUS_H, color, sans())
-        label_end(mut v, "MD Preview     Ctrl+Shift+M", width - 236.0, 0.0, 220.0, STATUS_H, color, sans())
-        return
-    }
-    let caret = s.docs[n].caret
-    let l = line_of(s.docs[n], caret)
-    let picked = sel_to(s.docs[n]) - sel_from(s.docs[n])
-    let cursors = s.docs[n].extra.len()
-    let sel = if cursors > 0u64 { "${cursors + 1u64} cursors     " }
-        else if picked > 0u64 { "${picked} selected     " }
+    // The right end says what kind of thing is shown; the message has what is left.
+    let d = s.docs[n]
+    let right = if d.blank { copy_str("") }
+        else if d.view_mode == .Diff { copy_str("Read-only") }
+        else if d.term != 0u64 { if d.title.len() > 0u64 { copy_str(d.title) } else { copy_str("Terminal") } }
+        else if d.unopened.len() > 0u64 { if d.size_bytes > 0u64 { format_bytes(d.size_bytes) } else { copy_str("") } }
+        else if is_img_doc(d) {
+            let pct = std.f32.round(image_scale(d, pane_w(s), code_h(s), s.settings.image_upscale) * 100.0).to_u64()
+            let fit = if d.img_zoom == 0.0 { " (Fit)" } else { "" }
+            "${d.img_w} × ${d.img_h}     ${image_format_name(d.img_fmt)}     ${format_bytes(d.size_bytes)}     ${pct}%${fit}     Read-only"
+        }
+        else if d.view_mode == .Hex && !d.hex_bytes.is_empty() {
+            let shown = d.hex_bytes.len()
+            let size = if d.size_bytes > shown { "first ${format_bytes(shown)} of ${format_bytes(d.size_bytes)}" } else { format_bytes(shown) }
+            "${size}     Hex     Read-only"
+        }
+        else if d.view_mode == .Table {
+            let kind = if csv_delim(d) == 9u8 { "TSV table" } else { "CSV table" }
+            let cols = table_cols(d)
+            let cut = if cols > TABLE_MAX_COLS { "Columns 1 to ${TABLE_MAX_COLS} of ${cols}     " } else { copy_str("") }
+            "${cut}${table_rows(d)} rows     ${kind}     Read-only"
+        }
+        else if d.view_mode == .Markdown { "${d.lines.len()} lines     Markdown preview     Ctrl+Shift+M" }
         else { copy_str("") }
-    let sym = enclosing_sym_near(s.docs[n], l)
-    let rel = status_path(s.root, s.docs[n].path)
-    let crumb = if sym.len() > 0u64 { "${rel} › ${sym}     " } else if rel.len() > 0u64 { "${rel}     " } else { rel }
-    let place = "${sel}Ln ${l + 1u64}, Col ${column(s.docs[n].text, s.docs[n].lines[l], caret, s.docs[n].tab) + 1u64}"
-    let wide = v.measure_text(place, sans()) + 2.0
-    let at = marks[0u64] - 10.0 - wide
-    let vim_tag = if s.settings.vim {
-        let pk = pending_keys(s.vim)
-        if pk.len() > 0u64 { "${mode_label(s.vim.mode)}  ${pk}     " } else { "${mode_label(s.vim.mode)}     " }
-    } else { copy_str("") }
-    let text_room = at - left_x - 12.0
-    if text_room > 20.0 {
-        let body = if s.note.len() > 0u64 { "${vim_tag}${s.note}     ${crumb}" } else { "${vim_tag}${crumb}" }
-        label(mut v, body, left_x, 0.0, text_room, STATUS_H, color, sans())
+    let right_at = marks[0u64]
+    if right.len() > 0u64 {
+        let wide = v.measure_text(right, sans()) + 4.0
+        right_at = width - wide - 16.0
+        label(mut v, right, right_at, 0.0, wide, STATUS_H, color, sans())
     }
-    label(mut v, place, at, 0.0, wide, STATUS_H, color, sans())
-    let names = [indent_name(s.docs[n]), ending_name(s.docs[n]), s.docs[n].lang.label()]
-    for k in 0..3u64 {
+    let editing = marks[0u64] < width
+    if editing {
+        let picked = picked_name(d)
+        if picked.len() > 0u64 {
+            let wide = v.measure_text(picked, sans()) + 2.0
+            right_at = marks[0u64] - 8.0 - wide
+            label(mut v, picked, right_at, 0.0, wide, STATUS_H, ink(th.fg), sans())
+        }
+    }
+    let message = if d.unopened.len() > 0u64 { copy_str(d.unopened) }
+        else if d.term != 0u64 {
+            let t = term_at(s, n)
+            let back = if t == NONE { 0u64 } else { s.terms[t].snap.scroll.viewport_offset }
+            if back > 0u64 { "${back} lines back     ${s.note}" } else { copy_str(s.note) }
+        }
+        else if editing && s.settings.vim {
+            let pk = pending_keys(s.vim)
+            let keys = if pk.len() > 0u64 { "${mode_label(s.vim.mode)}  ${pk}" } else { copy_str(mode_label(s.vim.mode)) }
+            if s.note.len() > 0u64 { "${keys}     ${s.note}" } else { keys }
+        }
+        else { copy_str(s.note) }
+    let room = right_at - left_x - 16.0
+    if message.len() > 0u64 && room > 20.0 { label(mut v, message, left_x, 0.0, room, STATUS_H, color, sans()) }
+    if !editing { return }
+    let names = [place_name(d), indent_name(d), ending_name(d), d.lang.label()]
+    for k in 0..4u64 {
         let wide = marks[k + 1u64] - marks[k]
+        if wide <= 0.0 { continue }
         let hover = s.zone == .Status(k)
         if hover { round_fill(mut v, marks[k] + 1.0, 3.0, wide - 2.0, STATUS_H - 5.0, 4.0, ink(hovered(th))) }
-        label(mut v, names[k], marks[k] + 10.0, 0.0, wide - 8.0, STATUS_H, if hover { ink(th.fg) } else { color }, sans())
+        let tone = if hover { ink(th.fg) } else { color }
+        if k < 3u64 {
+            label(mut v, names[k], marks[k] + 10.0, 0.0, wide - 8.0, STATUS_H, tone, sans())
+            continue
+        }
+        // The language stands for its server too.
+        let x = marks[k] + 10.0
+        let trouble = lsp_trouble(s)
+        if trouble {
+            label(mut v, GLYPH_WARN, x, 0.0, 14.0, STATUS_H, ink(th.number), glyph(11.0))
+            x += 16.0
+        }
+        let name = if lsp_starting(s) { "${names[k]}…" } else { copy_str(names[k]) }
+        label(mut v, name, x, 0.0, marks[k + 1u64] - x, STATUS_H, if trouble { ink(th.number) } else { tone }, sans())
     }
 }

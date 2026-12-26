@@ -2,16 +2,25 @@ namespace hema
 
 // Painting of the cards over the code (`app/cards`). Only the open one costs anything.
 
+/// Where the buttons of the open change end, for the count beside them.
+fn peek_count(mut v: ui.View<Msg>, s: State, m: CardMap) {
+    let x = m.ends[1u64] + 8.0
+    label(mut v, "${s.peek.nth + 1u64} of ${s.peek.total}", x, m.btn_y, 80.0, CARD_BTN, ink(dimmed(theme(s.theme))), sans())
+}
+
 fn card_font(card: Card, k: u64) -> ui.Font { if card == .Change && k >= 2u64 { glyph(10.0) } else { sans() } }
 
 /// Where the open card is, with its buttons measured.
 fn card_map(mut v: ui.View<Msg>, s: State, cw: f32) -> CardMap {
     let card = card_open(s)
     if card == .Nothing { return CardMap {} }
-    let m = CardMap { card, at: card_box(s, card, cw), count: card_buttons(s, card), first: s.problems_first }
-    m.btn_y = m.at[3u64] - CARD_BTN - (if card == .Change { 6.0 } else { 10.0 })
+    let m = CardMap { card, at: card_box(s, card, cw), count: card_buttons(s, card) }
+    // A change has its buttons over the old lines, the others under what they say.
+    m.btn_y = if card == .Change { 6.0 } else { m.at[3u64] - CARD_BTN - 10.0 }
     let x = CARD_PAD
     for k in 0..m.count {
+        // The arrows of a change stand after its count.
+        if card == .Change && k == 2u64 { x += 70.0 }
         let wide = if card == .Change && k >= 2u64 { CARD_BTN } else { v.measure_text(card_button(s, card, k), card_font(card, k)) + 24.0 }
         x += std.f32.round(wide) + 6.0
         m.ends[k] = x
@@ -25,13 +34,14 @@ fn paint_card(mut v: ui.View<Msg>, s: State, m: CardMap, cw: f32) {
         .Author => paint_author(mut v, s, w)
         .Change => paint_change(mut v, s, w, cw)
         .Name => paint_name(mut v, s, w)
-        .Problems => { paint_problems(mut v, s, w); return }
         .About => paint_about(mut v, s, w)
         .Nothing => return
     }
     let th = theme(s.theme)
+    if m.card == .Change { peek_count(mut v, s, m) }
     let x = CARD_PAD
     for k in 0..m.count {
+        if m.card == .Change && k == 2u64 { x += 70.0 }
         let wide = m.ends[k] - 6.0 - x
         let lit = s.zone == .Card(k)
         let quiet = m.card == .Change && k >= 2u64
@@ -58,26 +68,24 @@ fn paint_change(mut v: ui.View<Msg>, s: State, w: f32, cw: f32) {
     let p = s.peek
     if p.rows == 0u64 { return }
     let shown = std.num.min(p.rows, PEEK_ROWS)
-    fill(mut v, 1.0, 4.0, w - 2.0, shown.to_f32() * lh, ink(mix(th.bg, th.removed, 28u32)))
+    fill(mut v, 1.0, PEEK_BAR, w - 2.0, shown.to_f32() * lh, ink(mix(th.bg, th.removed, 28u32)))
     let t = s.docs[s.cur].git_head_text
     let fits = ((w - 40.0) / cw).to_u64()
     let mono = ui.Font.sized(s.size, ui.FACE_MONO)
     let at = std.num.min(p.from, t.len())
-    let y: f32 = 4.0
-    for k in 0..shown {
+    for _skip in 0..p.top { at = std.num.min(std.bytes.find_byte(t, at, t.len(), 10u8) + 1u64, t.len()) }
+    let y: f32 = PEEK_BAR
+    for _k in 0..shown {
         let nl = std.bytes.find_byte(t, at, t.len(), 10u8)
         let e = if nl > at && t.byte(nl - 1u64) == 13u8 { nl - 1u64 } else { nl }
         label(mut v, "−", CARD_PAD, y, 14.0, lh, ink(dimmed(th)), mono)
-        if k + 1u64 == shown && p.rows > shown {
-            label(mut v, "${p.rows - shown + 1u64} more lines", 28.0, y, w - 40.0, lh, ink(dimmed(th)), sans())
-        } else {
-            let line = untab(t, at, e, s.docs[s.cur].tab, fits)
-            let _ = v.paint_text(line, ui.PaintText { at: ui.Rect.new(28.0, y + 1.0, w - 32.0, lh), color: ink(th.fg), font: mono })
-        }
+        let line = untab(t, at, e, s.docs[s.cur].tab, fits)
+        let _ = v.paint_text(line, ui.PaintText { at: ui.Rect.new(28.0, y + 1.0, w - 32.0, lh), color: ink(th.fg), font: mono })
         if nl >= t.len() { break }
         at = nl + 1u64
         y += lh
     }
+    if p.rows > shown { label(mut v, "${p.rows} lines before", CARD_PAD, PEEK_BAR + shown.to_f32() * lh + 2.0, w - CARD_PAD * 2.0, PEEK_NOTE, ink(dimmed(th)), sans()) }
 }
 
 /// `t[a..b]` with its tabs as spaces, cut after `most` columns.
@@ -115,29 +123,6 @@ fn paint_name(mut v: ui.View<Msg>, s: State, w: f32) {
     let lines = hover_lines(s.hover.body)
     let h = lines.to_f32() * DOC_LINE + 4.0
     let _ = v.paint_text(s.hover.body, ui.PaintText { at: ui.Rect.new(CARD_PAD, 32.0, w - CARD_PAD * 2.0, h), color: ink(soft(th)), font: sans() })
-}
-
-fn paint_problems(mut v: ui.View<Msg>, s: State, w: f32) {
-    let th = theme(s.theme)
-    let n = s.cur
-    let total = s.docs[n].lsp_diags.len()
-    let y: f32 = 4.0
-    let k = s.problems_first
-    let here = line_of(s.docs[n], s.docs[n].caret)
-    while k < total && k < s.problems_first + PROBLEM_ROWS {
-        let sp = s.docs[n].lsp_diags[k]
-        let lit = s.zone == .Card(k)
-        if lit || sp.line == here { round_fill(mut v, 4.0, y, w - 8.0, PROBLEM_ROW, 5.0, ink(if lit { picked(th) } else { raised(th) })) }
-        round_fill(mut v, 13.0, y + PROBLEM_ROW / 2.0 - 3.0, 6.0, 6.0, 3.0, diag_ink(th, sp.sev))
-        if sp.msg_idx < s.docs[n].lsp_diag_msgs.len() {
-            let info = s.docs[n].lsp_diag_msgs[sp.msg_idx]
-            let msg = if info.code.len() > 0u64 { "${info.msg}  [${info.code}]" } else { copy_str(info.msg) }
-            label(mut v, msg, 28.0, y, w - 128.0, PROBLEM_ROW, ink(th.fg), sans())
-        }
-        label_end(mut v, "${sp.line + 1u64}:${sp.start + 1u64}", w - 92.0, y, 80.0, PROBLEM_ROW, ink(dimmed(th)), sans())
-        y += PROBLEM_ROW
-        k += 1u64
-    }
 }
 
 /// About Hema and the latest GitHub release status.

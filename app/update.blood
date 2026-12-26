@@ -7,8 +7,9 @@ fn cursor_for(z: Zone) -> ui.PointerCursor {
     match z {
         .Code => ui.PointerCursor.Text
         .Gutter | .Tab(_, _) | .TabClose(_, _) | .More(_) | .Side(_) | .Row | .Title(_) | .Folder | .SideToggle | .Flag(_) | .Hello(_) | .Unopened(_) | .Status(_) | .Branch | .Lsp
-            | .Ghost | .Mark | .Bar(_) | .SideTabs(_) | .Change(_) | .ChangeAct(_) | .Past(_) => ui.PointerCursor.Pointer
+            | .Ghost | .Mark | .Bar(_) | .SideTabs(_) | .HuntBox | .Found(_) | .Change(_) | .ChangeAct(_) | .Past(_) => ui.PointerCursor.Pointer
         .Commit(k) => if k == GIT_BOX { ui.PointerCursor.Text } else { ui.PointerCursor.Pointer }
+        .Diff(_, _) => ui.PointerCursor.Pointer
         .Card(k) => if k == NONE { ui.PointerCursor.Default } else { ui.PointerCursor.Pointer }
         .SideEdge => ui.PointerCursor.ResizeEW
         .Seam(_, down) => if down { ui.PointerCursor.ResizeNS } else { ui.PointerCursor.ResizeEW }
@@ -80,10 +81,10 @@ fn right_click(mut s: State, x: f32, y: f32) {
         let i = s.cur
         open_menu(mut s, if s.docs[i].term != 0u64 { .Term } else if s.branch.len() > 0u64 && in_repo(s.docs[i]) && can_edit(s.docs[i]) { .TextGit } else { .Text }, x, y)
         if s.docs[i].view_mode != .Source { return }
-        // Outside the selection, the click also moves the caret there. The column is
-        // estimated from the mono face's width: only drawing can measure it.
+        // Outside the selection, the click also moves the caret there. The column's width was
+        // measured by drawing; until then it is estimated.
         let line = (std.f32.max(py + s.docs[i].top, 0.0) / line_h(s)).to_u64()
-        let col = (std.f32.max(px - gutter(s), 0.0) / (s.size * 0.586) + 0.5).to_u64() + s.docs[i].left
+        let col = (std.f32.max(px - gutter(s), 0.0) / (if s.cell_w > 0.0 { s.cell_w } else { s.size * 0.586 }) + 0.5).to_u64() + s.docs[i].left
         let p = point(s, line, col)
         if p < sel_from(s.docs[i]) || p >= sel_to(s.docs[i]) {
             s.docs[i].extra.clear()
@@ -106,15 +107,17 @@ fn pick_tab(mut s: State, t: u64) {
     s.cur = t
 }
 
-/// Fold or unfold the block that starts on a visual row.
-fn fold_row(mut s: State, vrow: u64) {
+/// Fold or unfold the block that starts on a visual row. False when none starts there.
+fn fold_row(mut s: State, vrow: u64) -> bool {
     let c = s.cur
-    if !can_edit(s.docs[c]) { return }
+    if !can_edit(s.docs[c]) { return false }
     let dl = line_of(s.docs[c], point(s, vrow, 0u64))
+    if fold_at_start(s.docs[c], dl).is_none() && !can_fold(s.docs[c], dl) { return false }
     let _ = toggle_fold(mut s.docs[c], dl)
     // What is left may be shorter than how far down it was scrolled.
     let top = s.docs[c].top
     scroll_to(mut s, top)
+    true
 }
 
 pub fn update(mut s: State, move msg: Msg) {
@@ -123,6 +126,8 @@ pub fn update(mut s: State, move msg: Msg) {
         .Init => s.request = .Start
         .Window(w, h) => { s.w = w; s.h = h; unsettle_tabs(mut s); hold_tops(mut s) }
         .Typed(t) => {
+            // A message lasts until the next key or click.
+            s.note = copy_str("")
             close_menu(mut s)
             if s.mode != .Edit { type_query(mut s, t) }
             else if typing_commit(s) { type_commit(mut s, t) }
@@ -131,7 +136,6 @@ pub fn update(mut s: State, move msg: Msg) {
             else if can_edit(s.docs[i]) {
                 s.armed = 0u64
                 disarm_git(mut s)
-                clear_failure(mut s)
                 close_cards(mut s)
                 type_text_paired(mut s.docs[i], t, s.settings.auto_pairs)
                 comp_typed(mut s)
@@ -143,6 +147,7 @@ pub fn update(mut s: State, move msg: Msg) {
             // Any key lets go of a dragged tab; Escape does nothing more than that.
             let dropped = s.drop != .Nowhere && k is .Escape
             let_go(mut s)
+            s.note = copy_str("")
             if !dropped { key_press(mut s, k, m) }
         }
         .Wheel(dy) => { close_cards(mut s); scroll_by(mut s, dy) }
@@ -159,6 +164,7 @@ pub fn update(mut s: State, move msg: Msg) {
             s.docs[i].extra.clear()
             s.docs[i].run = .Apart
             let p = point(s, l, col)
+            if s.merging && clicks == 1u32 && !shift && press_mark(mut s, line_of(s.docs[i], p), col) { s.dragging = false; return }
             s.docs[i].caret = p
             if !shift { s.docs[i].anchor = p }
             if clicks == 2u32 { select_word(mut s.docs[i]) }
@@ -207,7 +213,11 @@ pub fn update(mut s: State, move msg: Msg) {
             focus_pane(mut s, p)
             close_palette(mut s)
             s.refocus = true
-            fold_row(mut s, vrow)
+            if !fold_row(mut s, vrow) {
+                let c = s.cur
+                s.docs[c].caret = point(s, vrow, 0u64)
+                select_line(mut s.docs[c])
+            }
         }
         .PaneClick(p, l, col, shift, clicks) => {
             focus_pane(mut s, p)
@@ -225,6 +235,17 @@ pub fn update(mut s: State, move msg: Msg) {
                 if !shift { s.docs[ci].anchor = at_p }
                 if clicks == 2u32 { select_word(mut s.docs[ci]) }
                 if clicks > 2u32 { select_line(mut s.docs[ci]) }
+            }
+        }
+        .PaneModClick(p, l, col, how) => {
+            focus_pane(mut s, p)
+            let c = s.cur
+            if s.docs[c].view_mode == .Source && !is_readonly_doc(s.docs[c]) {
+                match how {
+                    .Goto => update(mut s, .CtrlClick(l, col))
+                    .Add => update(mut s, .AddCursor(l, col))
+                    .Box => update(mut s, .BoxClick(l, col))
+                }
             }
         }
         .TabSpace(p, clicks) => {
@@ -248,6 +269,7 @@ pub fn update(mut s: State, move msg: Msg) {
             s.caption = c
         }
         .PaneWheel(p, dy) => {
+            close_cards(mut s)
             if p == s.pane || s.panes.is_empty() {
                 scroll_by(mut s, dy)
             } else if p < s.panes.len() {
@@ -293,6 +315,7 @@ pub fn update(mut s: State, move msg: Msg) {
                 close_palette(mut s)
                 s.armed = 0u64
                 if s.tree[row].dir { s.folder_next = row; s.request = .OpenFolder }
+                else if s.tree[row].more { s.folder_next = row; s.request = .ShowMore }
                 else {
                     s.open_next = copy_str(s.tree[row].path)
                     s.open_preview = s.settings.preview_tabs && clicks < 2u32
@@ -358,7 +381,7 @@ pub fn update(mut s: State, move msg: Msg) {
             // The box travels `track` points while the file travels `max_top`. At the end it covers
             // the lines that are left, which are fewer than a page of rows with word wrap.
             let most = max_top(s)
-            let count = s.docs[i].lines.len()
+            let count = visible_line_count(s.docs[i])
             let rows = std.f32.min(count.to_f32() * MAP_ROW, code_h(s))
             let last = std.f32.min(page(s).to_f32(), std.f32.max(count.to_f32() - std.f32.floor(most / line_h(s)), 1.0))
             let track = std.f32.max(rows - last * MAP_ROW, 1.0)
@@ -384,6 +407,7 @@ pub fn update(mut s: State, move msg: Msg) {
             }
         }
         .MenuHot(k) => s.menu_hot = k
+        .MenuScroll(by) => scroll_menu(mut s, by)
         .MenuPick(k) => { s.refocus = true; pick_entry(mut s, k) }
         .RightClick(x, y) => { let_go(mut s); right_click(mut s, x, y) }
         .UnopenedAction(k) => {
@@ -396,23 +420,32 @@ pub fn update(mut s: State, move msg: Msg) {
         }
         .StatusPick(c) => {
             s.refocus = true
-            // A second click puts the list away.
-            if s.mode == .Choose && s.choosing == c { close_palette(mut s) } else { open_choice(mut s, c) }
+            // A second click puts the list away. A language with a server opens its menu instead.
+            let sv = if c == .Lang && !s.lsp_servers.is_empty() { lsp_at(s, s.docs[s.cur].path) } else { NONE }
+            if sv != NONE {
+                if s.menu is .Server(_) { close_menu(mut s) }
+                else { let x = s.w - MENU_W - 4.0; let y = s.h; open_menu(mut s, .Server(sv), x, y) }
+            }
+            else if s.mode == .Choose && s.choosing == c { close_palette(mut s) } else { open_choice(mut s, c) }
         }
         .BranchPick => {
             s.refocus = true
             if s.mode == .Choose && (s.choosing == .GitHub || s.choosing == .Branch) { close_palette(mut s) }
-            else { open_git_hub(mut s) }
+            else if has_repo(mut s) { s.git_branch_for_diff = false; s.request = .ListBranches }
         }
         .CompPick(idx) => { s.refocus = true; let _ = comp_accept(mut s, idx) }
         .LspPick => { s.refocus = true; s.mode = .Edit; toggle_problems(mut s) }
-        .LspReady => if s.docs[i].lsp_diags.is_empty() { s.problems_open = false }
+        .LspReady => {}
         .GitReady | .UpdateReady => {}
         .SideTab(k) => {
             s.refocus = true
             close_palette(mut s)
+            s.hunt.shown = false
             if (k == 1u64) != s.side_changes { toggle_changes(mut s) }
         }
+        .HuntEdit => { s.refocus = true; edit_hunt(mut s) }
+        .HuntPick(k) => { s.refocus = true; close_palette(mut s); press_hunt(mut s, k) }
+        .HuntReady => {}
         .CommitPick(k) => { s.refocus = true; close_palette(mut s); press_commit(mut s, k) }
         .ChangePick(k) => { s.refocus = true; close_palette(mut s); press_change(mut s, k) }
         .ChangeActPick(k) => { s.refocus = true; close_palette(mut s); press_act(mut s, k) }
@@ -453,7 +486,8 @@ pub fn update(mut s: State, move msg: Msg) {
             else if !s.peek.open { fold_row(mut s, vrow) }
         }
         .CardPick(k) => { s.refocus = true; press_card(mut s, k) }
-        .ProblemWheel(down) => scroll_problems(mut s, down)
+        .DiffPick(p, what) => { s.refocus = true; close_palette(mut s); focus_pane(mut s, p); press_diff(mut s, what) }
+        .PeekWheel(down) => scroll_peek(mut s, down)
         .Cell(w, zone) => { s.cell_w = w; s.zone = zone; s.pointer = cursor_for(zone) }
         .TermDown(p, row, col, shift, clicks) => { focus_pane(mut s, p); term_down(mut s, row, col, shift, clicks) }
         .TermDrag(row, col) => term_drag(mut s, row, col)

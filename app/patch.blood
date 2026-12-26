@@ -1,0 +1,125 @@
+namespace hema
+
+// One change of a file as a patch, so that Git can stage or unstage just that one, and putting the
+// old lines of one back into the open file.
+
+/// Lines around a change that must match for Git to take it.
+const PATCH_CONTEXT: u64 = 3
+
+/// Where each line of `t` starts, and its end. The break after the last line starts no other.
+fn patch_lines(t: str) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let at: u64 = 0
+    while at < t.len() {
+        out.push(at)
+        at = std.num.min(std.bytes.find_byte(t, at, t.len(), 10u8) + 1u64, t.len())
+    }
+    out.push(t.len())
+    out
+}
+
+/// Lines `[from, to)` of `t`, each after `sign`.
+fn patch_side(mut out: str, sign: str, t: str, at: Vec<u64>, from: u64, to: u64, crlf: bool) {
+    for l in from..to {
+        let a = at[l]
+        let b = at[l + 1u64]
+        let ended = b > a && t.byte(b - 1u64) == 10u8
+        let e = if ended { b - 1u64 } else { b }
+        if e > a && t.byte(e - 1u64) == 13u8 { e -= 1u64 }
+        out.push(sign)
+        out.push(t[a..e])
+        if crlf { out.push("\r") }
+        out.push("\n")
+        if !ended { out.push("\\ No newline at end of file\n") }
+    }
+}
+
+/// The change `h` between `left` (what Git has) and `right` as a patch for `path`. Line endings
+/// follow `left`: Git may hand out a file with others than the ones on disk.
+fn make_patch(path: str, left: str, right: str, h: GitHunk) -> str {
+    let la = patch_lines(left)
+    let lb = patch_lines(right)
+    let na = la.len() - 1u64
+    let nb = lb.len() - 1u64
+    let oa = std.num.min(h.oa, na)
+    let ob = std.num.min(h.ob, na)
+    let a = std.num.min(h.a, nb)
+    let b = std.num.min(h.b, nb)
+    // Only one side ends in a line break: the last line changes with the ones after it.
+    let left_ends = left.len() == 0u64 || left.byte(left.len() - 1u64) == 10u8
+    let right_ends = right.len() == 0u64 || right.byte(right.len() - 1u64) == 10u8
+    if left_ends != right_ends && ob == na && b == nb && oa > 0u64 && a > 0u64 && (oa == ob || a == b) { oa -= 1u64; a -= 1u64 }
+    if oa == ob && a == b { return copy_str("") }
+    let crlf = left.contains("\r\n")
+    let from = if oa > PATCH_CONTEXT { oa - PATCH_CONTEXT } else { 0u64 }
+    let to = std.num.min(ob + PATCH_CONTEXT, na)
+    let olds = to - from
+    let news = olds - (ob - oa) + (b - a)
+    let name = slashes(path)
+    let out = "diff --git a/${name} b/${name}\n--- a/${name}\t\n+++ b/${name}\t\n"
+    out.push("@@ -${if olds == 0u64 { from } else { from + 1u64 }},${olds} +${if news == 0u64 { from } else { from + 1u64 }},${news} @@\n")
+    patch_side(mut out, " ", left, la, from, oa, crlf)
+    patch_side(mut out, "-", left, la, oa, ob, crlf)
+    patch_side(mut out, "+", right, lb, a, b, crlf)
+    patch_side(mut out, " ", left, la, ob, to, crlf)
+    out
+}
+
+/// Lines to put back into a file once its tab is open: `want` stands at `line` now, `old` goes there.
+pub struct PutBack {
+    on: bool = false
+    line: u64 = 0
+    want: Vec<str> = []
+    old: Vec<str> = []
+}
+
+/// Lines `[from, to)` of `t`, without their breaks.
+fn lines_of(t: str, from: u64, to: u64) -> Vec<str> {
+    let at = patch_lines(t)
+    let out: Vec<str> = []
+    for l in from..std.num.min(to, at.len() - 1u64) {
+        let e = at[l + 1u64]
+        if e > at[l] && t.byte(e - 1u64) == 10u8 { e -= 1u64 }
+        if e > at[l] && t.byte(e - 1u64) == 13u8 { e -= 1u64 }
+        out.push(copy_str(t[at[l]..e]))
+    }
+    out
+}
+
+/// The file is open: undo one change in it, as one step to undo itself.
+fn revert_lines(mut s: State) {
+    if !s.put_back.on { return }
+    let p = std.mem.replace(mut s.put_back, PutBack {})
+    let i = s.cur
+    if !can_edit(s.docs[i]) { return }
+    let n = s.docs[i].lines.len()
+    let to = p.line + p.want.len()
+    let same = to <= n
+    if same {
+        for k in 0..p.want.len() {
+            let l = p.line + k
+            if s.docs[i].text[s.docs[i].lines[l]..line_end(s.docs[i], l)] != p.want[k] { same = false; break }
+        }
+    }
+    if !same { s.note = copy_str("The file has changed since. Open the changes again"); return }
+    let nl = eol(s.docs[i])
+    let text = ""
+    for k in 0..p.old.len() { if k > 0u64 { text.push(nl) }; text.push(p.old[k]) }
+    if to < n && !p.old.is_empty() { text.push(nl) }
+    let from = if p.line < n { s.docs[i].lines[p.line] } else { s.docs[i].text.len() }
+    let end = if to < n { s.docs[i].lines[to] } else { s.docs[i].text.len() }
+    if to >= n {
+        // At the end of the file the break belongs to the line before.
+        if p.line > 0u64 && (p.line >= n || p.old.is_empty()) {
+            from = line_end(s.docs[i], p.line - 1u64)
+            if !p.old.is_empty() { text = "${nl}${text}" }
+        }
+    }
+    edit(mut s.docs[i], from, end, text)
+    s.docs[i].extra.clear()
+    s.docs[i].caret = std.num.min(from, s.docs[i].text.len())
+    s.docs[i].anchor = s.docs[i].caret
+    let _ = refresh_marks(mut s.docs[i])
+    reveal(mut s)
+    s.note = copy_str("Change reverted. Save to keep it")
+}

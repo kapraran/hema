@@ -6,7 +6,7 @@ namespace hema
 // the room for its text is.
 
 /// Height of everything document `d` shows: its rows, and the space a viewer leaves above them.
-fn content_h(s: State, d: u64, tall: f32) -> f32 {
+fn content_h(s: State, d: u64, wide: f32, tall: f32) -> f32 {
     let lh = line_h(s)
     match s.docs[d].view_mode {
         .Source => visible_line_count(s.docs[d]).to_f32() * lh
@@ -15,14 +15,15 @@ fn content_h(s: State, d: u64, tall: f32) -> f32 {
         .Table => visible_line_count(s.docs[d]).to_f32() * lh + TABLE_RIM
         .Hex => hex_row_count(s.docs[d].hex_bytes.len()).to_f32() * lh + HEX_TOP
         .Term => { let t = term_at(s, d); (if t == NONE { 0u64 } else { s.terms[t].snap.scroll.scrollback_len }).to_f32() * term_h(s) + tall }
-        .Diff => s.docs[d].diff_rows.len().to_f32() * lh + DIFF_TOP
+        // Only whole lines show: the last one needs what is left of a line under the header too.
+        .Diff => diff_len(s.docs[d], diff_beside(wide)).to_f32() * lh + DIFF_TOP
     }
 }
 
 /// How far down document `d` scrolls.
 fn doc_max_top(s: State, d: u64, wide: f32, tall: f32) -> f32 {
     if s.wrap && s.docs[d].view_mode == .Source { return wrapped_end(s, d, wide, tall) }
-    std.f32.max(content_h(s, d, tall) - tall, 0.0)
+    std.f32.max(content_h(s, d, wide, tall) - tall, 0.0)
 }
 fn max_top(s: State) -> f32 { doc_max_top(s, s.cur, pane_w(s), code_h(s)) }
 

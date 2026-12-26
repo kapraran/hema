@@ -27,6 +27,9 @@ const DIFF_ADD: u8 = 1
 const DIFF_DEL: u8 = 2
 const DIFF_CHG: u8 = 3
 
+/// Which changes a diff shows: not staged (against the last commit or what is staged), staged, or others.
+@derive(Copy, Eq) pub enum DiffOf { Nothing, Loose, Staged }
+
 /// Lines `[a, b)` of the text stand where the last commit has lines `[oa, ob)`.
 @derive(Copy, Eq) pub struct GitHunk {
     a: u64 = 0
@@ -60,6 +63,10 @@ pub struct Doc {
     anchor: u64 = 0
     /// Cursors added with Ctrl+D.
     extra: Vec<Sel> = []
+    /// Ctrl+D began on a bare caret, so it takes whole words; `word_from..word_to` is where.
+    word_run: bool = false
+    word_from: u64 = 0
+    word_to: u64 = 0
     dirty: bool = false
     /// Its text changed and tabs of the same file have not caught up yet.
     pending_sync: bool = false
@@ -158,6 +165,18 @@ pub struct Doc {
     diff_path: str = ""
     diff_rows: Vec<DiffRow> = []
     diff_hunks: Vec<u64> = []
+    /// What a change in it can be told to do.
+    diff_of: DiffOf = .Nothing
+    /// The lines on screen (`diff_lay`), side by side and in one column, and where each change
+    /// starts in them. Long equal runs are one line until opened: their first rows are in `diff_open`.
+    diff_side: Vec<u64> = []
+    diff_side_at: Vec<u64> = []
+    diff_one: Vec<u64> = []
+    diff_one_at: Vec<u64> = []
+    diff_open: Vec<u64> = []
+    /// The change last gone to, and how far down that scrolled.
+    diff_at: u64 = 0
+    diff_rest: f32 = -1.0
     diff_added: u64 = 0
     diff_removed: u64 = 0
     /// Monotonic document version bumped on every edit (`apply`).

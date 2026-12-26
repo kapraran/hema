@@ -13,6 +13,7 @@ fn paint_top(mut v: ui.View<Msg>, s: State, m: TopMap, th: Theme) {
     round_fill(mut v, 12.0, 10.0, 18.0, 18.0, 5.0, ink(ICON_RED))
     label_mid(mut v, "α", 12.0, 9.0, 18.0, 18.0, ink(0xfff5f3), ui.Font.sized(14.0, FACE_SANS_BOLD))
     if s.side { paint_folder(mut v, s, m.name_end, th) }
+    if m.changes_w > 0.0 { paint_views(mut v, s, m, th) }
     let lit = s.zone == .SideToggle
     let at = m.toggle
     if lit { round_fill(mut v, at, 5.0, TOGGLE_W, TAB_H - 10.0, 7.0, ink(hovered(th))) }
@@ -25,6 +26,21 @@ fn paint_top(mut v: ui.View<Msg>, s: State, m: TopMap, th: Theme) {
     if s.caption.on { paint_caption(mut v, s, th) }
 }
 
+/// The name and shortcut of the icon button under the pointer, both empty elsewhere.
+fn icon_tip(z: Zone) -> [str; 2] {
+    match z {
+        .SideToggle => ["Side Bar", "Ctrl+B"]
+        .SideTabs(k) => if k == 0u64 { ["Files", ""] } else { ["Changes", "Ctrl+Shift+G"] }
+        _ => ["", ""]
+    }
+}
+
+/// Paints inside the tip's own panel, `w` wide.
+fn paint_tip(mut v: ui.View<Msg>, tip: [str; 2], w: f32, th: Theme) {
+    label(mut v, tip[0u64], 10.0, 0.0, w - 20.0, TIP_H, ink(th.fg), sans())
+    label_end(mut v, tip[1u64], 10.0, 0.0, w - 20.0, TIP_H, ink(dimmed(th)), sans())
+}
+
 /// The open folder's name, which lists the recent ones.
 fn paint_folder(mut v: ui.View<Msg>, s: State, end: f32, th: Theme) {
     let open = s.menu is .Folders(_)
@@ -32,6 +48,21 @@ fn paint_folder(mut v: ui.View<Msg>, s: State, end: f32, th: Theme) {
     let name = if s.no_folder { copy_str(NO_FOLDER) } else { base_name(s.root) }
     label(mut v, name, NAME_X + 8.0, 0.0, end - NAME_X - 28.0, TAB_H, ink(th.fg), ui.Font.sized(SANS_PT, FACE_SANS_BOLD))
     label_mid(mut v, GLYPH_DOWN, end - 20.0, 1.0, 12.0, TAB_H, ink(dimmed(th)), glyph(8.0))
+}
+
+/// Files and changes: the one on show is raised.
+fn paint_views(mut v: ui.View<Msg>, s: State, m: TopMap, th: Theme) {
+    for k in 0..2u64 {
+        let x = if k == 0u64 { m.files_x } else { m.changes_x }
+        let w = if k == 0u64 { VIEW_BTN } else { m.changes_w }
+        let on = (k == 1u64) == s.side_changes
+        let lit = s.zone == .SideTabs(k)
+        if on || lit { round_fill(mut v, x, 5.0, w, TAB_H - 10.0, 7.0, ink(if on { raised(th) } else { hovered(th) })) }
+        let fg = ink(if on || lit { th.fg } else { dimmed(th) })
+        if k == 0u64 { label_mid(mut v, GLYPH_PAGE, x, 0.0, VIEW_BTN, TAB_H, fg, glyph(13.0)); continue }
+        paint_branch_icon(mut v, x + 8.5, 12.5, fg)
+        if s.git.count > 0u64 { label(mut v, "${s.git.count}", x + VIEW_BTN - 4.0, 0.0, w - VIEW_BTN + 4.0, TAB_H, fg, sans()) }
+    }
 }
 
 /// Pane `p`'s tabs, laid out as `st`. The first pane stands for the whole editor when it is not split.
@@ -60,8 +91,9 @@ fn paint_tabs(mut v: ui.View<Msg>, s: State, p: u64, st: Strip, th: Theme) {
         let icon: f32 = if s.docs[d].term != 0u64 { TAB_ICON } else { 0.0 }
         if icon > 0.0 { label(mut v, GLYPH_TERM, x + TAB_PAD - 1.0, 0.0, 14.0, TAB_H, ink(color), glyph(12.0)) }
         let room = std.f32.max(width - TAB_PAD - TAB_CLOSE - icon, 1.0)
-        label(mut v, tab_name(s.docs[d]), x + TAB_PAD + icon, 0.0, room, TAB_H, ink(color), sans())
-        if s.docs[d].preview && on { fill(mut v, x + TAB_PAD, TAB_H - 9.0, room, 1.0, ink(faint(th))) }
+        // A preview, which the next one opened replaces, is named in italics.
+        let face = if s.docs[d].preview { ui.Font.sized(SANS_PT, FACE_SANS_ITALIC) } else { sans() }
+        label(mut v, tab_name(s.docs[d]), x + TAB_PAD + icon, 0.0, room, TAB_H, ink(color), face)
         if s.docs[d].dirty && !hover {
             round_fill(mut v, end - 19.5, TAB_H / 2.0 - 3.5, 7.0, 7.0, 3.5, ink(th.accent))
         } else if on || hover {

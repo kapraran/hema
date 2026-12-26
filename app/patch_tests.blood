@@ -1,0 +1,35 @@
+namespace hema
+
+test "one change as a patch" {
+    let left = "a\nb\nc\nd\ne\nf\n"
+    let p = make_patch("src\\x.txt", left, "a\nb\nC1\nC2\nd\ne\nf\n", GitHunk { a: 2u64, b: 4u64, oa: 2u64, ob: 3u64 })
+    assert p == "diff --git a/src/x.txt b/src/x.txt\n--- a/src/x.txt\t\n+++ b/src/x.txt\t\n@@ -1,6 +1,7 @@\n a\n b\n-c\n+C1\n+C2\n d\n e\n f\n"
+    // The file on disk has other line endings than the ones Git keeps.
+    let crlf = make_patch("x", left, "a\r\nb\r\nd\r\ne\r\nf\r\n", GitHunk { a: 2u64, b: 2u64, oa: 2u64, ob: 3u64 })
+    assert crlf.ends_with("@@ -1,6 +1,5 @@\n a\n b\n-c\n d\n e\n f\n")
+}
+
+test "a patch at a file's end without a line break" {
+    let p = make_patch("x", "a\nb", "a\nb\nc\n", GitHunk { a: 2u64, b: 3u64, oa: 2u64, ob: 2u64 })
+    assert p.ends_with("@@ -1,2 +1,3 @@\n a\n-b\n\\ No newline at end of file\n+b\n+c\n")
+    assert make_patch("x", "a\n", "a\n", GitHunk {}).len() == 0u64
+}
+
+test "putting one change back into the open file" {
+    let s = opened("a\nB\nc\nend")
+    s.put_back = PutBack { on: true, line: 1u64, want: ["B"], old: ["b1", "b2"] }
+    revert_lines(mut s)
+    assert s.docs[0u64].text == "a\nb1\nb2\nc\nend"
+    undo(mut s.docs[0u64])
+    assert s.docs[0u64].text == "a\nB\nc\nend"
+    // Lines removed at the end come back after the last one.
+    s.put_back = PutBack { on: true, line: 4u64, want: [], old: ["z"] }
+    revert_lines(mut s)
+    assert s.docs[0u64].text == "a\nB\nc\nend\nz"
+    s.put_back = PutBack { on: true, line: 4u64, want: ["z"], old: [] }
+    revert_lines(mut s)
+    assert s.docs[0u64].text == "a\nB\nc\nend"
+    s.put_back = PutBack { on: true, line: 1u64, want: ["other"], old: ["b"] }
+    revert_lines(mut s)
+    assert s.docs[0u64].text == "a\nB\nc\nend" && s.note.contains("changed since")
+}

@@ -19,6 +19,8 @@ fn add_fonts(mut r: ui.app.Runner<ui.app.Main, Msg>) needs { ui.WindowHost } {
     r.font(FACE_ICON, "Segoe MDL2 Assets")
     r.font(FACE_MONO_BOLD, "Cascadia Mono", 2u8)
     r.font(FACE_SANS_BOLD, "Segoe UI", 2u8)
+    // Preview tabs. Read when first drawn; without it the face falls back to the regular one.
+    r.font(FACE_SANS_ITALIC, "C:\\Windows\\Fonts\\segoeuii.ttf", 0u8)
 }
 
 pub fn main() -> u8 {
@@ -88,13 +90,16 @@ pub fn main() -> u8 {
         // Lazy background Git worker (spawns only when a Git job is queued).
         let git_box = std.sync.Shared.new_mutex(GitBox {})
         let git_busy = false
+        // Find in files (spawns only when a search is asked for).
+        let hunt_box = std.sync.Shared.new_mutex(HuntBox {})
+        let hunting = false
         // Lazy background GitHub update checker (spawns only when requested).
         let update_box = std.sync.Shared.new_mutex(UpdateBox {})
         let update_busy = false
-        // Lazy background Blood LSP client (spawns only when lsp.enabled and a .blood file is open).
-        let lsp_box = std.sync.Shared.new_mutex(LspBox {})
-        let lsp_busy = false
-        let lsp_checked_path = copy_str("")
+        // Language servers, one thread each (spawned only for a language that is opened).
+        let serving: Vec<LspLive> = []
+        let lsp_waiting: Vec<LspStart> = []
+        let lsp_starts = std.sync.Shared.new_mutex(move lsp_waiting)
         // Where the pointer was at the last check, and whether what it rests on was looked up.
         let mouse_at: [f32; 2] = [0.0, 0.0]
         let asked = true
@@ -235,6 +240,25 @@ pub fn main() -> u8 {
                     let _ = r.send(mut state, ui.app.MAIN, .GitReady, |mut s, move msg, mut cmds| { update(mut s, move msg); perform(mut s, mut cmds, host) })
                 }
             }
+            if inited && !state.hunt.job.is_empty() {
+                let more: Vec<HuntJob> = []
+                pour(mut state.hunt.job, mut more)
+                if std.sync.Shared.with_mutex(hunt_box, |mut b| give_hunt(mut b, mut more)) {
+                    jobs.push(fork { hunt_thread(move hunt_box.share(), host) })
+                }
+                hunting = true
+            }
+            if hunting {
+                let got: Vec<Found> = []
+                let end = std.sync.Shared.with_mutex(hunt_box, |mut b| take_hunt(mut b, mut got))
+                if !got.is_empty() || end[0u64] {
+                    hunting = !end[0u64]
+                    add_found(mut state, mut got)
+                    state.hunt.running = hunting
+                    state.hunt.capped = end[1u64]
+                    let _ = r.send(mut state, ui.app.MAIN, .HuntReady, |mut s, move msg, mut cmds| { update(mut s, move msg); perform(mut s, mut cmds, host) })
+                }
+            }
             if inited && state.update_check_req {
                 state.update_check_req = false
                 let start = std.sync.Shared.with_mutex(update_box, |mut b| {
@@ -266,92 +290,23 @@ pub fn main() -> u8 {
                     let _ = r.send(mut state, ui.app.MAIN, .UpdateReady, |mut s, move msg, mut cmds| { update(mut s, move msg); perform(mut s, mut cmds, host) })
                 }
             }
-            if inited && !state.settings.lsp_enabled && (lsp_busy || state.lsp_status != .Off) {
-                std.sync.Shared.with_mutex(lsp_box, |mut b| { b.out.clear(); b.stop = true })
-                state.lsp_out.clear()
-                state.lsp_status = .Off
-                state.lsp_caps = LspCaps {}
-                state.lsp_root = copy_str("")
-                lsp_checked_path = copy_str("")
-                let k: u64 = 0
-                while k < state.docs.len() { state.docs[k].lsp_open = false; k += 1u64 }
-                let _ = r.send(mut state, ui.app.MAIN, .LspReady, |mut s, move msg, mut cmds| { update(mut s, move msg); perform(mut s, mut cmds, host) })
-            }
-            if inited && state.settings.lsp_enabled && state.lsp_status == .Off && state.cur < state.docs.len() && state.docs[state.cur].path != lsp_checked_path {
-                lsp_checked_path = copy_str(state.docs[state.cur].path)
-                if is_lsp_file(state, lsp_checked_path) {
-                    let spec = lsp_server_for_doc(state, lsp_checked_path)
-                    if spec.0.len() > 0u64 && spec.2.len() > 0u64 {
-                        let init_id = lsp_next_id(mut state)
-                        let root_uri = path_to_uri(spec.2)
-                        state.lsp_status = .Starting
-                        state.lsp_root = copy_str(spec.2)
-                        state.lsp_out.push(lsp_init_msg(init_id, root_uri))
-                        let started = std.sync.Shared.with_mutex(lsp_box, |mut b| {
-                            if b.running { return false }
-                            b.running = true
-                            b.stop = false
-                            b.root = copy_str(spec.2)
-                            b.program = copy_str(spec.0)
-                            b.args = move spec.1
-                            b.init_id = init_id
-                            true
-                        })
-                        if started {
-                            jobs.push(fork { lsp_thread(move lsp_box.share(), host, init_id) })
-                            lsp_busy = true
-                            let _ = r.send(mut state, ui.app.MAIN, .LspReady, |mut s, move msg, mut cmds| { update(mut s, move msg); perform(mut s, mut cmds, host) })
-                        }
-                    }
+            if inited {
+                let drawn = lsp_turn(mut state, mut serving)
+                for k in 0..serving.len() {
+                    if serving[k].forked { continue }
+                    serving[k].forked = true
+                    let id = serving[k].id
+                    let st = LspStart { id, share: serving[k].share.share(), init_id: serving[k].init_id }
+                    std.sync.Shared.with_mutex(lsp_starts, |mut all| all.push(move st))
+                    jobs.push(fork { lsp_begin(move lsp_starts.share(), id, host) })
                 }
-            }
-            if lsp_busy {
-                if state.lsp_status == .Ready {
-                    lsp_sync_active(mut state, false)
-                }
-                if !state.lsp_out.is_empty() {
-                    let send_now: Vec<str> = []
-                    pour(mut state.lsp_out, mut send_now)
-                    let hid = state.lsp_hover_req
-                    let did = state.lsp_def_req
-                    let cid = state.lsp_comp_req
-                    let sid = state.lsp_sig_req
-                    std.sync.Shared.with_mutex(lsp_box, |mut b| {
-                        if hid != 0u64 { b.hover_id = hid }
-                        if did != 0u64 { b.def_id = did }
-                        if cid != 0u64 { b.comp_id = cid }
-                        if sid != 0u64 { b.sig_id = sid }
-                        pour(mut send_now, mut b.out)
-                    })
-                }
-                let evs: Vec<LspEvent> = []
-                let still_running = std.sync.Shared.with_mutex(lsp_box, |mut b| {
-                    pour(mut b.incoming, mut evs)
-                    b.running
-                })
-                if !evs.is_empty() {
-                    let was_ready = state.lsp_status == .Ready
-                    if apply_lsp_events(mut state, evs) {
-                        if !was_ready && state.lsp_status == .Ready {
-                            state.lsp_out.push(lsp_initialized_msg())
-                            lsp_sync_active(mut state, true)
-                            let send_now: Vec<str> = []
-                            pour(mut state.lsp_out, mut send_now)
-                            std.sync.Shared.with_mutex(lsp_box, |mut b| pour(mut send_now, mut b.out))
-                        }
-                        let _ = r.send(mut state, ui.app.MAIN, .LspReady, |mut s, move msg, mut cmds| { update(mut s, move msg); perform(mut s, mut cmds, host) })
-                    }
-                }
-                if !still_running {
-                    lsp_busy = false
-                    // Only allow retrying after switching to a different file/root; don't spin-respawn a crashing server.
-                }
+                if drawn { let _ = r.send(mut state, ui.app.MAIN, .LspReady, |mut s, move msg, mut cmds| { update(mut s, move msg); perform(mut s, mut cmds, host) }) }
             }
             let now = clock.elapsed_ns()
             if inited && now - checked >= CHECK_NS {
                 checked = now
                 state.now_sec = unix_now_sec()
-                if live.len() > 0u64 && reap(mut state, live) {
+                if live.len() > 0u64 && reap(mut state, mut live) {
                     let _ = r.send(mut state, ui.app.MAIN, .TermShown, |mut s, move msg, mut cmds| { update(mut s, move msg); perform(mut s, mut cmds, host) })
                 }
                 let named = names_changed(state)
@@ -361,15 +316,8 @@ pub fn main() -> u8 {
                 if tree || disk_changed(state) || pics_changed(state) || git_moved(mut state) {
                     let _ = r.send(mut state, ui.app.MAIN, .DiskChanged, |mut s, move msg, mut cmds| { update(mut s, move msg); perform(mut s, mut cmds, host) })
                 }
-                if lsp_busy && state.lsp_status == .Ready {
-                    lsp_sync_active(mut state, true)
-                    if !state.lsp_out.is_empty() {
-                        let send_now: Vec<str> = []
-                        pour(mut state.lsp_out, mut send_now)
-                        std.sync.Shared.with_mutex(lsp_box, |mut b| pour(mut send_now, mut b.out))
-                    }
-                }
-                if state.settings.diagnostics && state.lsp_status != .Ready && state.cur < state.docs.len() {
+                lsp_flush(mut state, serving)
+                if state.settings.diagnostics && state.cur < state.docs.len() && lsp_ready_at(state, state.cur) == NONE {
                     let cur = state.cur
                     if state.docs[cur].lsp_ver != state.docs[cur].diag_ver && run_local_diagnostics(mut state.docs[cur]) {
                         let _ = r.send(mut state, ui.app.MAIN, .LspReady, |mut s, move msg, mut cmds| { update(mut s, move msg); perform(mut s, mut cmds, host) })
@@ -443,7 +391,12 @@ pub fn main() -> u8 {
         // Don't wait for pictures or git jobs nobody will see.
         std.sync.Shared.with_mutex(pics, |mut b| b.jobs.clear())
         std.sync.Shared.with_mutex(git_box, |mut b| b.jobs.clear())
-        std.sync.Shared.with_mutex(lsp_box, |mut b| { b.out.clear(); b.stop = true })
+        // A search still running stops at its next batch.
+        std.sync.Shared.with_mutex(hunt_box, |mut b| { b.gen = 0u64; b.jobs.clear() })
+        while serving.len() > 0u64 {
+            let last = serving.len() - 1u64
+            end_lsp(take_lsp(mut serving, last))
+        }
         while live.len() > 0u64 {
             let last = live.len() - 1u64
             let p = end_live(take_live(mut live, last))
@@ -457,10 +410,12 @@ pub fn main() -> u8 {
         }
         std.Vec.drain_with<Live>(move live, |move l: Live| -> () { let _ = end_live(move l) })
         release_starts(move starts)
+        release_lsp_starts(move lsp_starts)
         std.sync.Shared.release_mutex(move pics)
         std.sync.Shared.release_mutex(move git_box)
+        std.sync.Shared.release_mutex(move hunt_box)
         std.sync.Shared.release_mutex(move update_box)
-        std.sync.Shared.release_mutex(move lsp_box)
+        std.Vec.drain_with<LspLive>(move serving, |move l: LspLive| -> () { end_lsp(move l) })
         // The window is closed: unsaved changes to files were discarded on purpose, so the
         // snapshot keeps only the untitled tabs.
         let _ = save_untitled(state)

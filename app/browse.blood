@@ -43,7 +43,7 @@ fn read_entries(mut s: State) needs { std.sys.Fs } {
     if parent_of(s.browse_dir) != s.browse_dir { s.entries.push(copy_str("../")) }
     let found: Vec<Node> = []
     let empty_ignores: Vec<IgnoreRule> = []
-    list_dir(s.browse_dir, 0u64, empty_ignores, mut found)
+    list_dir(s.browse_dir, 0u64, empty_ignores, NONE, mut found)
     for n in found {
         if n.dir { s.entries.push("${n.name}/") }
         else if s.browse != .Folder { s.entries.push(copy_str(n.name)) }

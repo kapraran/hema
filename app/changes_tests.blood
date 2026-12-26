@@ -37,17 +37,16 @@ test "the changes tab lists what is staged and what is not, and a click acts on 
     s.git = some_status()
     lay_changes(mut s)
     assert s.git_rows.len() == 7u64 && s.git_rows[0u64] == .Head(0u64) && s.git_rows[4u64] == .Head(1u64)
-    assert commit_label(s) == "Commit 3 files"
+    assert commit_label(s) == "Commit 3 staged"
     assert branch_state(s) == "4 changed, 2 to push, 1 to pull"
     s.side_changes = true
     let m = side_map(s)
     assert m.view == .Changes
-    let y = CHANGE_HEAD + SIDE_ROW * 5.5
+    let y = change_head(s) + SIDE_ROW * 5.5
     assert side_zone(m, 40.0, y) == .Change(5u64)
     assert side_zone(m, m.wide - 20.0, y) == .ChangeAct(5u64)
     assert side_zone(m, 40.0, COMMIT_Y + 4.0) == .Commit(GIT_BOX)
-    assert side_zone(m, m.wide - 20.0, SIDE_HEAD + 4.0) == .SideTabs(1u64)
-    assert side_zone(m, 40.0, CHANGE_HEAD + SIDE_ROW * 9.5) == .Nowhere
+    assert side_zone(m, 40.0, change_head(s) + SIDE_ROW * 9.5) == .Nowhere
     // Staging what is not staged yet.
     update(mut s, .ChangeActPick(5u64))
     assert s.git_jobs.len() == 1u64 && s.git_jobs[0u64].arg1 == "stage" && s.git_jobs[0u64].path == "two.go"
@@ -66,10 +65,11 @@ test "typing goes to the commit message until it is left" {
     update(mut s, .Key(ui.KeyIn.Space, ui.Mods {}))
     update(mut s, .Typed("x\ny"))
     update(mut s, .Key(ui.KeyIn.Backspace, ui.Mods {}))
-    assert s.commit_text == "fix: ab " && s.docs[0u64].text == "one\n"
+    // A pasted message keeps its lines.
+    assert s.commit_text == "fix: ab x\n" && s.docs[0u64].text == "one\n"
     update(mut s, .Key(ui.KeyIn.Enter, ui.Mods {}))
     let n = s.git_jobs.len()
-    assert s.git_jobs[n - 1u64].arg1 == "commit" && s.git_jobs[n - 1u64].arg2 == "fix: ab"
+    assert s.git_jobs[n - 1u64].arg1 == "commit" && s.git_jobs[n - 1u64].arg2 == "fix: ab x"
     // A click in the text goes back to it.
     update(mut s, .Click(0u64, 0u64, false, 1u32))
     update(mut s, .Release)
@@ -81,7 +81,10 @@ test "the git list has heads that cannot be picked" {
     let s = repo_with("one\n", "one\ntwo\n")
     s.git = some_status()
     update(mut s, .BranchPick)
-    assert s.mode == .Choose && s.choosing == .GitHub
+    // The branch opens the switcher; the command list is its last row and Ctrl+Alt+G.
+    assert s.request == .ListBranches && !s.git_branch_for_diff
+    s.request = .Nothing
+    open_git_hub(mut s)
     assert is_choice_head(s, s.hits[0u64]) && !is_choice_head(s, s.hits[s.hit])
     let at = s.hit
     update(mut s, .Hover(0u64))
@@ -136,7 +139,7 @@ fn back_to(head: str, now: str, line: u64) {
     let s = repo_with(head, now)
     update(mut s, .MarkPick(line))
     assert s.peek.open
-    update(mut s, .CardPick(0u64))
+    update(mut s, .CardPick(1u64))
     assert s.docs[0u64].text == head
     assert s.docs[0u64].git_hunks.is_empty() && !s.peek.open
     // One step to undo.
@@ -229,15 +232,13 @@ test "a resting pointer describes the name under it and leaving puts that away" 
     assert s.hover.open && !leave_name(mut s, x + 400.0, y + 300.0) && s.hover.open
 }
 
-test "the list of problems goes to one and stays open" {
+test "the list of problems goes to one" {
     let s = new_state()
     show_doc(mut s, "a.go", "func a(b int {\n}\n<<<<<<< x\n")
     let _ = run_local_diagnostics(mut s.docs[0u64])
     assert s.docs[0u64].lsp_diags.len() >= 2u64
     update(mut s, .LspPick)
-    assert card_open(s) == .Problems
-    update(mut s, .CardPick(1u64))
-    assert s.problems_open && line_of(s.docs[0u64], s.docs[0u64].caret) == s.docs[0u64].lsp_diags[1u64].line
-    update(mut s, .Typed("x"))
-    assert !s.problems_open
+    assert s.mode == .Choose && s.choosing == .Problem && s.problems.len() == s.docs[0u64].lsp_diags.len()
+    go_to_problem(mut s, 1u64)
+    assert line_of(s.docs[0u64], s.docs[0u64].caret) == s.docs[0u64].lsp_diags[1u64].line
 }

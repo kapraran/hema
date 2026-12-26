@@ -3,19 +3,8 @@ namespace hema
 // Paints the sidebar's tabs, the changes and a file's commits. Only rows in view are drawn.
 
 /// The strip over the rows, painted after them: they scroll away under it.
-fn paint_side_tabs(mut v: ui.View<Msg>, s: State, th: Theme, side: f32) {
-    fill(mut v, 0.0, 0.0, side - 1.0, SIDE_HEAD + SIDE_TABS, ink(th.side))
-    let half = (side - 16.0) / 2.0
-    let count = if s.git.count > 0u64 { "Changes  ${s.git.count}" } else { copy_str("Changes") }
-    let names = [copy_str("Files"), count]
-    for k in 0..2u64 {
-        let x = 8.0 + k.to_f32() * half
-        let on = (k == 1u64) == s.side_changes
-        let hover = s.zone == .SideTabs(k)
-        if on || hover { round_fill(mut v, x, SIDE_HEAD, half, SIDE_ROW, 6.0, ink(if on { raised(th) } else { hovered(th) })) }
-        if on { round_fill(mut v, x + 12.0, SIDE_HEAD + SIDE_ROW - 2.0, half - 24.0, 2.0, 1.0, ink(th.accent)) }
-        label_mid(mut v, names[k], x, SIDE_HEAD, half, SIDE_ROW, ink(if on || hover { th.fg } else { soft(th) }), sans())
-    }
+fn paint_side_head(mut v: ui.View<Msg>, th: Theme, side: f32, tall: f32) {
+    fill(mut v, 0.0, 0.0, side - 1.0, tall, ink(th.side))
 }
 
 /// A button on the sidebar: raised, and brighter under the pointer.
@@ -58,10 +47,11 @@ fn paint_changes(mut v: ui.View<Msg>, s: State, height: f32) {
     let side = side_w(s)
     let right = side - 16.0
     let shown = copy_str(s.docs[s.cur].diff_path)
-    let shown_staged = s.docs[s.cur].view_mode == .Diff && s.docs[s.cur].diff_name_b.ends_with(", staged")
+    let shown_staged = s.docs[s.cur].view_mode == .Diff && s.docs[s.cur].diff_of == .Staged
+    let head = change_head(s)
     let k = (s.change_top / SIDE_ROW).to_u64()
     while k < s.git_rows.len() {
-        let y = CHANGE_HEAD + k.to_f32() * SIDE_ROW - s.change_top
+        let y = head + k.to_f32() * SIDE_ROW - s.change_top
         if y > height - CHANGE_FOOT { break }
         let over = s.zone == .Change(k) || s.zone == .ChangeAct(k)
         match s.git_rows[k] {
@@ -86,43 +76,75 @@ fn paint_changes(mut v: ui.View<Msg>, s: State, height: f32) {
         k += 1u64
     }
     if s.git.ready && s.git_rows.is_empty() {
-        label_mid(mut v, "Working tree clean", 8.0, CHANGE_HEAD + 18.0, side - 16.0, SIDE_ROW, ink(faint(th)), sans())
+        label_mid(mut v, "Working tree clean", 8.0, head + 18.0, side - 16.0, SIDE_ROW, ink(faint(th)), sans())
     }
     // The rows scroll away under these.
-    fill(mut v, 0.0, 0.0, side - 1.0, CHANGE_HEAD - 6.0, ink(th.side))
-    paint_side_tabs(mut v, s, th, side)
-    let wide = side - 16.0
-    let at = ui.Rect.new(8.0, COMMIT_Y, wide, COMMIT_H)
-    let _ = v.paint_rect(ui.PaintRect { at, fill: ink(th.bg), radius: 6.0, border_w: 1.0, border_color: ink(if s.commit_on { faint(th) } else { edge(th) }) })
-    let room = wide - 22.0
-    // The end of a long message is what is being typed.
-    let from: u64 = 0
-    while from < s.commit_text.len() && v.measure_text(s.commit_text[from..s.commit_text.len()], sans()) > room {
-        from = std.num.min(from + 8u64, s.commit_text.len())
-        while from < s.commit_text.len() && is_cont(s.commit_text.byte(from)) { from += 1u64 }
-    }
-    let typed = s.commit_text[from..s.commit_text.len()]
-    if s.commit_text.len() == 0u64 { label(mut v, "Commit message", if s.commit_on { 22.0 } else { 18.0 }, COMMIT_Y, room, COMMIT_H, ink(faint(th)), sans()) }
-    else { label(mut v, typed, 18.0, COMMIT_Y, room + 8.0, COMMIT_H, ink(th.fg), sans()) }
-    if s.commit_on { fill(mut v, 18.0 + v.measure_text(typed, sans()), COMMIT_Y + 8.0, 2.0, COMMIT_H - 16.0, ink(th.accent)) }
+    fill(mut v, 0.0, 0.0, side - 1.0, head - 6.0, ink(th.side))
+    paint_side_head(mut v, th, side, head - 2.0)
+    paint_composer(mut v, s, th, side)
     let busy = s.git_busy.len() > 0u64
-    let can = s.git.count > 0u64 && !busy
-    let lit = s.zone == .Commit(GIT_GO)
-    round_fill(mut v, 8.0, COMMIT_GO_Y, wide, COMMIT_H, 6.0, ink(if !can { raised(th) } else if lit { mix(th.fg, th.bg, 30u32) } else { th.fg }))
-    label_mid(mut v, commit_label(s), 8.0, COMMIT_GO_Y, wide, COMMIT_H, ink(if can { th.bg } else { faint(th) }), sans())
     // What there is to send and fetch.
     let y = height - CHANGE_FOOT
     fill(mut v, 0.0, y, side - 1.0, CHANGE_FOOT, ink(th.side))
-    let names = [
-        if s.git.ahead > 0u64 { "Push ${s.git.ahead}" } else { copy_str("Push") }
-        if s.git.behind > 0u64 { "Pull ${s.git.behind}" } else { copy_str("Pull") }
-        copy_str("Fetch")
-    ]
-    let w = foot_w(side)
-    for b in 0..3u64 {
-        side_button(mut v, th, names[b], 8.0 + b.to_f32() * (w + 8.0), y + 8.0, w, 30.0, s.zone == .Commit(GIT_PUSH + b), !busy)
-    }
+    let w = side - 16.0 - COMMIT_WAYS_W - 6.0
+    side_button(mut v, th, sync_label(s), 8.0, y + 8.0, w, 30.0, s.zone == .Commit(GIT_SYNC), !busy)
+    side_button(mut v, th, "…", side - 8.0 - COMMIT_WAYS_W, y + 8.0, COMMIT_WAYS_W, 30.0, s.zone == .Commit(GIT_MORE), !busy)
     paint_side_scroll(mut v, s, height, side)
+}
+
+/// The message and the buttons that commit it, in one box. Only the lines in view are drawn.
+fn paint_composer(mut v: ui.View<Msg>, s: State, th: Theme, side: f32) {
+    let wide = side - 16.0
+    let tall = commit_box_h(s)
+    let at = ui.Rect.new(8.0, COMMIT_Y, wide, tall)
+    let _ = v.paint_rect(ui.PaintRect { at, fill: ink(th.bg), radius: 6.0, border_w: 1.0, border_color: ink(if s.commit_on { faint(th) } else { edge(th) }) })
+    let room = wide - 22.0
+    let text = copy_str(s.commit_text)
+    let n = text.len()
+    let caret = n - std.num.min(s.commit_tail, n)
+    let other = n - std.num.min(s.commit_mark, n)
+    let from_sel = std.num.min(caret, other)
+    let to_sel = std.num.max(caret, other)
+    let rows = ((tall - 12.0 - COMMIT_BAR) / COMMIT_LINE).to_u64()
+    // The line with the caret is always one of those in view.
+    let caret_row: u64 = 0
+    for k in 0..caret { if text.byte(k) == 10u8 { caret_row += 1u64 } }
+    let skip = if caret_row + 1u64 > rows { caret_row + 1u64 - rows } else { 0u64 }
+    let a: u64 = 0
+    for _k in 0..skip { a = std.num.min(std.bytes.find_byte(text, a, n, 10u8) + 1u64, n) }
+    if n == 0u64 { label(mut v, "Commit message", if s.commit_on { 22.0 } else { 18.0 }, COMMIT_Y + 6.0, room, COMMIT_LINE, ink(faint(th)), sans()) }
+    let y = COMMIT_Y + 6.0
+    for _row in 0..rows {
+        let e = std.bytes.find_byte(text, a, n, 10u8)
+        let here = caret >= a && caret <= e
+        // The line being typed scrolls sideways to keep its caret in sight.
+        let from = a
+        while here && from < caret && v.measure_text(text[from..caret], sans()) > room {
+            from = std.num.min(from + 8u64, caret)
+            while from < caret && is_cont(text.byte(from)) { from += 1u64 }
+        }
+        if s.commit_on && from_sel < to_sel && from_sel <= e && to_sel > from {
+            let x0 = v.measure_text(text[from..std.num.max(from_sel, from)], sans())
+            let x1 = v.measure_text(text[from..std.num.min(to_sel, e)], sans())
+            fill(mut v, 18.0 + x0, y, std.f32.min(x1, room) - std.f32.min(x0, room), COMMIT_LINE, ink(picked(th)))
+        }
+        label(mut v, text[from..e], 18.0, y, room, COMMIT_LINE, ink(th.fg), sans())
+        if s.commit_on && here { fill(mut v, 18.0 + v.measure_text(text[from..caret], sans()), y + 2.0, 2.0, COMMIT_LINE - 4.0, ink(th.accent)) }
+        if e >= n { break }
+        a = e + 1u64
+        y += COMMIT_LINE
+    }
+    let by = COMMIT_Y + tall - COMMIT_BAR + 2.0
+    // How long the summary line is, once it is longer than Git shows well.
+    let first = std.bytes.find_byte(text, 0u64, n, 10u8)
+    if first > 50u64 { label(mut v, "${first}", 18.0, by, 40.0, COMMIT_BTN, ink(th.number), sans()) }
+    let can = s.git.count > 0u64 && s.git_busy.len() == 0u64
+    let ways = side - 14.0 - COMMIT_WAYS_W
+    let go = ways - 6.0 - COMMIT_GO_W
+    let lit = s.zone == .Commit(GIT_GO)
+    round_fill(mut v, go, by, COMMIT_GO_W, COMMIT_BTN, 5.0, ink(if !can { raised(th) } else if lit { mix(th.fg, th.bg, 30u32) } else { th.fg }))
+    label_mid(mut v, commit_label(s), go, by, COMMIT_GO_W, COMMIT_BTN, ink(if can { th.bg } else { faint(th) }), sans())
+    side_button(mut v, th, "▾", ways, by, COMMIT_WAYS_W, COMMIT_BTN, s.zone == .Commit(GIT_WAYS), s.git_busy.len() == 0u64)
 }
 
 fn paint_changed(mut v: ui.View<Msg>, s: State, th: Theme, f: ChangedFile, k: u64, y: f32, side: f32, over: bool, on: bool) {
@@ -166,6 +188,41 @@ fn paint_changed(mut v: ui.View<Msg>, s: State, th: Theme, f: ChangedFile, k: u6
         let dx = 16.0 + name_w + 8.0
         label(mut v, dir, dx, y, std.f32.max(end - dx - 6.0, 10.0), SIDE_ROW, ink(faint(th)), sans())
     }
+}
+
+/// What find in files found. Only rows in view are drawn.
+fn paint_hunt(mut v: ui.View<Msg>, s: State, height: f32) {
+    let th = theme(s.theme)
+    let side = side_w(s)
+    let k = (s.hunt.top / SIDE_ROW).to_u64()
+    while k < s.hunt.rows.len() {
+        let y = HUNT_HEAD + k.to_f32() * SIDE_ROW - s.hunt.top
+        if y > height { break }
+        let over = s.zone == .Found(k)
+        match s.hunt.rows[k] {
+            .File(i) => label(mut v, status_path(s.root, s.hunt.found[i].path), 16.0, y, side - 32.0, SIDE_ROW, ink(if over { th.fg } else { dimmed(th) }), sans())
+            .Hit(i) => {
+                let on = i == s.hunt.at
+                if on || over { round_fill(mut v, 8.0, y + 1.0, side - 16.0, SIDE_ROW - 2.0, 6.0, ink(if on { raised(th) } else { hovered(th) })) }
+                label(mut v, "${s.hunt.found[i].line + 1u64}", 16.0, y, 44.0, SIDE_ROW, ink(faint(th)), sans())
+                label(mut v, hit_text(s.hunt.found[i].label), 58.0, y, std.f32.max(side - 70.0, 20.0), SIDE_ROW, ink(if on || over { th.fg } else { soft(th) }), sans())
+            }
+        }
+        k += 1u64
+    }
+    paint_side_scroll(mut v, s, height, side)
+    fill(mut v, 0.0, 0.0, side - 1.0, HUNT_HEAD, ink(th.side))
+    let at = ui.Rect.new(8.0, 8.0, side - 16.0, 30.0)
+    let _ = v.paint_rect(ui.PaintRect { at, fill: ink(th.bg), radius: 6.0, border_w: 1.0, border_color: ink(if s.zone == .HuntBox { faint(th) } else { edge(th) }) })
+    label(mut v, s.hunt.q, 18.0, 8.0, side - 36.0, 30.0, ink(th.fg), sans())
+    label(mut v, hunt_status(s), 16.0, 40.0, side - 32.0, SIDE_ROW, ink(dimmed(th)), sans())
+}
+
+/// The line of a match, without the path and number its label starts with (`path:N   line`).
+fn hit_text(label: str) -> str {
+    let n = label.len()
+    let i = std.bytes.find(label, 0u64, n, "   ")
+    if i >= n { copy_str(label) } else { copy_str(label[i + 3u64..n].trim()) }
 }
 
 /// The commits of a history tab.

@@ -1,0 +1,22 @@
+namespace hema
+
+test "the prompt's field has a caret, a selection and a second field for replacing" {
+    let s = new_state()
+    show_doc(mut s, "a.js", "one two one\n")
+    open_palette(mut s, .Replace)
+    type_query(mut s, "oe")
+    field_move(mut s, 1u64, false)
+    type_query(mut s, "n")
+    assert s.query == "one" && field_caret(s) == 2u64 && s.matches == 2u64
+    // Selecting back over what was typed and typing replaces it.
+    field_move(mut s, 0u64, true)
+    type_query(mut s, "on")
+    assert s.query == "one" && field_caret(s) == 2u64
+    swap_fields(mut s)
+    type_query(mut s, "1")
+    assert s.mode == .ReplaceWith && s.needle == "one" && s.query == "1"
+    swap_fields(mut s)
+    assert s.mode == .Replace && s.query == "one" && s.needle == "1" && field_caret(s) == 3u64
+    field_delete(mut s, true, false)
+    assert s.query == "on"
+}

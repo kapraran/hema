@@ -169,6 +169,10 @@ fn more_x(st: Strip) -> f32 { st.x + st.room - TAB_MORE }
 @derive(Copy) pub struct TopMap {
     /// Where the folder's name ends (0 when it is not shown), and the side bar button starts.
     name_end: f32 = 0.0
+    /// The Files and Changes buttons beside the name; `changes_w` is 0 when there are none.
+    files_x: f32 = 0.0
+    changes_x: f32 = 0.0
+    changes_w: f32 = 0.0
     toggle: f32 = 0.0
     n: u64 = 1
     bars: [Strip; 6] = [Strip {}; 6]
@@ -180,13 +184,27 @@ fn toggle_x(s: State) -> f32 { block_w(s) - TOGGLE_W - 6.0 }
 fn name_end(s: State) -> f32 {
     if !s.side { return 0.0 }
     let wide = if s.no_folder { sans_w(NO_FOLDER, 0u64, .Bold) } else { sans_w(s.root, name_from(s.root), .Bold) }
-    std.f32.min(NAME_X + std.f32.ceil(wide) + 34.0, toggle_x(s) - 4.0)
+    std.f32.min(NAME_X + std.f32.ceil(wide) + 34.0, views_x(s) - 4.0)
+}
+
+/// Width of the Changes button with its count, 0 without a repository.
+fn changes_btn_w(s: State) -> f32 {
+    if !s.side || s.branch.len() == 0u64 { return 0.0 }
+    if s.git.count == 0u64 { return VIEW_BTN }
+    VIEW_BTN + std.f32.ceil(sans_w("${s.git.count}", 0u64, .Text)) + 4.0
+}
+
+/// Where the sidebar view buttons start, or the side bar button when there are none.
+fn views_x(s: State) -> f32 {
+    let w = changes_btn_w(s)
+    if w == 0.0 { toggle_x(s) } else { toggle_x(s) - 4.0 - w - VIEW_BTN }
 }
 
 fn top_map(s: State) -> TopMap { top_map_in(s, pane_boxes(s)) }
 
 fn top_map_in(s: State, boxes: [PaneBox; 6]) -> TopMap {
-    let m = TopMap { name_end: name_end(s), toggle: toggle_x(s), n: std.num.min(pane_count(s), MAX_PANES) }
+    let cw = changes_btn_w(s)
+    let m = TopMap { name_end: name_end(s), files_x: views_x(s), changes_x: views_x(s) + VIEW_BTN, changes_w: cw, toggle: toggle_x(s), n: std.num.min(pane_count(s), MAX_PANES) }
     for p in 0..m.n { m.bars[p] = bar_in(s, p, boxes[p]) }
     m
 }
@@ -206,6 +224,8 @@ fn top_zone(m: TopMap, x: f32, y: f32) -> Zone {
     if y < TAB_H {
         if x < NAME_X { return if x >= 0.0 { .Title(0u64) } else { .Nowhere } }
         if x < m.name_end { return .Folder }
+        if m.changes_w > 0.0 && x >= m.files_x && x < m.changes_x { return .SideTabs(0u64) }
+        if m.changes_w > 0.0 && x >= m.changes_x && x < m.changes_x + m.changes_w { return .SideTabs(1u64) }
         if x >= m.toggle && x < m.toggle + TOGGLE_W { return .SideToggle }
     }
     let p = top_pane(m, x, y)
@@ -223,7 +243,7 @@ fn top_zone(m: TopMap, x: f32, y: f32) -> Zone {
 fn free_spans(s: State) -> FreeBar {
     if s.menu != .Closed { return FreeBar {} }
     let out = FreeBar {}
-    if s.side { put_span(mut out, 0u64, pack_span(name_end(s) + 1.0, toggle_x(s))) }
+    if s.side { put_span(mut out, 0u64, pack_span(name_end(s) + 1.0, views_x(s))) }
     for p in 0..std.num.min(pane_count(s), MAX_PANES) {
         let st = bar(s, p)
         // Only what is in the window's own bar.
@@ -320,7 +340,21 @@ fn pal_first(s: State) -> u64 {
 
 fn pal_h(s: State) -> f32 {
     let rows = pal_rows(s)
-    if rows == 0u64 { PAL_BOX } else { PAL_HEAD + 8.0 + rows.to_f32() * PAL_ROW }
+    if rows == 0u64 { PAL_BOX + if replace_box(s.mode) { REPLACE_ROW } else { 0.0 } } else { PAL_HEAD + 8.0 + rows.to_f32() * PAL_ROW }
+}
+
+/// The find box with its second field.
+fn replace_box(m: Mode) -> bool { m == .Replace || m == .ReplaceWith }
+
+/// Toggles and buttons at the right of the box: the find box adds previous, next and close.
+fn box_slots(m: Mode) -> u64 { flag_count(m) + if in_corner(m) { 3u64 } else { 0u64 } }
+
+/// What a press at `x` of the replace row means: a button, or the field itself.
+fn replace_row_at(wide: f32, x: f32) -> u64 {
+    let end = wide - FLAG_END
+    if x >= end - ALL_W && x < end { BOX_ALL }
+    else if x >= end - ALL_W - REPLACE_W && x < end - ALL_W { BOX_REPLACE }
+    else { BOX_FIELD }
 }
 
 fn in_corner(m: Mode) -> bool { m == .Find || m == .Replace || m == .ReplaceWith }
@@ -470,13 +504,14 @@ fn widest(s: State) -> u64 {
     let n = s.cur
     let d = s.docs[n]
     if d.view_mode == .Diff {
-        let first = (std.f32.max(d.top, 0.0) / line_h(s)).to_u64()
-        let stop = std.num.min(d.diff_rows.len(), first + page(s) + 1u64)
+        let beside = diff_beside(pane_w(s))
+        let first = diff_first(d.top, line_h(s))
+        let stop = std.num.min(diff_len(d, beside), first + page(s) + 1u64)
         let tab = if d.tab == 0u64 { 4u64 } else { d.tab }
         let most: u64 = 0
         let r = first
         while r < stop {
-            let row = d.diff_rows[r]
+            let row = d.diff_rows[diff_line(d, beside, r) / 8u64]
             if row.la > 0u64 { most = std.num.max(most, column(d.diff_left, row.a0, row.a1, tab)) }
             if row.lb > 0u64 { most = std.num.max(most, column(d.diff_right, row.b0, row.b1, tab)) }
             r += 1u64

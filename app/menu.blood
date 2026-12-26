@@ -43,7 +43,15 @@ const NONE: u64 = 18446744073709551615
     SideRoot
     /// The folder's name in the bar: this many recent folders, and opening another.
     Folders(u64)
+    /// Behind the language in the status bar: server `n` of `State.lsp_servers`.
+    Server(u64)
 }
+
+/// Entries of a server's menu.
+const SRV_STATE: u64 = 1100
+const SRV_PRESS: u64 = 1101
+const SRV_LOG: u64 = 1102
+const SRV_LANG: u64 = 1103
 
 /// The entry of the first recent folder; the others follow.
 const FOLDER_FIRST: u64 = 2000
@@ -93,7 +101,7 @@ fn menu_items(m: Menu) -> Vec<u64> {
         .Bar(k) => match k {
             0u64 => [29u64, 30u64, 61u64, 43u64, SEP, 1u64, 2u64, 21u64, 31u64, SEP, 32u64, 33u64, SEP, 37u64, SEP, 3u64, 35u64, SEP, 7u64]
             1u64 => [8u64, 9u64, SEP, 10u64, 11u64, 12u64, SEP, 23u64, 24u64, 25u64, 26u64, 44u64, SEP, 47u64, 48u64, 49u64, 50u64]
-            2u64 => [13u64, 14u64, 15u64, SEP, 27u64, 45u64, 41u64, 42u64]
+            2u64 => [13u64, 14u64, 15u64, SEP, 27u64, 109u64, 45u64, 41u64, 42u64]
             3u64 => [6u64, 39u64, 40u64, 20u64, SEP, 22u64, 46u64]
             4u64 => [4u64, 5u64, 28u64, 51u64, SEP, 77u64, 78u64, SEP, 79u64, 80u64, SEP, 52u64, 53u64]
             5u64 => [101u64, 90u64, 95u64, 96u64, 97u64, SEP, 98u64, 99u64, SEP, 85u64, 100u64, 104u64, 102u64, 103u64, SEP, 54u64, 55u64, SEP, 92u64, 94u64]
@@ -116,6 +124,7 @@ fn menu_items(m: Menu) -> Vec<u64> {
             ids.push(30u64)
             ids
         }
+        .Server(_) => [SRV_STATE, SEP, SRV_PRESS, SRV_LOG, SRV_LANG]
     }
 }
 
@@ -150,6 +159,7 @@ fn menu_text(id: u64) -> [str; 2] {
         25u64 => ["Move Line Up", "Ctrl+Shift+Up"]
         26u64 => ["Move Line Down", "Ctrl+Shift+Down"]
         27u64 => ["Add Next Occurrence", "Ctrl+D"]
+        109u64 => ["Skip Occurrence", "Ctrl+K"]
         28u64 => ["Go to Symbol", "Ctrl+R"]
         29u64 => ["Open File…", "Ctrl+O"]
         30u64 => ["Open Folder…", "Ctrl+Shift+O"]
@@ -232,6 +242,9 @@ fn menu_text(id: u64) -> [str; 2] {
         SIDE_RENAME => ["Rename…", ""]
         SIDE_DELETE => ["Delete", ""]
         SIDE_COPY_REL => ["Copy Relative Path", ""]
+        SRV_PRESS => ["Restart", ""]
+        SRV_LOG => ["Show Its Log", ""]
+        SRV_LANG => ["Change Language…", ""]
         _ => ["", ""]
     }
 }
@@ -264,11 +277,89 @@ fn menu_height(items: Vec<u64>) -> f32 {
     h
 }
 
+/// How tall the open menu is drawn: a window shorter than it scrolls it.
+fn menu_view_h(s: State, items: Vec<u64>) -> f32 { std.f32.min(menu_height(items), std.f32.max(s.h - 8.0, MENU_ROW * 2.0)) }
+
 /// Top left of the open menu, kept inside the window.
 fn menu_place(s: State, items: Vec<u64>) -> [f32; 2] {
     let x = std.f32.max(std.f32.min(s.menu_x, s.w - MENU_W - 4.0), 0.0)
-    let y = std.f32.max(std.f32.min(s.menu_y, s.h - menu_height(items) - 4.0), 0.0)
+    let y = std.f32.max(std.f32.min(s.menu_y, s.h - menu_view_h(s, items) - 4.0), 0.0)
     [x, y]
+}
+
+fn scroll_menu(mut s: State, by: f32) {
+    let items = menu_items(s.menu)
+    let most = menu_height(items) - menu_view_h(s, items)
+    s.menu_scroll = std.f32.max(std.f32.min(s.menu_scroll + by, most), 0.0)
+}
+
+/// Highlight entry `k`, scrolled into sight.
+fn show_entry(mut s: State, items: Vec<u64>, k: u64) {
+    s.menu_hot = k
+    let y: f32 = MENU_PAD
+    for j in 0..k { y += entry_h(items[j]) }
+    let under = y + MENU_ROW + MENU_PAD - menu_view_h(s, items) - s.menu_scroll
+    let over = y - MENU_PAD - s.menu_scroll
+    if under > 0.0 { scroll_menu(mut s, under) } else if over < 0.0 { scroll_menu(mut s, over) }
+}
+
+/// Can entry `id` do anything now? One that cannot is dimmed in place.
+fn menu_can(s: State, id: u64) -> bool {
+    if id == SEP || id == SRV_STATE { return false }
+    if id >= FOLDER_FIRST { return true }
+    let c = s.cur
+    match id {
+        8u64 => can_edit(s.docs[c]) && !s.docs[c].undo.is_empty()
+        9u64 => can_edit(s.docs[c]) && !s.docs[c].redo.is_empty()
+        10u64 | 12u64 => s.docs[c].term != 0u64 || can_edit(s.docs[c])
+        23u64 | 24u64 | 25u64 | 26u64 | 44u64 | 47u64 | 48u64 | 49u64 | 50u64 => can_edit(s.docs[c])
+        27u64 | 41u64 | 42u64 | 45u64 | 109u64 => !is_readonly_doc(s.docs[c])
+        2u64 | 21u64 => s.docs[c].term == 0u64 && s.docs[c].view_mode != .Diff && s.docs[c].unopened.len() == 0u64
+        31u64 | 32u64 | 33u64 => s.target.len() > 0u64 || s.docs[c].path.len() > 0u64
+        34u64 | 65u64 | 66u64 | 75u64 => s.docs.len() > 1u64
+        43u64 => !s.closed.is_empty()
+        52u64 => s.nav_at > 0u64
+        53u64 => s.nav_at + 1u64 < s.nav.len()
+        54u64 | 55u64 => !s.docs[c].git_hunks.is_empty()
+        57u64 => !s.panes.is_empty()
+        61u64 => !s.recent_folders.is_empty()
+        79u64 | 80u64 => !s.docs[c].lsp_diags.is_empty()
+        90u64 | 92u64 | 94u64 | 95u64 | 96u64 | 97u64 | 98u64 | 99u64 | 100u64 => s.branch.len() > 0u64
+        _ => true
+    }
+}
+
+/// What entry `id` of the open menu says, with the shortcut beside it.
+fn entry_text(s: State, id: u64) -> [str; 2] {
+    if id >= FOLDER_FIRST && id != SEP && id - FOLDER_FIRST < s.recent_folders.len() {
+        // Where it is tells two folders of one name apart.
+        let k = id - FOLDER_FIRST
+        return [base_name(s.recent_folders[k]), base_name(parent_of_rel(s.recent_folders[k]))]
+    }
+    let text = menu_text(id)
+    // The file under the menu says which way staging goes.
+    if id == GIT_FIRST + 1u64 { text[0u64] = if is_loose(s, s.target) { "Stage" } else { "Unstage" } }
+    if s.menu is .Server(sv) && id == SRV_PRESS && sv < s.lsp_servers.len() {
+        text[0u64] = match s.lsp_servers[sv].status { .Ready => "Restart", .Starting => "Stop", _ => "Try Again" }
+    }
+    text
+}
+
+/// Move to the next entry whose label starts with the letter `ch`. False when none does.
+fn jump_menu(mut s: State, ch: u32) -> bool {
+    let items = menu_items(s.menu)
+    let n = items.len()
+    let want = if ch >= 65u32 && ch <= 90u32 { ch + 32u32 } else { ch }
+    let from = if s.menu_hot < n { s.menu_hot + 1u64 } else { 0u64 }
+    for step in 0..n {
+        let k = (from + step) % n
+        if !menu_can(s, items[k]) { continue }
+        let text = entry_text(s, items[k])
+        if text[0u64].len() == 0u64 { continue }
+        let b = text[0u64].byte(0u64).to_u32()
+        if (if b >= 65u32 && b <= 90u32 { b + 32u32 } else { b }) == want { show_entry(mut s, items, k); return true }
+    }
+    false
 }
 
 /// The entry of menu `m`, placed at `(left, top)`, under the point `(px, py)`, or `NONE`.
@@ -296,6 +387,7 @@ fn open_menu(mut s: State, m: Menu, x: f32, y: f32) {
     s.menu_x = x
     s.menu_y = y
     s.menu_hot = NONE
+    s.menu_scroll = 0.0
     s.target = copy_str("")
 }
 
@@ -313,20 +405,25 @@ fn step_menu(mut s: State, down: bool) {
     let n = items.len()
     if n == 0u64 { return }
     let k = if s.menu_hot < n { s.menu_hot } else if down { n - 1u64 } else { 0u64 }
-    loop {
+    for _ in 0..n {
         k = if down { (k + 1u64) % n } else { (k + n - 1u64) % n }
-        if items[k] != SEP { break }
+        if menu_can(s, items[k]) { show_entry(mut s, items, k); return }
     }
-    s.menu_hot = k
 }
 
 /// Run entry `k` of the open menu.
 fn pick_entry(mut s: State, k: u64) {
     let items = menu_items(s.menu)
+    let server = if s.menu is .Server(n) { n } else { NONE }
+    // A click on a dimmed entry leaves the menu as it is.
+    if k < items.len() && items[k] != SEP && !menu_can(s, items[k]) { return }
     close_menu(mut s)
     if k >= items.len() || items[k] == SEP { return }
     let id = items[k]
-    if id == SIDE_OPEN { s.open_next = copy_str(s.target); s.request = .OpenPick }
+    if id == SRV_PRESS { lsp_press(mut s, server) }
+    else if id == SRV_LOG { s.request = .ServerLog; s.target_server = server }
+    else if id == SRV_LANG { open_choice(mut s, .Lang) }
+    else if id == SIDE_OPEN { s.open_next = copy_str(s.target); s.request = .OpenPick }
     else if id == SIDE_OPEN_COPY { s.open_next = copy_str(s.target); s.open_copy = true; s.request = .OpenPick }
     else if id == SIDE_OPEN_PREVIEW { s.open_next = copy_str(s.target); s.open_copy = true; s.open_md_preview = true; s.request = .OpenPick }
     else if id == SIDE_OPEN_FOLDER { s.open_next = copy_str(s.target); s.request = .SwitchFolder }
@@ -348,8 +445,11 @@ fn pick_entry(mut s: State, k: u64) {
 }
 
 /// Keys while a menu is open. False lets the key carry on to the editor.
-fn menu_key(mut s: State, key: ui.KeyIn) -> bool {
+fn menu_key(mut s: State, key: ui.KeyIn, shortcut: bool) -> bool {
     match key {
+        .Char { ch } => { if shortcut || !jump_menu(mut s, ch) { close_menu(mut s) }; true }
+        .Home => { s.menu_hot = NONE; step_menu(mut s, true); true }
+        .End => { s.menu_hot = NONE; step_menu(mut s, false); true }
         .Escape => { close_menu(mut s); true }
         .Down => { step_menu(mut s, true); true }
         .Up => { step_menu(mut s, false); true }

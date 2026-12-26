@@ -1,0 +1,97 @@
+namespace hema
+
+// The list of problems: every file that has one, in the palette, so typing filters it. Nothing is
+// asked of a server for it; files without a tab show what it has already sent.
+
+/// Problems kept for files no tab shows.
+const FAR_MAX: u64 = 2000
+
+/// One problem, as a row of the list.
+pub struct Problem {
+    path: str = ""
+    line: u64 = 0
+    /// Columns from 1.
+    col: u64 = 1
+    sev: DiagSev = .Error
+    msg: str = ""
+}
+
+/// What a server said about a file that has no tab. It replaces what it said of it before.
+fn keep_far_problems(mut s: State, path: str, diags: Vec<LspRawDiag>) {
+    let i: u64 = 0
+    while i < s.far_problems.len() {
+        if lsp_same_path(s.far_problems[i].path, path) {
+            try { let _ = s.far_problems.remove(i)? } catch { std.NotFound { .. } => {} }
+        } else { i += 1u64 }
+    }
+    for d in diags {
+        if s.far_problems.len() >= FAR_MAX { break }
+        s.far_problems.push(Problem { path: copy_str(path), line: d.line, col: d.start16 + 1u64, sev: d.sev, msg: copy_str(d.msg) })
+    }
+}
+
+fn doc_problems(mut s: State, k: u64) {
+    for sp in s.docs[k].lsp_diags {
+        let msg = if sp.msg_idx < s.docs[k].lsp_diag_msgs.len() { copy_str(s.docs[k].lsp_diag_msgs[sp.msg_idx].msg) } else { copy_str("") }
+        s.problems.push(Problem { path: copy_str(s.docs[k].path), line: sp.line, col: sp.start + 1u64, sev: sp.sev, msg })
+    }
+}
+
+/// Gather what is known: the tab in front first, then the other tabs, then the rest.
+fn gather_problems(mut s: State) {
+    s.problems.clear()
+    let cur = s.cur
+    doc_problems(mut s, cur)
+    for k in 0..s.docs.len() {
+        if k != cur && s.docs[k].path.len() > 0u64 { doc_problems(mut s, k) }
+    }
+    for p in s.far_problems {
+        let open = false
+        for d in s.docs { if d.path.len() > 0u64 && lsp_same_path(full_path(s.root, d.path), p.path) { open = true; break } }
+        if !open { s.problems.push(Problem { path: copy_str(p.path), line: p.line, col: p.col, sev: p.sev, msg: copy_str(p.msg) }) }
+    }
+}
+
+/// The status bar's counts, and the command: open the list, or put it away.
+fn toggle_problems(mut s: State) {
+    if s.mode == .Choose && s.choosing == .Problem { close_palette(mut s); return }
+    close_cards(mut s)
+    comp_close(mut s)
+    gather_problems(mut s)
+    if s.problems.is_empty() { s.note = copy_str("There are no problems"); return }
+    open_choice(mut s, .Problem)
+}
+
+fn problem_label(s: State, k: u64) -> str {
+    if k >= s.problems.len() { return copy_str("") }
+    let p = s.problems[k]
+    if p.sev == .Error { copy_str(p.msg) } else { "warning: ${p.msg}" }
+}
+
+fn problem_place(s: State, k: u64) -> str {
+    if k >= s.problems.len() { return copy_str("") }
+    let p = s.problems[k]
+    if p.path.len() == 0u64 { "${p.line + 1u64}" } else { "${base_name(p.path)}:${p.line + 1u64}" }
+}
+
+/// Go to problem `k`, in this tab or in its file.
+fn go_to_problem(mut s: State, k: u64) {
+    if k >= s.problems.len() { return }
+    let i = s.cur
+    let line = s.problems[k].line
+    let col = s.problems[k].col
+    let path = copy_str(s.problems[k].path)
+    push_nav(mut s)
+    if path == s.docs[i].path {
+        jump(mut s, line)
+        let at = std.num.min(s.docs[i].lines[std.num.min(line, s.docs[i].lines.len() - 1u64)] + col - 1u64, s.docs[i].text.len())
+        s.docs[i].caret = at
+        s.docs[i].anchor = at
+    } else {
+        s.goto_line = line + 1u64
+        s.goto_col = col
+        s.open_next = move path
+        s.open_preview = false
+        s.request = .OpenPick
+    }
+}

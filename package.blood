@@ -1,10 +1,10 @@
 Package {
     name: "hema"
-    version: "0.4.0"
+    version: "0.5.0"
     entry: "hema.main"
     ffi: Ffi {
         symbols: [
-            "ui_win_hwnd_for_host", "DwmSetWindowAttribute", "SetCurrentDirectoryW", "WaitForSingleObject"
+            "ui_win_hwnd_for_host", "DwmSetWindowAttribute", "SetCurrentDirectoryW", "WaitForSingleObject", "GetExitCodeProcess"
             "FindFirstChangeNotificationW", "FindNextChangeNotification", "FindCloseChangeNotification"
             "ShellExecuteW", "GetAsyncKeyState", "GetCursorPos", "ScreenToClient", "GetClientRect"
             "GetForegroundWindow", "GetSystemMetrics", "GetModuleHandleW", "LoadImageW", "SendMessageW"

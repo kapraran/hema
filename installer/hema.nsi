@@ -5,7 +5,7 @@ Unicode true
 !include "WinMessages.nsh"
 
 !ifndef HEMA_VERSION
-  !define HEMA_VERSION "0.4.0"
+  !define HEMA_VERSION "0.5.0"
 !endif
 !ifndef HEMA_V4
   !define HEMA_V4 "0.4.0.0"

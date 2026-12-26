@@ -1,0 +1,231 @@
+namespace hema
+
+// Find in files. A worker reads and searches; its matches arrive in batches and stay in the
+// sidebar until the files or changes are shown again, so typing never waits and the list is not
+// lost on the first result opened.
+
+/// The query box and the count over the matches.
+const HUNT_HEAD: f32 = 66.0
+/// Files searched between two batches.
+const HUNT_BATCH: u64 = 48
+
+/// One search for the worker. Tabs with unsaved text are searched as they are on screen.
+pub struct HuntJob {
+    gen: u64 = 0
+    q: str = ""
+    opts: SearchOpts = SearchOpts {}
+    paths: Vec<str> = []
+    open: Vec<str> = []
+    texts: Vec<str> = []
+}
+
+pub struct HuntBox {
+    jobs: Vec<HuntJob> = []
+    /// The search wanted now; an older one stops.
+    gen: u64 = 0
+    out: Vec<Found> = []
+    done: bool = false
+    capped: bool = false
+    busy: bool = false
+}
+
+/// A row of the list: the name over the first match of a file, or a match.
+@derive(Copy, Eq) pub enum HuntRow { File(u64), Hit(u64) }
+
+pub struct Hunt {
+    q: str = ""
+    found: Vec<Found> = []
+    rows: Vec<HuntRow> = []
+    files: u64 = 0
+    /// The match last opened.
+    at: u64 = NONE
+    top: f32 = 0.0
+    shown: bool = false
+    running: bool = false
+    capped: bool = false
+    gen: u64 = 0
+    /// Waiting for the worker to take it.
+    job: Vec<HuntJob> = []
+}
+
+/// Search for what is in the box, in every file of the folder.
+fn start_hunt(mut s: State) needs { std.sys.Fs } {
+    let q = copy_str(s.query)
+    if q.len() == 0u64 { return }
+    if s.index.is_empty() { index_files(mut s) }
+    let opts = find_opts(s)
+    // Smart case, as in the find box: a capital in the query asks for the case to match.
+    if exact_case(q) { opts.exact = true }
+    let job = HuntJob { gen: s.hunt.gen + 1u64, q: copy_str(q), opts }
+    for p in s.index { job.paths.push(copy_str(p)) }
+    for d in s.docs {
+        if d.path.len() > 0u64 && unsaved(d) { job.open.push(copy_str(d.path)); job.texts.push(copy_str(d.text)) }
+    }
+    close_palette(mut s)
+    let gen = job.gen
+    s.hunt = Hunt { q: move q, gen, shown: true, running: true }
+    s.hunt.job.push(move job)
+    s.note = copy_str("")
+    if !s.side { toggle_sidebar(mut s) }
+}
+
+/// Hand a new search to the worker. True when `hunt_thread` must be spawned.
+fn give_hunt(mut b: HuntBox, mut jobs: Vec<HuntJob>) -> bool {
+    b.jobs.clear()
+    pour(mut jobs, mut b.jobs)
+    if b.jobs.is_empty() { return false }
+    b.gen = b.jobs[b.jobs.len() - 1u64].gen
+    b.out.clear()
+    b.done = false
+    b.capped = false
+    let start = !b.busy
+    b.busy = true
+    start
+}
+
+/// Take what has been found so far: whether the search is over, and whether it hit a limit.
+fn take_hunt(mut b: HuntBox, mut out: Vec<Found>) -> [bool; 2] {
+    pour(mut b.out, mut out)
+    [b.done, b.capped]
+}
+
+fn next_hunt(mut b: HuntBox) -> Option<HuntJob> {
+    try {
+        let j = b.jobs.remove(0u64)?
+        .Some(move j)
+    } catch {
+        std.NotFound { .. } => { b.busy = false; .None }
+    }
+}
+
+/// Pass on a batch. False when another search has taken this one's place.
+fn give_found(mut b: HuntBox, gen: u64, mut found: Vec<Found>, done: bool, capped: bool) -> bool {
+    if b.gen != gen { return false }
+    pour(mut found, mut b.out)
+    b.done = done
+    b.capped = capped
+    true
+}
+
+/// Worker thread body: searches until there is nothing left to search for.
+fn hunt_thread(move share: std.sync.Shared<std.sync.Mutex<HuntBox>>, host: u64) needs { std.sys.Fs, Con } {
+    loop {
+        match std.sync.Shared.with_mutex(share, |mut b| next_hunt(mut b)) {
+            .None => break
+            .Some(job) => {
+                let batch: Vec<Found> = []
+                let total: u64 = 0
+                let bytes: u64 = 0
+                let k: u64 = 0
+                let live = true
+                while live && k < job.paths.len() && total < MAX_FOUND && bytes < SEARCH_BYTES {
+                    let before = batch.len()
+                    bytes += hunt_file(job, job.paths[k], mut batch)
+                    total += batch.len() - before
+                    k += 1u64
+                    if k % HUNT_BATCH == 0u64 {
+                        let some = !batch.is_empty()
+                        let gen = job.gen
+                        let part: Vec<Found> = []
+                        pour(mut batch, mut part)
+                        live = std.sync.Shared.with_mutex(share, |mut b| give_found(mut b, gen, mut part, false, false))
+                        if live && some { let _ = Con.post_event(host, EV_TERM, 0u64, 0i64, 0i64) }
+                    }
+                }
+                if live {
+                    let capped = total >= MAX_FOUND || bytes >= SEARCH_BYTES
+                    let gen = job.gen
+                    std.sync.Shared.with_mutex(share, |mut b| { let _ = give_found(mut b, gen, mut batch, true, capped) })
+                    let _ = Con.post_event(host, EV_TERM, 0u64, 0i64, 0i64)
+                }
+            }
+        }
+    }
+    std.sync.Shared.release_mutex(move share)
+}
+
+/// Search one file, its tab's text when that is unsaved. The bytes read.
+fn hunt_file(job: HuntJob, path: str, mut out: Vec<Found>) -> u64 needs { std.sys.Fs } {
+    for i in 0..job.open.len() {
+        if job.open[i] == path { search_text_opts(path, job.texts[i], job.q, job.opts, mut out); return 0u64 }
+    }
+    if is_binary(path) || is_image(path) { return 0u64 }
+    try {
+        let text = std.sys.Fs.read_text(path)?
+        search_text_opts(path, text, job.q, job.opts, mut out)
+        text.len()
+    } catch {
+        // A file that can't be read or isn't text has no matches to report.
+        std.sys.IoError { .. } => 0u64
+        std.Malformed { .. } => 0u64
+    }
+}
+
+/// Lay a batch under what is there.
+fn add_found(mut s: State, mut got: Vec<Found>) {
+    let from = s.hunt.found.len()
+    pour(mut got, mut s.hunt.found)
+    for i in from..s.hunt.found.len() {
+        if i == 0u64 || s.hunt.found[i].path != s.hunt.found[i - 1u64].path {
+            s.hunt.rows.push(.File(i))
+            s.hunt.files += 1u64
+        }
+        s.hunt.rows.push(.Hit(i))
+    }
+}
+
+/// The line over the matches.
+fn hunt_status(s: State) -> str {
+    let n = s.hunt.found.len()
+    if s.hunt.running { "Searching… ${n} so far" }
+    else if n == 0u64 { copy_str("Nothing found") }
+    else if s.hunt.capped { "First ${n}, narrow the search" }
+    else if s.hunt.files == 1u64 { "${n} in 1 file" }
+    else { "${n} in ${s.hunt.files} files" }
+}
+
+/// Open match `i` and keep the list.
+fn open_hunt(mut s: State, i: u64) {
+    if i >= s.hunt.found.len() { return }
+    push_nav(mut s)
+    s.hunt.at = i
+    s.open_next = copy_str(s.hunt.found[i].path)
+    s.goto_line = s.hunt.found[i].line + 1u64
+    s.goto_col = 0u64
+    s.open_preview = true
+    s.request = .OpenPick
+    // Keep its row in view.
+    let k: u64 = 0
+    while k < s.hunt.rows.len() && s.hunt.rows[k] != .Hit(i) { k += 1u64 }
+    let y = k.to_f32() * SIDE_ROW
+    let room = std.f32.max(body_h(s) - HUNT_HEAD - SIDE_ROW, SIDE_ROW)
+    if y < s.hunt.top { s.hunt.top = std.f32.max(y - SIDE_ROW, 0.0) }
+    else if y > s.hunt.top + room { s.hunt.top = y - room }
+}
+
+/// A click on row `k`.
+fn press_hunt(mut s: State, k: u64) {
+    if k >= s.hunt.rows.len() { return }
+    match s.hunt.rows[k] {
+        .File(i) => open_hunt(mut s, i)
+        .Hit(i) => open_hunt(mut s, i)
+    }
+}
+
+/// `F4` and `Shift+F4`: the next match, or the one before, around the ends.
+fn step_hunt(mut s: State, back: bool) {
+    let n = s.hunt.found.len()
+    if n == 0u64 { s.note = copy_str("There are no search results"); return }
+    let i = if s.hunt.at >= n { if back { n - 1u64 } else { 0u64 } }
+        else if back { (s.hunt.at + n - 1u64) % n }
+        else { (s.hunt.at + 1u64) % n }
+    open_hunt(mut s, i)
+}
+
+/// Back to the box, with what was searched for.
+fn edit_hunt(mut s: State) {
+    let q = copy_str(s.hunt.q)
+    open_palette(mut s, .Search)
+    s.query = move q
+    s.seeded = true
+}

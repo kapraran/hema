@@ -235,6 +235,7 @@ fn git_answer(mut s: State, yes: bool) {
     match ask {
         .Discard => queue_action(mut s, "discard", arg, "", "Discarding…")
         .DropStash => queue_action(mut s, "stash_drop", "", arg, "Dropping…")
+        .AbortMerge => queue_action(mut s, "abort_merge", "", "", "Giving up the merge…")
         .Nothing => {}
     }
 }
@@ -246,33 +247,85 @@ fn disarm_git(mut s: State) {
 }
 
 /// What the buttons of the status bar are for now.
-@derive(Copy, Eq) pub enum BarKind { Nothing, Ask, Fix, Hunks }
+@derive(Copy, Eq) pub enum BarKind { Nothing, Ask, Fix, Tab, Quit, Changed, Overwrite, Gone, Merge }
 
 fn bar_kind(s: State) -> BarKind {
-    if s.armed != 0u64 { return .Nothing }
+    if s.armed == ARMED_QUIT { return .Quit }
+    if s.armed != 0u64 { return .Tab }
     if s.git_ask != .Nothing { return .Ask }
-    if s.docs[s.cur].conflict || s.docs[s.cur].gone || (s.settings.vim && s.vim.line_on) { return .Nothing }
-    if s.git_failed.len() > 0u64 { .Fix } else if s.docs[s.cur].view_mode == .Diff && !d_is_equal(s.docs[s.cur]) { .Hunks } else { .Nothing }
+    if s.docs[s.cur].gone { return .Gone }
+    if s.docs[s.cur].conflict { return if s.overwrite == s.cur + 1u64 { .Overwrite } else { .Changed } }
+    if s.settings.vim && s.vim.line_on { return .Nothing }
+    if s.git_failed.len() > 0u64 { .Fix } else if s.merging { .Merge } else { .Nothing }
 }
 
+fn bar_count(s: State, kind: BarKind) -> u64 {
+    match kind {
+        .Nothing => 0u64
+        .Ask | .Gone | .Merge => 2u64
+        .Fix => 1u64 + (if s.git_fix == .Nothing { 0u64 } else { 1u64 }) + (if s.git_detail.len() > 0u64 { 1u64 } else { 0u64 })
+        .Tab | .Quit | .Changed | .Overwrite => 3u64
+    }
+}
+
+/// Button `k` of the bar, counted from the left.
 fn bar_button(s: State, kind: BarKind, k: u64) -> str {
     match kind {
-        .Ask => if k == 1u64 { "Keep" } else if s.git_ask == .Discard { "Discard" } else { "Drop" }
-        .Fix => if k == 1u64 || s.git_fix == .Nothing { "Close" } else if s.git_fix == .Pull { "Pull" } else { "Push" }
-        .Hunks => if k == 0u64 { "Previous change" } else { "Next change" }
+        .Ask => if k == 1u64 { "Keep" } else if s.git_ask == .Discard { "Discard" } else if s.git_ask == .AbortMerge { "Abort merge" } else { "Drop" }
+        .Merge => if k == 0u64 { "Finish merge" } else { "Abort" }
+        // The way out if there is one, then the whole message, then Close.
+        .Fix => {
+            if k == 0u64 && s.git_fix != .Nothing { if s.git_fix == .Pull { "Pull" } else { "Push" } }
+            else if k + 1u64 < bar_count(s, kind) { "Details" }
+            else { "Close" }
+        }
+        .Tab => match k { 0u64 => "Save and close", 1u64 => "Discard", _ => "Cancel" }
+        .Quit => match k { 0u64 => "Save all", 1u64 => "Quit anyway", _ => "Cancel" }
+        .Changed => match k { 0u64 => "Compare", 1u64 => "Use theirs", _ => "Keep mine" }
+        .Overwrite => match k { 0u64 => "Compare", 1u64 => "Use theirs", _ => "Overwrite" }
+        .Gone => if k == 0u64 { "Save it again" } else { "Close" }
         .Nothing => ""
     }
 }
 
 fn press_bar(mut s: State, k: u64) {
-    match bar_kind(s) {
+    let kind = bar_kind(s)
+    match kind {
         .Ask => git_answer(mut s, k == 0u64)
         .Fix => {
+            if bar_button(s, kind, k) == "Details" { s.request = .GitDetail; return }
             let fix = if k == 0u64 { s.git_fix } else { GitFix.Nothing }
             clear_failure(mut s)
             if fix == .Pull { git_do(mut s, .Pull) } else if fix == .Push { git_do(mut s, .Push) }
         }
-        .Hunks => next_diff_hunk(mut s, k == 0u64)
+        .Tab => {
+            if k == 0u64 { s.request = .SaveClose }
+            else if k == 1u64 {
+                let i = s.armed - 1u64
+                s.armed = 0u64
+                if i < s.docs.len() { drop_tab(mut s, i) }
+            } else { s.armed = 0u64 }
+        }
+        .Quit => {
+            if k == 0u64 { s.request = .SaveAll }
+            else if k == 1u64 { s.request = .Quit }
+            else { s.armed = 0u64 }
+        }
+        .Changed | .Overwrite => {
+            if k == 0u64 { s.request = .CompareDisk }
+            else if k == 1u64 { s.overwrite = 0u64; s.request = .Reload }
+            else if kind == .Overwrite { s.request = .Save }
+            else {
+                // The change on disk is seen: the next save writes over it without asking.
+                s.docs[s.cur].conflict = false
+                s.overwrite = 0u64
+            }
+        }
+        .Gone => {
+            if k == 0u64 { s.request = .Save }
+            else { let i = s.cur; drop_tab(mut s, i) }
+        }
+        .Merge => if k == 0u64 { s.request = .FinishMerge } else { s.git_ask = .AbortMerge }
         .Nothing => {}
     }
 }
@@ -286,6 +339,7 @@ fn clear_failure(mut s: State) {
 /// The question on the red bar.
 fn git_question(s: State) -> str {
     if s.git_ask == .Discard { return "Discard all changes to ${base_name(s.git_ask_arg)}? This cannot be undone." }
+    if s.git_ask == .AbortMerge { return copy_str("Give up the merge? What you resolved is lost.") }
     for st in s.stashes { if st.ref_name == s.git_ask_arg { return "Drop the stash “${stash_name(st)}”? This cannot be undone." } }
     copy_str("Drop the stash? This cannot be undone.")
 }
@@ -299,7 +353,8 @@ fn show_changes(mut s: State, path: str) {
     if k != NONE && !s.docs[k].git_head.is_empty() {
         let left = copy_str(s.docs[k].git_head_text)
         let right = copy_str(s.docs[k].text)
-        open_diff_as(mut s, "${name} changes", path, "${name}, last commit", left, name, right)
+        open_diff_as(mut s, "${name} changes", path, "Last commit", left, "Working copy", right)
+        mark_diff(mut s, s.cur, .Loose)
         return
     }
     s.git_busy = copy_str("Loading…")
@@ -410,6 +465,8 @@ fn submit_git_input(mut s: State, kind: InputKind, val: str) {
 fn commit_now(mut s: State, message: str) {
     if message.len() == 0u64 { s.note = copy_str("Type a commit message first"); return }
     if s.git.ready && s.git.count == 0u64 { s.note = copy_str("There is nothing to commit"); return }
+    // "Commit all" would take the conflict markers in with it.
+    for f in s.git.loose { if f.kind == 'U' { s.note = copy_str("Resolve the conflicts first"); return } }
     if !s.git.staged.is_empty() { queue_action(mut s, "commit", "", message, "Committing…") }
     else if !unsaved_in_way(mut s, "") { queue_action(mut s, "commit_all", "", message, "Committing…") }
 }

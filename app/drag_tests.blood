@@ -149,7 +149,9 @@ test "a tab dragged to the bottom or top of a pane opens one there, with its own
 test "tabs in a lower pane's strip are shown, closed and right clicked there" {
     let s = four_tabs()
     split_pane(mut s, true)
-    let k = s.panes[1u64].tabs.len()
+    show_doc(mut s, "e.js", "five\nsix\n")
+    sync_active_pane(mut s)
+    assert s.panes[1u64].tabs.len() == 2u64
     focus_pane(mut s, 0u64)
     let w = ui.Scene.open<Msg>(4096, 1200.0, 760.0)
     let sh = ui.FakeShell {}
@@ -174,7 +176,7 @@ test "tabs in a lower pane's strip are shown, closed and right clicked there" {
     let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
     let end = tabs_end(bar(s, 1u64))
     w.input_with(mut s, .Down { x: end - TAB_CLOSE + 2.0, y: at[1u64] }, draw, drag_on)
-    assert s.docs.len() == 3u64 && (k > 1u64 || s.panes.is_empty())
+    assert s.docs.len() == 4u64 && s.panes[1u64].tabs.len() == 1u64
 }
 
 test "the line between panes is dragged within its limits, and a double click evens it" {

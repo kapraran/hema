@@ -38,7 +38,7 @@ pub struct GitStatus {
 @derive(Copy, Eq) pub enum ChangeRow { Head(u64), Staged(u64), Loose(u64), Kept(u64) }
 
 /// What the red bar asks about.
-@derive(Copy, Eq) pub enum GitAsk { Nothing, Discard, DropStash }
+@derive(Copy, Eq) pub enum GitAsk { Nothing, Discard, DropStash, AbortMerge }
 
 /// What would get past the last failure.
 @derive(Copy, Eq) pub enum GitFix { Nothing, Pull, Push }
@@ -187,6 +187,7 @@ fn git_status_job(print: u64, mut out: GitDone) needs { std.sys.Process } {
         ["--no-optional-locks", "diff", "--cached", "--numstat", "-z"]
         ["stash", "list", "--format=%gd%x09%cr%x09%gs"]
         ["config", "user.name"]
+        ["rev-parse", "--show-prefix"]
     ])
     if got[0u64].len() == 0u64 { return }
     out.ok = true
@@ -200,6 +201,37 @@ fn git_status_job(print: u64, mut out: GitDone) needs { std.sys.Process } {
     parse_stash_list(got[3u64], mut out.stashes)
     out.status.me = copy_str(got[4u64].trim())
     out.status.ready = true
+    // Git names files from the top of the repository; the editor from the folder it has open.
+    let prefix = got[5u64].trim()
+    if prefix.len() == 0u64 { return }
+    for i in 0..out.status.loose.len() { out.status.loose[i].path = from_folder(out.status.loose[i].path, prefix) }
+    for i in 0..out.status.staged.len() { out.status.staged[i].path = from_folder(out.status.staged[i].path, prefix) }
+}
+
+/// `path` of the repository as seen from its folder `prefix` (`a/b/`).
+fn from_folder(path: str, prefix: str) -> str {
+    if path.starts_with(prefix) { return copy_str(path[prefix.len()..path.len()]) }
+    let out = ""
+    for k in 0..prefix.len() { if prefix.byte(k) == '/' { out.push("../") } }
+    out.push(path)
+    out
+}
+
+/// Every folder above a changed file, once per status, for the marks in the sidebar.
+fn mark_folders(mut s: State) {
+    s.changed_dirs.clear()
+    for f in s.git.loose { add_dirs(mut s.changed_dirs, f.path) }
+    for f in s.git.staged { add_dirs(mut s.changed_dirs, f.path) }
+}
+
+fn add_dirs(mut all: Vec<str>, path: str) {
+    for k in 1..path.len() {
+        if path.byte(k) != '/' || k + 1u64 == path.len() { continue }
+        let dir = path[0u64..k]
+        let known = false
+        for d in all { if d == dir { known = true; break } }
+        if !known { all.push(copy_str(dir)) }
+    }
 }
 
 /// The rows of the Changes tab.
@@ -217,6 +249,7 @@ fn lay_changes(mut s: State) {
 /// Another folder is open: nothing known about the last one's repository holds.
 fn forget_git(mut s: State) {
     s.git = GitStatus {}
+    s.changed_dirs.clear()
     s.stashes.clear()
     s.git_rows.clear()
     s.git_log.clear()
@@ -231,6 +264,8 @@ fn forget_git(mut s: State) {
     s.git_status_wait = false
     s.git_status_again = false
     s.git_seen = [Stamp {}, Stamp {}]
+    s.git_dir = copy_str("")
+    s.merging = false
 }
 
 /// Ask for a new status. While one is on its way the next waits for it: that one may have been
@@ -247,7 +282,8 @@ fn ask_git_status(mut s: State) {
 /// Whether git wrote its index or moved to another branch since the last look. Two stamps.
 fn git_moved(mut s: State) -> bool needs { std.sys.Fs } {
     if s.branch.len() == 0u64 { return false }
-    let now = [stamp_of(".git/index"), stamp_of(".git/HEAD")]
+    if s.git_dir.len() == 0u64 { s.git_dir = find_git_dir() }
+    let now = [stamp_of("${s.git_dir}/index"), stamp_of("${s.git_dir}/HEAD")]
     // The first look at a repository has nothing to compare with.
     let first = s.git_seen[1u64] == (Stamp {})
     let moved = now[0u64] != s.git_seen[0u64] || now[1u64] != s.git_seen[1u64]

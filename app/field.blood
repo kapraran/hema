@@ -1,0 +1,132 @@
+namespace hema
+
+// The prompt box's text field: a caret, a selection and the clipboard over `s.query`. The caret and
+// the selection's other end are kept as distances from the end, so that whatever puts new text in
+// the box leaves the caret after it without saying so.
+
+/// The selection as `[from, to)`; both ends are the caret when nothing is selected.
+fn field_range(s: State) -> [u64; 2] {
+    let n = s.query.len()
+    let a = n - std.num.min(s.field_tail, n)
+    let b = n - std.num.min(s.field_mark, n)
+    [std.num.min(a, b), std.num.max(a, b)]
+}
+
+/// Where the caret is, in bytes from the start.
+fn field_caret(s: State) -> u64 { s.query.len() - std.num.min(s.field_tail, s.query.len()) }
+
+fn field_reset(mut s: State) {
+    s.field_tail = 0u64
+    s.field_mark = 0u64
+}
+
+/// Put `t` in place of `[from, to)` and leave the caret after it.
+fn field_replace(mut s: State, from: u64, to: u64, t: str) {
+    let n = s.query.len()
+    let next = copy_str(s.query[0u64..from])
+    next.push(t)
+    next.push(s.query[to..n])
+    s.query = move next
+    s.field_tail = n - to
+    s.field_mark = n - to
+}
+
+/// Type or paste `t`. Text the box came with is replaced by it.
+fn field_insert(mut s: State, t: str) {
+    if s.seeded {
+        s.query = copy_str("")
+        s.seeded = false
+        field_reset(mut s)
+    }
+    let r = field_range(s)
+    field_replace(mut s, r[0u64], r[1u64], t)
+}
+
+/// Put the caret at `to`; `keep` holds the selection's other end where it is.
+fn field_move(mut s: State, to: u64, keep: bool) {
+    s.seeded = false
+    s.field_tail = s.query.len() - to
+    if !keep { s.field_mark = s.field_tail }
+}
+
+/// Backspace (`back`) or Delete, a word at a time with `word`.
+fn field_delete(mut s: State, back: bool, word: bool) {
+    if s.seeded {
+        s.query = copy_str("")
+        s.seeded = false
+        field_reset(mut s)
+    } else {
+        let r = field_range(s)
+        let from = r[0u64]
+        let to = r[1u64]
+        if from == to {
+            if back { from = if word { word_left(s.query, from) } else { prev_char(s.query, from) } }
+            else { to = if word { word_right(s.query, to) } else { next_char(s.query, to) } }
+        }
+        field_replace(mut s, from, to, "")
+    }
+    typed_query(mut s)
+}
+
+/// The keys that edit the field. False leaves the key to the box.
+fn field_key(mut s: State, key: ui.KeyIn, mods: ui.Mods) -> bool {
+    if mods.opt || s.mode == .ConfirmReplace { return false }
+    let n = s.query.len()
+    let at = field_caret(s)
+    let r = field_range(s)
+    match key {
+        .Left => {
+            let to = if !mods.shift && r[0u64] != r[1u64] { r[0u64] } else if mods.cmd { word_left(s.query, at) } else { prev_char(s.query, at) }
+            field_move(mut s, to, mods.shift)
+        }
+        .Right => {
+            let to = if !mods.shift && r[0u64] != r[1u64] { r[1u64] } else if mods.cmd { word_right(s.query, at) } else { next_char(s.query, at) }
+            field_move(mut s, to, mods.shift)
+        }
+        .Home => field_move(mut s, 0u64, mods.shift)
+        .End => field_move(mut s, n, mods.shift)
+        .Delete => field_delete(mut s, false, mods.cmd)
+        // Backspace in an empty box steps out of it, which the box does itself.
+        .Backspace => { if n == 0u64 { return false }; field_delete(mut s, true, mods.cmd) }
+        .Char { ch } => {
+            if !mods.cmd { return false }
+            let c = if ch >= 65u32 && ch <= 90u32 { ch + 32u32 } else { ch }
+            if c == 97u32 {
+                s.seeded = false
+                s.field_tail = 0u64
+                s.field_mark = n
+            } else if c == 99u32 || c == 120u32 {
+                let from = if s.seeded { 0u64 } else { r[0u64] }
+                let to = if s.seeded { n } else { r[1u64] }
+                if from == to { return true }
+                s.clip_out = copy_str(s.query[from..to])
+                s.request = .CopyField
+                if c == 120u32 { s.seeded = false; field_replace(mut s, from, to, ""); typed_query(mut s) }
+            } else { return false }
+        }
+        _ => return false
+    }
+    true
+}
+
+/// Go to the other field of a replace box: what is searched for and what replaces it. The one with
+/// the caret is in `s.query`, the other in `s.needle`.
+fn swap_fields(mut s: State) {
+    let to: Mode = match s.mode {
+        .Replace => .ReplaceWith
+        .ReplaceWith => .Replace
+        .SearchReplace => .SearchReplaceWith
+        .SearchReplaceWith => .SearchReplace
+        _ => return
+    }
+    let other = copy_str(s.needle)
+    s.needle = copy_str(s.query)
+    s.query = move other
+    s.mode = to
+    s.seeded = false
+    field_reset(mut s)
+    if to == .ReplaceWith || to == .SearchReplaceWith { s.sought = copy_str(s.needle) }
+    // Results found for the text as it was are not results for what it becomes.
+    if to == .SearchReplace { s.hits.clear(); s.found.clear() }
+    if to == .SearchReplaceWith && s.needle.len() > 0u64 && s.hits.is_empty() { s.request = .Search }
+}
