@@ -294,7 +294,7 @@ fn text_cols(s: State) -> u64 { cols_in(s, s.cur, pane_w(s)) }
 // ---- palette ----------------------------------------------------------------
 
 /// Modes that list choices under the prompt and filter them while typing.
-fn lists(m: Mode) -> bool { m == .Goto || m == .Command || m == .Symbol || m == .Browse || m == .Recent || m == .Choose }
+fn lists(m: Mode) -> bool { m == .Goto || m == .Command || m == .Symbol || m == .Browse || m == .Recent || m == .Choose || m == .Help }
 
 /// Rows the open palette lists.
 fn pal_rows(s: State) -> u64 {

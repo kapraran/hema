@@ -133,17 +133,32 @@ fn relay_git_list(mut s: State) {
     for k in 0..s.hits.len() { if s.hits[k] == id { s.hit = k } }
 }
 
-/// List what the query leaves of the choices: names holding it as typed, then looser matches.
+/// List what the query leaves of the choices using single-pass SIMD `fuzzy_score` ranking.
 fn choice_filter(mut s: State) {
     let c = s.choosing
     let total = choice_count(s, c)
     if c == .GitHub && s.query.len() == 0u64 { lay_git_list(mut s); s.hit = 1u64; return }
-    let passes: u64 = if s.query.len() == 0u64 { 1u64 } else { 2u64 }
-    for pass in 0..passes {
+    if s.query.len() == 0u64 {
         for k in 0..total {
             if c == .GitHub && !git_can(s, GIT_CMDS[k]) { continue }
-            if ranked(choice_label(s, c, k), s.query, pass) { s.hits.push(k) }
+            s.hits.push(k)
         }
+        return
+    }
+    let ql = lower_str(s.query)
+    let c0 = ql.byte(0u64)
+    let u0 = if c0 >= 'a' && c0 <= 'z' { c0 - 32u8 } else { c0 }
+    let pc = ql.byte(pivot(ql))
+    let pu = if pc >= 'a' && pc <= 'z' { pc - 32u8 } else { pc }
+    let lc = ql.byte(ql.len() - 1u64)
+    let lu = if lc >= 'a' && lc <= 'z' { lc - 32u8 } else { lc }
+    let scores: Vec<i64> = []
+    let cap = std.num.min(total, PAL_MAX)
+    scores.reserve(cap)
+    for k in 0..total {
+        if c == .GitHub && !git_can(s, GIT_CMDS[k]) { continue }
+        let sc = fuzzy_score(choice_label(s, c, k), ql, c0, u0, pc, pu, lc, lu)
+        if sc >= 0i64 { push_ranked(mut s.hits, mut scores, k, sc, cap) }
     }
 }
 

@@ -29,6 +29,8 @@ const GLYPH_PKG: str = "\u{E7B8}"
 const GLYPH_WEB: str = "\u{E774}"
 const GLYPH_STYLE: str = "\u{E790}"
 const GLYPH_LOCK: str = "\u{E72E}"
+const GLYPH_SEARCH: str = "\u{E721}"
+const GLYPH_FOLDER: str = "\u{E8B7}"
 
 fn ink(rgb: u32) -> ui.Color { ui.Color.from_rgb(rgb, 1.0) }
 fn tint(rgb: u32, alpha: f32) -> ui.Color { ui.Color.from_rgb(rgb, alpha) }

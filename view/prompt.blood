@@ -2,8 +2,14 @@ namespace hema
 
 // The palette: the prompt box and the rows under it.
 
+/// Width reserved for a file, folder or symbol icon before a row's text.
+const ICON_SLOT: f32 = 22.0
+const ROW_PAD: f32 = 18.0
+const ROW_X: f32 = 40.0
+
 /// Where `q` appears unbroken in `name`, ignoring case, or the length of `name`.
 fn unbroken_at(name: str, q: str) -> u64 {
+    if q.len() == 0u64 { return name.len() }
     let i: u64 = 0
     while i + q.len() <= name.len() {
         if found_at(name, i, q, false) { return i }
@@ -12,14 +18,86 @@ fn unbroken_at(name: str, q: str) -> u64 {
     name.len()
 }
 
-/// One choice: what the query matched is lit, and the first `quiet` bytes (a command's group, a
-/// file's folder) are toned down.
-fn paint_choice(mut v: ui.View<Msg>, s: State, name: str, y: f32, w: f32, quiet: u64) {
+/// Draw the sidebar's zero-alloc file icon for `path` at `(x, y)`.
+fn paint_file_icon(mut v: ui.View<Msg>, path: str, x: f32, y: f32, th: Theme) {
+    let from = name_from(path)
+    let name = path[from..path.len()]
+    let cut = stem_len(name)
+    let ic = file_icon(name, cut)
+    label_mid(mut v, icon_glyph(ic), x, y, 14.0, PAL_ROW, ink(icon_color(ic, th)), glyph(11.5))
+}
+
+/// Draw a quiet folder icon at `(x, y)`.
+fn paint_folder_icon(mut v: ui.View<Msg>, x: f32, y: f32, th: Theme) {
+    label_mid(mut v, GLYPH_FOLDER, x, y, 14.0, PAL_ROW, ink(dimmed(th)), glyph(11.5))
+}
+
+/// Compact badge text and color for a declaration span in `.Symbol`.
+fn symbol_kind_color(t: str, th: Theme) -> u32 {
+    let n = t.len()
+    if n == 0u64 { return dimmed(th) }
+    if t.byte(0u64) == '#' { return th.func }
+    let i: u64 = 0
+    while i < n {
+        let rest = t[i..n]
+        if rest.starts_with("pub ") { i += 4u64; continue }
+        if rest.starts_with("priv ") || rest.starts_with("pure ") { i += 5u64; continue }
+        if rest.starts_with("async ") || rest.starts_with("final ") || rest.starts_with("local ") { i += 6u64; continue }
+        if rest.starts_with("export ") || rest.starts_with("public ") || rest.starts_with("static ") { i += 7u64; continue }
+        if rest.starts_with("default ") || rest.starts_with("private ") { i += 8u64; continue }
+        if rest.starts_with("abstract ") { i += 9u64; continue }
+        if rest.starts_with("protected ") { i += 10u64; continue }
+        break
+    }
+    if i >= n { return dimmed(th) }
+    let r = t[i..n]
+    if r.starts_with("fn ") || r.starts_with("func ") || r.starts_with("function ") || r.starts_with("def ") || r.starts_with("rpc ") { return th.func }
+    if r.starts_with("struct ") || r.starts_with("class ") || r.starts_with("enum ") || r.starts_with("type ") || r.starts_with("trait ") || r.starts_with("interface ") || r.starts_with("service ") || r.starts_with("message ") { return th.kind }
+    if r.starts_with("impl ") || r.starts_with("module ") || r.starts_with("namespace ") || r.starts_with("effect ") { return th.keyword }
+    if r.starts_with("test ") { return th.string }
+    th.prop
+}
+
+fn symbol_kind_label(t: str) -> str {
+    let n = t.len()
+    if n == 0u64 { return "sy" }
+    if t.byte(0u64) == '#' { return "#" }
+    let i: u64 = 0
+    while i < n {
+        let rest = t[i..n]
+        if rest.starts_with("pub ") { i += 4u64; continue }
+        if rest.starts_with("priv ") || rest.starts_with("pure ") { i += 5u64; continue }
+        if rest.starts_with("async ") || rest.starts_with("final ") || rest.starts_with("local ") { i += 6u64; continue }
+        if rest.starts_with("export ") || rest.starts_with("public ") || rest.starts_with("static ") { i += 7u64; continue }
+        if rest.starts_with("default ") || rest.starts_with("private ") { i += 8u64; continue }
+        if rest.starts_with("abstract ") { i += 9u64; continue }
+        if rest.starts_with("protected ") { i += 10u64; continue }
+        break
+    }
+    if i >= n { return "sy" }
+    let r = t[i..n]
+    if r.starts_with("fn ") || r.starts_with("func ") || r.starts_with("function ") || r.starts_with("def ") { return "fn" }
+    if r.starts_with("struct ") { return "st" }
+    if r.starts_with("enum ") { return "en" }
+    if r.starts_with("type ") { return "ty" }
+    if r.starts_with("trait ") { return "tr" }
+    if r.starts_with("impl ") { return "im" }
+    if r.starts_with("class ") { return "cl" }
+    if r.starts_with("interface ") { return "in" }
+    if r.starts_with("test ") { return "te" }
+    if r.starts_with("namespace ") || r.starts_with("module ") { return "ns" }
+    if r.starts_with("const ") { return "co" }
+    "sy"
+}
+
+/// One choice starting at `x_start`: what the query matched is lit, and the first `quiet` bytes
+/// (a command's group, a file's folder) are toned down.
+fn paint_choice_at(mut v: ui.View<Msg>, s: State, name: str, x_start: f32, y: f32, w: f32, quiet: u64) {
     let th = theme(s.theme)
-    let q = if lists(s.mode) { s.query.len() } else { 0u64 }
+    let q = if lists(s.mode) && s.mode != .Help { s.query.len() } else { 0u64 }
     let whole = if q > 0u64 { unbroken_at(name, s.query) } else { name.len() }
-    let right = 18.0 + w
-    let x: f32 = 18.0
+    let right = x_start + w
+    let x = x_start
     let from: u64 = 0
     // 0 plain, 1 quiet, 2 lit: runs of one kind are painted together.
     let was: u64 = 0
@@ -44,6 +122,10 @@ fn paint_choice(mut v: ui.View<Msg>, s: State, name: str, y: f32, w: f32, quiet:
     }
 }
 
+fn paint_choice(mut v: ui.View<Msg>, s: State, name: str, y: f32, w: f32, quiet: u64) {
+    paint_choice_at(mut v, s, name, ROW_PAD, y, w, quiet)
+}
+
 /// Bytes of `name` up to and including the last `/`.
 fn dir_len(name: str) -> u64 {
     let i = name.len()
@@ -51,19 +133,30 @@ fn dir_len(name: str) -> u64 {
     i
 }
 
-/// A command and its shortcut, or a scheme and a taste of its colours.
+/// A command and its shortcut pill, or a scheme and a taste of its colours.
 fn paint_command(mut v: ui.View<Msg>, s: State, k: u64, y: f32, wide: f32) {
+    let th = theme(s.theme)
     let name = command_name(k)
     let group: u64 = 0
     while group < name.len() && name.byte(group) != ':' { group += 1u64 }
-    paint_choice(mut v, s, name, y, wide - 160.0, if group < name.len() { group + 2u64 } else { 0u64 })
+    paint_choice_at(mut v, s, name, ROW_PAD, y, wide - 160.0, if group < name.len() { group + 2u64 } else { 0u64 })
     if k < ACTION_COUNT {
-        label_end(mut v, menu_text(k)[1u64], wide - 138.0, y, 120.0, PAL_ROW, ink(dimmed(theme(s.theme))), sans())
+        let key = menu_text(k)[1u64]
+        if key.len() > 0u64 {
+            let small = ui.Font.sized(11.0, ui.FACE_REGULAR)
+            let kw = v.measure_text(key, small)
+            let pw = kw + 10.0
+            let px = wide - 14.0 - pw
+            let py = y + PAL_ROW / 2.0 - 9.0
+            let at = ui.Rect.new(px, py, pw, 18.0)
+            let _ = v.paint_rect(ui.PaintRect { at, fill: ink(raised(th)), radius: 4.0, border_w: 1.0, border_color: ink(edge(th)) })
+            label_mid(mut v, key, px, py, pw, 18.0, ink(dimmed(th)), small)
+        }
         return
     }
     let of = theme(k - ACTION_COUNT)
     let x = wide - 76.0
-    let ring = ink(faint(theme(s.theme)))
+    let ring = ink(faint(th))
     for c in [of.bg, of.accent, of.string, of.func] {
         // Ringed, so a scheme's background shows on a panel of the same tone.
         let at = ui.Rect.new(x, y + PAL_ROW / 2.0 - 5.0, 10.0, 10.0)
@@ -87,20 +180,31 @@ fn browse_label(s: State) -> str {
 fn paint_pick(mut v: ui.View<Msg>, s: State, id: u64, y: f32, wide: f32) {
     let th = theme(s.theme)
     let name = choice_label(s, s.choosing, id)
-    if is_choice_head(s, id) { label(mut v, name, 18.0, y + 2.0, wide - 36.0, PAL_ROW, ink(dimmed(th)), sans()); return }
+    if is_choice_head(s, id) { label(mut v, name, ROW_PAD, y + 2.0, wide - 36.0, PAL_ROW, ink(dimmed(th)), sans()); return }
     let detail = choice_detail(s, s.choosing, id)
     let tail = if detail.len() > 0u64 { v.measure_text(detail, sans()) + 16.0 } else { 0.0 }
-    paint_choice(mut v, s, name, y, std.f32.max(wide - 36.0 - tail, 60.0), 0u64)
+    if s.choosing == .DiffTab && id < s.diff_cands.len() {
+        let di = s.diff_cands[id]
+        if di < s.docs.len() && s.docs[di].path.len() > 0u64 {
+            paint_file_icon(mut v, s.docs[di].path, ROW_PAD - 1.0, y, th)
+            paint_choice_at(mut v, s, name, ROW_X, y, std.f32.max(wide - ROW_X - 18.0 - tail, 60.0), dir_len(name))
+        } else {
+            paint_choice_at(mut v, s, name, ROW_PAD, y, std.f32.max(wide - 36.0 - tail, 60.0), 0u64)
+        }
+    } else {
+        paint_choice_at(mut v, s, name, ROW_PAD, y, std.f32.max(wide - 36.0 - tail, 60.0), 0u64)
+    }
     if tail > 0.0 { label_end(mut v, detail, wide - 18.0 - tail, y, tail, PAL_ROW, ink(dimmed(th)), sans()) }
 }
 
 /// What stands in the box while it is empty.
 fn invitation(s: State) -> str {
     match s.mode {
-        .Goto => "Go to file, or :line"
-        .Command => "Run a command"
-        .Symbol => "Go to symbol"
+        .Goto => "Search files  (> commands, @ symbols, : line, ? help)"
+        .Command => "Run a command or color scheme"
+        .Symbol => "Go to symbol in current file"
         .Recent => "Recent files and folders"
+        .Help => "Quick help"
         .Choose => match s.choosing {
             .Lang => "Language"
             .Indent => "Indentation"
@@ -142,6 +246,13 @@ fn verdict(s: State) -> str {
         let files = found_file_count(s)
         return if files == 1u64 { "${s.found.len()} hits in 1 file" } else { "${s.found.len()} hits in ${files} files" }
     }
+    if s.mode == .Goto && s.query.len() > 0u64 && s.query.byte(0u64) == ':' {
+        let total = s.docs[s.cur].lines.len()
+        if s.query.len() == 1u64 { return "${total} lines" }
+        let want = parse_line(s.query)
+        let clamped = std.num.min(std.num.max(want, 1u64), total)
+        return "Line ${clamped} of ${total}"
+    }
     if s.query.len() == 0u64 { return copy_str("") }
     if s.mode == .Find {
         if s.matches == 0u64 { copy_str("No matches") }
@@ -149,7 +260,12 @@ fn verdict(s: State) -> str {
         else if s.matches >= COUNT_MAX { if s.match_at > 0u64 { "${s.match_at} of ${COUNT_MAX}+" } else { "${COUNT_MAX}+ matches" } }
         else { "${s.match_at} of ${s.matches}" }
     } else if s.mode == .Search && s.hits.is_empty() { copy_str("Enter to search") }
-    else if lists(s.mode) && s.hits.is_empty() && s.query.byte(0u64) != ':' { copy_str("No matches") }
+    else if lists(s.mode) && s.hits.is_empty() { copy_str("No matches") }
+    else if lists(s.mode) && s.mode != .Help && s.hits.len() > 0u64 {
+        let n = s.hits.len()
+        if n >= PAL_MAX && s.mode != .Command && s.mode != .Symbol { "${n}+" }
+        else { "${n} result${if n == 1u64 { "" } else { "s" }}" }
+    }
     else { copy_str("") }
 }
 
@@ -178,6 +294,31 @@ fn paint_prompt(mut v: ui.View<Msg>, s: State) {
     let first = pal_first(s)
     let big = ui.Font.sized(14.0, ui.FACE_REGULAR)
     let x: f32 = 18.0
+    // Subtle leading mode glyph for the unified palette.
+    if s.mode == .Command {
+        label_mid(mut v, ">", x - 2.0, 0.0, 14.0, PAL_BOX, ink(th.accent), big)
+        x += 18.0
+    } else if s.mode == .Symbol {
+        label_mid(mut v, "@", x - 2.0, 0.0, 14.0, PAL_BOX, ink(th.accent), big)
+        x += 18.0
+    } else if s.mode == .Help {
+        label_mid(mut v, "?", x - 2.0, 0.0, 14.0, PAL_BOX, ink(th.accent), big)
+        x += 18.0
+    } else if s.mode == .Goto {
+        if s.query.len() > 0u64 && s.query.byte(0u64) == ':' {
+            // `:` is already inside `s.query`.
+            label_mid(mut v, GLYPH_SEARCH, x - 2.0, 0.0, 14.0, PAL_BOX, ink(th.accent), glyph(12.0))
+        } else {
+            label_mid(mut v, GLYPH_SEARCH, x - 2.0, 0.0, 14.0, PAL_BOX, ink(dimmed(th)), glyph(12.0))
+        }
+        x += 20.0
+    } else if s.mode == .Recent {
+        label_mid(mut v, GLYPH_SEARCH, x - 2.0, 0.0, 14.0, PAL_BOX, ink(dimmed(th)), glyph(12.0))
+        x += 20.0
+    } else if s.mode == .Browse {
+        label_mid(mut v, GLYPH_FOLDER, x - 2.0, 0.0, 14.0, PAL_BOX, ink(dimmed(th)), glyph(12.0))
+        x += 20.0
+    }
     // The folder, or the text being replaced, stays in sight ahead of what is typed.
     let lead = if s.mode == .Browse { browse_label(s) }
         else if s.mode == .Input { input_lead(s) }
@@ -194,7 +335,7 @@ fn paint_prompt(mut v: ui.View<Msg>, s: State) {
     let word_x = paint_find_flags(mut v, s, wide) - word_w
     let room = std.f32.max(word_x - x - 14.0, 20.0)
     label(mut v, word, word_x, 0.0, word_w + 8.0, PAL_BOX, ink(dimmed(th)), sans())
-    if s.query.len() == 0u64 { label(mut v, invitation(s), x + 6.0, 0.0, room, PAL_BOX, ink(faint(th)), big) }
+    if s.query.len() == 0u64 { label(mut v, invitation(s), x + 2.0, 0.0, room, PAL_BOX, ink(faint(th)), big) }
     let typed_w = std.f32.min(v.measure_text(s.query, big), room)
     // Text the box came with is shown selected: typing replaces it.
     if s.seeded { round_fill(mut v, x - 2.0, PAL_BOX / 2.0 - 10.0, typed_w + 4.0, 20.0, 3.0, ink(th.sel)) }
@@ -207,6 +348,7 @@ fn paint_prompt(mut v: ui.View<Msg>, s: State) {
         let y = PAL_HEAD + (room_y - tall) * first.to_f32() / (s.hits.len() - rows).to_f32()
         round_fill(mut v, wide - 5.0, y, 3.0, tall, 1.5, ink(edge(th)))
     }
+    let small = ui.Font.sized(11.0, ui.FACE_REGULAR)
     let k: u64 = 0
     while k < rows {
         let y = PAL_HEAD + k.to_f32() * PAL_ROW
@@ -214,20 +356,68 @@ fn paint_prompt(mut v: ui.View<Msg>, s: State) {
         let hit = s.hits[at]
         if at == s.hit && !is_choice_head(s, hit) { round_fill(mut v, 6.0, y, wide - 12.0, PAL_ROW, 6.0, ink(picked(th))) }
         match s.mode {
-            .Browse => paint_choice(mut v, s, browse_row(s, hit), y, wide - 36.0, 0u64)
+            .Browse => {
+                let row = browse_row(s, hit)
+                if hit == HERE {
+                    paint_choice_at(mut v, s, row, ROW_PAD, y, wide - 36.0, 0u64)
+                } else if row.ends_with("/") {
+                    paint_folder_icon(mut v, ROW_PAD - 1.0, y, th)
+                    paint_choice_at(mut v, s, row, ROW_X, y, wide - ROW_X - 18.0, 0u64)
+                } else {
+                    paint_file_icon(mut v, row, ROW_PAD - 1.0, y, th)
+                    paint_choice_at(mut v, s, row, ROW_X, y, wide - ROW_X - 18.0, 0u64)
+                }
+            }
             .Recent => {
                 let lbl = recent_label(s, hit)
-                let quiet = if recent_is_folder(s, hit) { lbl.len() } else { dir_len(lbl) }
-                paint_choice(mut v, s, lbl, y, wide - 36.0, quiet)
+                let is_dir = recent_is_folder(s, hit)
+                if is_dir { paint_folder_icon(mut v, ROW_PAD - 1.0, y, th) }
+                else { paint_file_icon(mut v, lbl, ROW_PAD - 1.0, y, th) }
+                let quiet = if is_dir { lbl.len() } else { dir_len(lbl) }
+                paint_choice_at(mut v, s, lbl, ROW_X, y, wide - ROW_X - 18.0, quiet)
             }
             .Choose => paint_pick(mut v, s, hit, y, wide)
             .Command => paint_command(mut v, s, hit, y, wide)
-            .Symbol => {
-                let at = symbol_span(s.docs[s.cur].text, s.symbols[hit])
-                paint_choice(mut v, s, s.docs[s.cur].text[at[0u64]..at[1u64]], y, wide - 36.0, 0u64)
+            .Help => {
+                let px = help_prefix(hit)
+                if px.len() > 0u64 {
+                    let badge = ui.Rect.new(ROW_PAD, y + PAL_ROW / 2.0 - 9.0, 20.0, 18.0)
+                    let _ = v.paint_rect(ui.PaintRect { at: badge, fill: ink(raised(th)), radius: 4.0, border_w: 1.0, border_color: ink(edge(th)) })
+                    label_mid(mut v, px, ROW_PAD, y + PAL_ROW / 2.0 - 9.0, 20.0, 18.0, ink(th.accent), small)
+                } else {
+                    label_mid(mut v, GLYPH_SEARCH, ROW_PAD + 3.0, y, 14.0, PAL_ROW, ink(dimmed(th)), glyph(11.0))
+                }
+                label(mut v, help_desc(hit), ROW_X + 8.0, y, wide - ROW_X - 24.0, PAL_ROW, ink(th.fg), sans())
             }
-            .Search | .SearchReplaceWith | .ConfirmReplace => paint_choice(mut v, s, s.found[hit].label, y, wide - 36.0, s.found[hit].path.len())
-            _ => paint_choice(mut v, s, s.index[hit], y, wide - 36.0, dir_len(s.index[hit]))
+            .Symbol => {
+                let sp = symbol_span(s.docs[s.cur].text, s.symbols[hit])
+                let text = s.docs[s.cur].text[sp[0u64]..sp[1u64]]
+                let kcol = symbol_kind_color(text, th)
+                label_mid(mut v, symbol_kind_label(text), ROW_PAD - 2.0, y, 18.0, PAL_ROW, ink(kcol), small)
+                let lno = ":${s.symbols[hit].line + 1u64}"
+                let lw = v.measure_text(lno, small) + 12.0
+                paint_choice_at(mut v, s, text, ROW_X, y, std.f32.max(wide - ROW_X - 18.0 - lw, 60.0), 0u64)
+                label_end(mut v, lno, wide - 18.0 - lw, y, lw, PAL_ROW, ink(dimmed(th)), small)
+            }
+            .Search | .SearchReplaceWith | .ConfirmReplace => {
+                let fp = s.found[hit].path
+                paint_file_icon(mut v, fp, ROW_PAD - 1.0, y, th)
+                paint_choice_at(mut v, s, s.found[hit].label, ROW_X, y, wide - ROW_X - 18.0, fp.len())
+            }
+            _ => {
+                if hit >= OPEN_TAB_FLAG {
+                    let di = hit - OPEN_TAB_FLAG
+                    let fp = if di < s.docs.len() { s.docs[di].path } else { "" }
+                    paint_file_icon(mut v, fp, ROW_PAD - 1.0, y, th)
+                    let tag_w = 40.0
+                    paint_choice_at(mut v, s, fp, ROW_X, y, std.f32.max(wide - ROW_X - 18.0 - tag_w, 60.0), dir_len(fp))
+                    label_end(mut v, "open", wide - 18.0 - tag_w, y, tag_w, PAL_ROW, ink(faint(th)), small)
+                } else {
+                    let fp = s.index[hit]
+                    paint_file_icon(mut v, fp, ROW_PAD - 1.0, y, th)
+                    paint_choice_at(mut v, s, fp, ROW_X, y, wide - ROW_X - 18.0, dir_len(fp))
+                }
+            }
         }
         k += 1u64
     }

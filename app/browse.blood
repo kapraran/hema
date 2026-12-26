@@ -77,12 +77,26 @@ fn browse_filter(mut s: State) {
         return
     }
     if s.browse == .Folder && s.query.len() == 0u64 { s.hits.push(HERE) }
-    for pass in 0..2u64 {
+    if s.query.len() == 0u64 {
+        let cap = std.num.min(s.entries.len(), PAL_MAX)
         let k: u64 = 0
-        while k < s.entries.len() {
-            if ranked(s.entries[k], s.query, pass) { s.hits.push(k) }
-            k += 1u64
-        }
+        while k < cap { s.hits.push(k); k += 1u64 }
+        return
+    }
+    let ql = lower_str(s.query)
+    let c0 = ql.byte(0u64)
+    let u0 = if c0 >= 'a' && c0 <= 'z' { c0 - 32u8 } else { c0 }
+    let pc = ql.byte(pivot(ql))
+    let pu = if pc >= 'a' && pc <= 'z' { pc - 32u8 } else { pc }
+    let lc = ql.byte(ql.len() - 1u64)
+    let lu = if lc >= 'a' && lc <= 'z' { lc - 32u8 } else { lc }
+    let scores: Vec<i64> = []
+    scores.reserve(PAL_MAX)
+    let k: u64 = 0
+    while k < s.entries.len() {
+        let sc = fuzzy_score(s.entries[k], ql, c0, u0, pc, pu, lc, lu)
+        if sc >= 0i64 { push_ranked(mut s.hits, mut scores, k, sc, PAL_MAX) }
+        k += 1u64
     }
 }
 

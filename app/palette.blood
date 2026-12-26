@@ -165,10 +165,52 @@ fn ranked(name: str, q: str, pass: u64) -> bool {
     if pass == 0u64 { contains(name, q) } else { fuzzy(name, q) && !contains(name, q) }
 }
 
+/// Tag for open-tab entries inside `.Goto` hits (stored as `OPEN_TAB_FLAG + doc_idx`).
+const OPEN_TAB_FLAG: u64 = 1000000000
+const HELP_COUNT: u64 = 4
+
+fn help_prefix(k: u64) -> str {
+    match k {
+        0u64 => ">"
+        1u64 => "@"
+        2u64 => ":"
+        _ => ""
+    }
+}
+
+fn help_desc(k: u64) -> str {
+    match k {
+        0u64 => "Run a command or switch color scheme"
+        1u64 => "Go to symbol in current file"
+        2u64 => "Go to line number in current file"
+        _ => "Go to file in workspace"
+    }
+}
+
 /// Text for the prompt box. It takes the place of what the box was opened with.
+/// Typing `>`, `@`, or `?` at the start of the unified `.Goto` palette switches modes in place.
 fn type_query(mut s: State, t: str) {
     if s.mode == .ConfirmReplace { return }
     if s.seeded { s.query = copy_str("") }
+    if s.mode == .Goto && s.query.len() == 0u64 && t.len() > 0u64 {
+        let ch = t.byte(0u64)
+        let rest = if t.len() > 1u64 { copy_str(t[1u64..t.len()]) } else { copy_str("") }
+        if ch == '>' {
+            open_palette(mut s, .Command)
+            if rest.len() > 0u64 { s.query = move rest; typed_query(mut s) }
+            return
+        }
+        if ch == '@' {
+            open_palette(mut s, .Symbol)
+            if rest.len() > 0u64 { s.query = move rest; typed_query(mut s) }
+            return
+        }
+        if ch == '?' {
+            open_palette(mut s, .Help)
+            if rest.len() > 0u64 { s.query = move rest; typed_query(mut s) }
+            return
+        }
+    }
     s.query.push(t)
     typed_query(mut s)
 }
@@ -197,6 +239,11 @@ fn refilter(mut s: State) {
     s.hit = 0u64
     let empty = s.query.len() == 0u64
     if s.mode == .Choose { choice_filter(mut s); return }
+    if s.mode == .Help {
+        let k: u64 = 0
+        while k < HELP_COUNT { s.hits.push(k); k += 1u64 }
+        return
+    }
     if s.mode == .Command {
         let total = ACTION_COUNT + THEME_COUNT
         if empty {
@@ -274,9 +321,26 @@ fn refilter(mut s: State) {
         return
     }
     if empty {
-        let cap = std.num.min(s.index.len(), PAL_MAX)
+        // Show open file tabs first (active tab excluded only if there are multiple, or keep all open).
+        let di: u64 = 0
+        while di < s.docs.len() && s.hits.len() < PAL_MAX {
+            if !s.docs[di].blank && s.docs[di].term == 0u64 && s.docs[di].path.len() > 0u64 {
+                s.hits.push(OPEN_TAB_FLAG + di)
+            }
+            di += 1u64
+        }
         let i: u64 = 0
-        while i < cap { s.hits.push(i); i += 1u64 }
+        while i < s.index.len() && s.hits.len() < PAL_MAX {
+            let p = s.index[i]
+            let open = false
+            let k: u64 = 0
+            while k < s.docs.len() {
+                if s.docs[k].path == p { open = true; break }
+                k += 1u64
+            }
+            if !open { s.hits.push(i) }
+            i += 1u64
+        }
         return
     }
     let ql = lower_str(s.query)
@@ -688,6 +752,16 @@ fn submit(mut s: State) {
         if s.hit < s.hits.len() { push_nav(mut s); let k = s.hits[s.hit]; let l = s.symbols[k].line; jump(mut s, l) }
         return
     }
+    if s.mode == .Help {
+        let k = if s.hit < s.hits.len() { s.hits[s.hit] } else { 3u64 }
+        match k {
+            0u64 => open_palette(mut s, .Command)
+            1u64 => open_palette(mut s, .Symbol)
+            2u64 => { open_palette(mut s, .Goto); s.query = copy_str(":") }
+            _ => open_palette(mut s, .Goto)
+        }
+        return
+    }
     if s.mode == .Command {
         if s.hit < s.hits.len() { let k = s.hits[s.hit]; run_command(mut s, k) }
         return
@@ -742,7 +816,13 @@ fn submit(mut s: State) {
         jump(mut s, l)
         return
     }
-    let path = if s.hit < s.hits.len() { copy_str(s.index[s.hits[s.hit]]) } else { copy_str(s.query) }
+    let path = if s.hit < s.hits.len() {
+        let h = s.hits[s.hit]
+        if h >= OPEN_TAB_FLAG {
+            let di = h - OPEN_TAB_FLAG
+            if di < s.docs.len() { copy_str(s.docs[di].path) } else { copy_str("") }
+        } else { copy_str(s.index[h]) }
+    } else { copy_str(s.query) }
     if path.len() > 0u64 {
         s.open_next = move path
         s.request = .OpenPick
@@ -760,6 +840,10 @@ fn prompt_key(mut s: State, key: ui.KeyIn) {
         .Enter => submit(mut s)
         .Backspace => {
             if s.mode == .Browse && s.query.len() == 0u64 { let up = parent_of(s.browse_dir); go_to(mut s, up); return }
+            if (s.mode == .Command || s.mode == .Symbol || s.mode == .Help) && s.query.len() == 0u64 {
+                open_palette(mut s, .Goto)
+                return
+            }
             let e = if s.seeded { 0u64 } else { prev_char(s.query, s.query.len()) }
             let cut = copy_str(s.query[0u64..e])
             s.query = move cut

@@ -1,0 +1,58 @@
+namespace hema
+
+test "palette prefix switches from goto to command, symbol, and help" {
+    let s = new_state()
+    s.index.push("src/main.blood")
+    show_doc(mut s, "app.js", "function alpha() {}\nclass Beta {}\n")
+    open_palette(mut s, .Goto)
+    assert s.mode == .Goto
+    // Typing `>` switches to Command mode with clean query.
+    update(mut s, .Typed(">"))
+    assert s.mode == .Command && s.query == "" && s.hits.len() == ACTION_COUNT + THEME_COUNT
+    // Backspace on empty Command drops back to Goto.
+    update(mut s, .Key(.Backspace, ui.Mods {}))
+    assert s.mode == .Goto && s.query == ""
+    // Typing `@` switches to Symbol mode.
+    update(mut s, .Typed("@"))
+    assert s.mode == .Symbol && s.query == "" && s.hits.len() == 2u64
+    // Backspace on empty Symbol drops back to Goto.
+    update(mut s, .Key(.Backspace, ui.Mods {}))
+    assert s.mode == .Goto && s.query == ""
+    // Typing `?` switches to Help mode.
+    update(mut s, .Typed("?"))
+    assert s.mode == .Help && s.hits.len() == HELP_COUNT
+    // Selecting first help entry opens Command mode.
+    update(mut s, .Key(.Enter, ui.Mods {}))
+    assert s.mode == .Command
+}
+
+test "palette prefix paste keeps trailing query" {
+    let s = new_state()
+    open_palette(mut s, .Goto)
+    update(mut s, .Typed(">blood"))
+    assert s.mode == .Command && s.query == "blood"
+    assert s.hits.len() > 0u64 && command_name(s.hits[0u64]) == "Color Scheme: Blood"
+}
+
+test "goto empty query floats open tabs before workspace index" {
+    let s = new_state()
+    show_doc(mut s, "open_a.js", "let x = 1\n")
+    s.index.push("a_index.blood")
+    s.index.push("open_a.js")
+    s.index.push("b_index.blood")
+    open_palette(mut s, .Goto)
+    assert s.hits.len() == 3u64
+    assert s.hits[0u64] >= OPEN_TAB_FLAG
+    assert s.hits[1u64] == 0u64
+    assert s.hits[2u64] == 2u64
+}
+
+test "choose filter uses ranked fuzzy scoring" {
+    let s = new_state()
+    s.choosing = .Lang
+    open_palette(mut s, .Choose)
+    update(mut s, .Typed("ts"))
+    assert s.hits.len() > 0u64
+    let top = choice_label(s, .Lang, s.hits[0u64])
+    assert top.len() > 0u64
+}
