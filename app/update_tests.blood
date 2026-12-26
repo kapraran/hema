@@ -160,11 +160,32 @@ test "closing every file keeps the unsaved ones" {
 
 test "every palette command and menu entry has a name" {
     for k in 0..ACTION_COUNT { assert command_name(k).len() > 0u64 }
-    for m in [Menu.Bar(0u64), Menu.Bar(1u64), Menu.Bar(2u64), Menu.Bar(3u64), Menu.Bar(4u64), Menu.Bar(5u64), Menu.Bar(6u64), Menu.Text, Menu.TextGit, Menu.Change, Menu.Term, Menu.TabTitle, Menu.SideFile, Menu.SideFileMd, Menu.SideFolder, Menu.SideRoot] {
+    for m in [Menu.Bar(0u64), Menu.Bar(1u64), Menu.Bar(2u64), Menu.Bar(3u64), Menu.Bar(4u64), Menu.Bar(5u64), Menu.Bar(6u64), Menu.Bar(7u64), Menu.Text, Menu.TextGit, Menu.Change, Menu.Term, Menu.TabTitle, Menu.SideFile, Menu.SideFileMd, Menu.SideFolder, Menu.SideRoot] {
         for id in menu_items(m) {
             if id != SEP { let text = menu_text(id); assert text[0u64].len() > 0u64 }
         }
     }
+}
+
+test "Help menu opens About card, requests update check, and closes on Escape" {
+    let s = new_state()
+    update(mut s, .ShowMenu(.Bar(7u64)))
+    // Entry 0: Check for Updates…
+    update(mut s, .MenuPick(0u64))
+    assert s.about_open && s.update_info.status == .Checking && s.update_check_req
+    assert card_open(s) == .About
+    // Escape closes the About card.
+    update(mut s, .Key(ui.KeyIn.Escape, ui.Mods {}))
+    assert !s.about_open && card_open(s) == .Nothing
+    // Entry 2: About Hema (entry 1 is separator)
+    update(mut s, .ShowMenu(.Bar(7u64)))
+    update(mut s, .MenuPick(2u64))
+    assert s.about_open && card_open(s) == .About
+    // Button 1 opens GitHub URL; button 2 closes the card.
+    update(mut s, .CardPick(1u64))
+    assert s.request == .OpenUrl && s.open_url_next == HEMA_REPO_URL
+    update(mut s, .CardPick(2u64))
+    assert !s.about_open
 }
 
 test "replace in files asks for confirmation before touching disk" {

@@ -88,6 +88,9 @@ pub fn main() -> u8 {
         // Lazy background Git worker (spawns only when a Git job is queued).
         let git_box = std.sync.Shared.new_mutex(GitBox {})
         let git_busy = false
+        // Lazy background GitHub update checker (spawns only when requested).
+        let update_box = std.sync.Shared.new_mutex(UpdateBox {})
+        let update_busy = false
         // Lazy background Blood LSP client (spawns only when lsp.enabled and a .blood file is open).
         let lsp_box = std.sync.Shared.new_mutex(LspBox {})
         let lsp_busy = false
@@ -230,6 +233,37 @@ pub fn main() -> u8 {
                 git_busy = std.sync.Shared.with_mutex(git_box, |mut b| take_git_done(mut b, mut done))
                 if !done.is_empty() && apply_git_done(mut state, done) {
                     let _ = r.send(mut state, ui.app.MAIN, .GitReady, |mut s, move msg, mut cmds| { update(mut s, move msg); perform(mut s, mut cmds, host) })
+                }
+            }
+            if inited && state.update_check_req {
+                state.update_check_req = false
+                let start = std.sync.Shared.with_mutex(update_box, |mut b| {
+                    if b.busy { return false }
+                    b.busy = true
+                    b.done = false
+                    true
+                })
+                if start {
+                    jobs.push(fork { update_thread(move update_box.share(), host) })
+                    update_busy = true
+                }
+            }
+            if update_busy {
+                let got: Option<UpdateInfo> = std.sync.Shared.with_mutex(update_box, |mut b| {
+                    if !b.done { return .None }
+                    b.done = false
+                    let res = UpdateInfo {
+                        status: b.result.status
+                        latest: copy_str(b.result.latest)
+                        url: copy_str(b.result.url)
+                        error: copy_str(b.result.error)
+                    }
+                    .Some(move res)
+                })
+                if got is .Some(res) {
+                    update_busy = false
+                    apply_update_done(mut state, move res)
+                    let _ = r.send(mut state, ui.app.MAIN, .UpdateReady, |mut s, move msg, mut cmds| { update(mut s, move msg); perform(mut s, mut cmds, host) })
                 }
             }
             if inited && !state.settings.lsp_enabled && (lsp_busy || state.lsp_status != .Off) {
@@ -413,6 +447,7 @@ pub fn main() -> u8 {
         release_starts(move starts)
         std.sync.Shared.release_mutex(move pics)
         std.sync.Shared.release_mutex(move git_box)
+        std.sync.Shared.release_mutex(move update_box)
         std.sync.Shared.release_mutex(move lsp_box)
         // The window is closed: unsaved changes to files were discarded on purpose, so the
         // snapshot keeps only the untitled tabs.

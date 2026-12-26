@@ -1,0 +1,225 @@
+namespace hema
+
+// Check GitHub releases for a newer version of Hema, off the UI thread.
+// Zero threads and zero cost until the user asks to check for updates.
+
+const HEMA_REPO_URL: str = "https://github.com/kapraran/hema"
+const HEMA_RELEASES_URL: str = "https://github.com/kapraran/hema/releases/latest"
+const HEMA_RELEASES_API: str = "https://api.github.com/repos/kapraran/hema/releases/latest"
+const UPDATE_TIMEOUT_NS: u64 = 12000000000u64
+
+@derive(Copy, Eq) pub enum UpdateStatus { Idle, Checking, UpToDate, Available, Error }
+
+pub struct UpdateInfo {
+    status: UpdateStatus = .Idle
+    latest: str = ""
+    url: str = ""
+    error: str = ""
+}
+
+/// Shared mailbox between the window loop and `update_thread`.
+pub struct UpdateBox {
+    busy: bool = false
+    done: bool = false
+    result: UpdateInfo = UpdateInfo {}
+}
+
+/// Strip surrounding ASCII whitespace and a leading `v` or `V` from a release tag such as `v0.4.0`.
+fn strip_v(tag: str) -> str {
+    let lo: u64 = 0
+    let hi = tag.len()
+    let b: [u8] = tag
+    while lo < hi && (b[lo] == 32u8 || b[lo] == 9u8 || b[lo] == 10u8 || b[lo] == 13u8) { lo += 1u64 }
+    while hi > lo && (b[hi - 1u64] == 32u8 || b[hi - 1u64] == 9u8 || b[hi - 1u64] == 10u8 || b[hi - 1u64] == 13u8) { hi -= 1u64 }
+    if lo < hi && (b[lo] == 'v' || b[lo] == 'V') { lo += 1u64 }
+    copy_str(tag[lo..hi])
+}
+
+/// Parse up to three dotted numeric segments (`major.minor.patch`) and whether a prerelease
+/// suffix (`-...`) is present. Returns `[major, minor, patch, is_pre, ok]`.
+fn parse_semver(raw: str) -> [u64; 5] {
+    let s = strip_v(raw)
+    let n = s.len()
+    if n == 0u64 { return [0u64, 0u64, 0u64, 0u64, 0u64] }
+    let b: [u8] = s
+    let parts: [u64; 3] = [0u64, 0u64, 0u64]
+    let part: u64 = 0
+    let digits: u64 = 0
+    let is_pre: u64 = 0
+    let i: u64 = 0
+    while i < n {
+        let c = b[i]
+        if c >= '0' && c <= '9' {
+            if parts[part] < 100000000u64 {
+                parts[part] = parts[part] * 10u64 + (c - 48u8).to_u64()
+            }
+            digits += 1u64
+        } else if c == '.' && part < 2u64 && digits > 0u64 {
+            part += 1u64
+            digits = 0u64
+        } else if c == '-' && digits > 0u64 {
+            is_pre = 1u64
+            break
+        } else if c == '+' && digits > 0u64 {
+            break
+        } else {
+            return [0u64, 0u64, 0u64, 0u64, 0u64]
+        }
+        i += 1u64
+    }
+    if digits == 0u64 { return [0u64, 0u64, 0u64, 0u64, 0u64] }
+    [parts[0u64], parts[1u64], parts[2u64], is_pre, 1u64]
+}
+
+/// True when `latest` is strictly newer than `current`.
+fn is_newer_version(latest: str, current: str) -> bool {
+    let a = parse_semver(latest)
+    let b = parse_semver(current)
+    if a[4u64] == 0u64 || b[4u64] == 0u64 { return false }
+    let k: u64 = 0
+    while k < 3u64 {
+        if a[k] != b[k] { return a[k] > b[k] }
+        k += 1u64
+    }
+    // Same major.minor.patch: a stable release beats a prerelease.
+    a[3u64] == 0u64 && b[3u64] == 1u64
+}
+
+/// Extract a top-level or nested JSON string value for `"key": "value"`.
+fn json_field_str(json: str, key: str) -> str {
+    let needle = "\"${key}\""
+    let n = json.len()
+    let b: [u8] = json
+    let pos: u64 = 0
+    while pos < n {
+        let hit = std.bytes.find(json, pos, n, needle)
+        if hit >= n { return copy_str("") }
+        let i = hit + needle.len()
+        while i < n && (b[i] == 32u8 || b[i] == 9u8 || b[i] == 10u8 || b[i] == 13u8) { i += 1u64 }
+        if i >= n || b[i] != ':' { pos = hit + 1u64; continue }
+        i += 1u64
+        while i < n && (b[i] == 32u8 || b[i] == 9u8 || b[i] == 10u8 || b[i] == 13u8) { i += 1u64 }
+        if i >= n || b[i] != '"' { pos = hit + 1u64; continue }
+        i += 1u64
+        let out = std.text.with_capacity(64u64)
+        while i < n && b[i] != '"' {
+            if b[i] == '\\' && i + 1u64 < n {
+                i += 1u64
+                let esc = b[i]
+                if esc == '"' { out.push("\"") }
+                else if esc == '\\' { out.push("\\") }
+                else if esc == '/' { out.push("/") }
+                else if esc == 'n' { out.push("\n") }
+                else if esc == 't' { out.push("\t") }
+                else { out.push(json[i..i + 1u64]) }
+                i += 1u64
+            } else {
+                let start = i
+                while i < n && b[i] != '"' && b[i] != '\\' { i += 1u64 }
+                out.push(json[start..i])
+            }
+        }
+        return out
+    }
+    copy_str("")
+}
+
+/// Parse GitHub's `/releases/latest` JSON body against `current`.
+fn parse_release_json(body: str, current: str) -> UpdateInfo {
+    let tag = json_field_str(body, "tag_name")
+    if tag.len() == 0u64 {
+        let msg = json_field_str(body, "message")
+        let err = if msg.len() > 0u64 { msg } else { copy_str("Unexpected response from GitHub") }
+        return UpdateInfo { status: .Error, error: move err }
+    }
+    let clean = strip_v(tag)
+    let html_url = json_field_str(body, "html_url")
+    let url = if html_url.starts_with("https://") { html_url } else { copy_str(HEMA_RELEASES_URL) }
+    if is_newer_version(clean, current) {
+        UpdateInfo { status: .Available, latest: move clean, url: move url }
+    } else {
+        UpdateInfo { status: .UpToDate, latest: move clean, url: move url }
+    }
+}
+
+/// Ask GitHub for the latest release using Windows' built-in `curl.exe`.
+fn check_github_release() -> UpdateInfo needs { std.sys.Process } {
+    let cmd = std.sys.command("curl.exe")
+    std.sys.arg(mut cmd, "-fsSL")
+    std.sys.arg(mut cmd, "--max-time")
+    std.sys.arg(mut cmd, "10")
+    std.sys.arg(mut cmd, "-H")
+    std.sys.arg(mut cmd, "Accept: application/vnd.github+json")
+    std.sys.arg(mut cmd, "-H")
+    std.sys.arg(mut cmd, "User-Agent: hema/${HEMA_VERSION}")
+    std.sys.arg(mut cmd, HEMA_RELEASES_API)
+    std.sys.timeout(mut cmd, UPDATE_TIMEOUT_NS)
+    let cmds: Vec<std.sys.Command> = []
+    cmds.push(move cmd)
+    try {
+        let outs = std.sys.run_batch(cmds, 1u64)?
+        if outs.is_empty() { return UpdateInfo { status: .Error, error: copy_str("Could not reach GitHub") } }
+        if outs[0u64].timed_out { return UpdateInfo { status: .Error, error: copy_str("GitHub request timed out") } }
+        if outs[0u64].status is std.sys.Exit.Code { code } && code == 0u8 {
+            return parse_release_json(outs[0u64].stdout, HEMA_VERSION)
+        }
+        let err = outs[0u64].stderr
+        if std.bytes.find(err, 0u64, err.len(), "404") < err.len() {
+            return UpdateInfo { status: .Error, error: copy_str("No releases found on GitHub") }
+        }
+        UpdateInfo { status: .Error, error: copy_str("Could not reach GitHub") }
+    } catch {
+        std.sys.IoError { .. } => UpdateInfo { status: .Error, error: copy_str("curl.exe is not available") }
+    }
+}
+
+/// Worker thread: checks GitHub once and wakes the window.
+fn update_thread(move share: std.sync.Shared<std.sync.Mutex<UpdateBox>>, host: u64) needs { std.sys.Process, Con } {
+    let res = check_github_release()
+    std.sync.Shared.with_mutex(share, |mut b| {
+        b.result = move res
+        b.done = true
+        b.busy = false
+    })
+    let _ = Con.post_event(host, EV_TERM, 0u64, 0i64, 0i64)
+    std.sync.Shared.release_mutex(move share)
+}
+
+/// Open the About Hema card.
+fn open_about(mut s: State) {
+    close_menu(mut s)
+    close_palette(mut s)
+    s.about_open = true
+}
+
+/// Open the About card and ask GitHub for the latest release.
+fn start_update_check(mut s: State) {
+    open_about(mut s)
+    if s.update_info.status == .Checking { return }
+    s.update_info = UpdateInfo { status: .Checking }
+    s.update_check_req = true
+    s.note = copy_str("Checking GitHub for updates…")
+}
+
+/// Apply the background update-check result to `State`.
+fn apply_update_done(mut s: State, move res: UpdateInfo) {
+    match res.status {
+        .Available => s.note = "Update available: v${res.latest}"
+        .UpToDate => s.note = "Hema v${HEMA_VERSION} is up to date"
+        .Error => s.note = copy_str(res.error)
+        _ => {}
+    }
+    s.update_info = move res
+}
+
+/// Open an HTTPS URL in Windows' default browser.
+fn open_url(mut s: State, url: str) needs { Shell } {
+    if !url.starts_with("https://") { return }
+    let verb = std.sys.utf8_to_utf16_nul("open")
+    let target = std.sys.utf8_to_utf16_nul(url)
+    let none = std.sys.utf8_to_utf16_nul("")
+    let dir = std.sys.utf8_to_utf16_nul(".")
+    if Shell.execute(0u64, verb[..], target[..], none[..], dir[..], 1i32) <= 32u64 {
+        s.note = copy_str("Could not open link in browser")
+    }
+}

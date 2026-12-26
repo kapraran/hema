@@ -26,6 +26,7 @@ fn paint_card(mut v: ui.View<Msg>, s: State, m: CardMap, cw: f32) {
         .Change => paint_change(mut v, s, w, cw)
         .Name => paint_name(mut v, s, w)
         .Problems => { paint_problems(mut v, s, w); return }
+        .About => paint_about(mut v, s, w)
         .Nothing => return
     }
     let th = theme(s.theme)
@@ -134,5 +135,21 @@ fn paint_problems(mut v: ui.View<Msg>, s: State, w: f32) {
         label_end(mut v, "Line ${sp.line + 1u64}", w - 88.0, y, 76.0, PROBLEM_ROW, ink(dimmed(th)), sans())
         y += PROBLEM_ROW
         k += 1u64
+    }
+}
+
+/// About Hema and the latest GitHub release status.
+fn paint_about(mut v: ui.View<Msg>, s: State, w: f32) {
+    let th = theme(s.theme)
+    let inner = w - CARD_PAD * 2.0
+    label(mut v, "Hema", CARD_PAD, 14.0, 70.0, 24.0, ink(th.fg), ui.Font.sized(16.0, FACE_SANS_BOLD))
+    label(mut v, "v${HEMA_VERSION}", CARD_PAD + 54.0, 16.0, inner - 54.0, 22.0, ink(dimmed(th)), sans())
+    label(mut v, "Native text editor and agent CLI for Windows, written in Blood.", CARD_PAD, 44.0, inner, 20.0, ink(soft(th)), sans())
+    match s.update_info.status {
+        .Idle => label(mut v, "github.com/kapraran/hema", CARD_PAD, 74.0, inner, 20.0, ink(dimmed(th)), sans())
+        .Checking => label(mut v, "Checking GitHub for updates…", CARD_PAD, 74.0, inner, 20.0, ink(soft(th)), sans())
+        .UpToDate => label(mut v, "You're up to date (v${HEMA_VERSION})", CARD_PAD, 74.0, inner, 20.0, ink(soft(th)), sans())
+        .Available => label(mut v, "Update available: v${s.update_info.latest}", CARD_PAD, 74.0, inner, 20.0, ink(th.accent), ui.Font.sized(SANS_PT, FACE_SANS_BOLD))
+        .Error => label(mut v, s.update_info.error, CARD_PAD, 74.0, inner, 20.0, ink(soft(th)), sans())
     }
 }

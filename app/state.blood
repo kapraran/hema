@@ -86,6 +86,8 @@ const ARMED_QUIT: u64 = 18446744073709551615
     ClipWrite, ClipRead
     /// List local git branches for the picker.
     ListBranches
+    /// Open an HTTPS URL in the default browser.
+    OpenUrl
 }
 
 /// What the pointer is over: drives hover highlights and the cursor shape.
@@ -274,6 +276,8 @@ pub enum Msg {
     LspReady
     /// Background Git worker completed one or more jobs.
     GitReady
+    /// Background GitHub update check completed.
+    UpdateReady
     /// In a terminal: pane, row, column, shift held, click count
     TermDown(u64, u64, u64, bool, u32)
     /// row, column
@@ -476,6 +480,11 @@ pub struct State {
     /// The problems list over the status bar, and its first row in view.
     problems_open: bool = false
     problems_first: u64 = 0
+    /// About Hema card and latest-release check state.
+    about_open: bool = false
+    update_info: UpdateInfo = UpdateInfo {}
+    update_check_req: bool = false
+    open_url_next: str = ""
     /// Floating Commit Peek Card (`Alt+G`).
     blame_card_open: bool = false
     blame_card_commit: CommitInfo = CommitInfo {}

@@ -4,7 +4,7 @@ namespace hema
 // the list of problems. At most one is open. Where it goes is worked out only while it is open.
 
 /// Which card is open.
-@derive(Copy, Eq) pub enum Card { Nothing, Author, Change, Name, Problems }
+@derive(Copy, Eq) pub enum Card { Nothing, Author, Change, Name, Problems, About }
 
 /// A change opened beside its mark. The old lines stay in `Doc.git_head_text`; this only points there.
 @derive(Copy) pub struct Peek {
@@ -44,11 +44,12 @@ const DOC_LINE: f32 = 18.0
 }
 
 fn card_open(s: State) -> Card {
-    if s.problems_open { .Problems } else if s.blame_card_open { .Author } else if s.peek.open { .Change } else if s.hover.open { .Name } else { .Nothing }
+    if s.about_open { .About } else if s.problems_open { .Problems } else if s.blame_card_open { .Author } else if s.peek.open { .Change } else if s.hover.open { .Name } else { .Nothing }
 }
 
 /// Put away whatever card is open.
 fn close_cards(mut s: State) {
+    s.about_open = false
     s.blame_card_open = false
     s.peek.open = false
     s.problems_open = false
@@ -71,6 +72,15 @@ fn card_button(s: State, card: Card, k: u64) -> str {
             _ => copy_str(GLYPH_CLOSE)
         }
         .Name => copy_str(if k == 0u64 { "Go to definition" } else { "Find uses" })
+        .About => match k {
+            0u64 => match s.update_info.status {
+                .Available => "Download v${s.update_info.latest}"
+                .Checking => copy_str("Checking…")
+                _ => copy_str("Check for Updates")
+            }
+            1u64 => copy_str("GitHub")
+            _ => copy_str("Close")
+        }
         _ => copy_str("")
     }
 }
@@ -80,6 +90,7 @@ fn card_buttons(s: State, card: Card) -> u64 {
         .Author => if s.blame_card_commit.uncommitted { 2u64 } else { 3u64 }
         .Change => 5u64
         .Name => if s.hover.word.len() > 0u64 { 2u64 } else { 0u64 }
+        .About => 3u64
         _ => 0u64
     }
 }
@@ -156,6 +167,11 @@ fn card_box(s: State, card: Card, cw: f32) -> [f32; 4] {
             let h = rows.to_f32() * PROBLEM_ROW + 8.0
             [side_w(s) + 8.0, std.f32.max(s.h - STATUS_H - h - 6.0, TAB_H), std.f32.min(PROBLEM_W, room), h]
         }
+        .About => {
+            let w = std.f32.min(410.0, std.f32.max(s.w - 32.0, 260.0))
+            let h: f32 = 154.0
+            [std.f32.round(std.f32.max((s.w - w) / 2.0, 8.0)), std.f32.round(std.f32.max((s.h - h) / 2.0, TAB_H + 8.0)), w, h]
+        }
         .Nothing => [0.0, 0.0, 0.0, 0.0]
     }
 }
@@ -199,6 +215,22 @@ fn press_card(mut s: State, k: u64) {
             if k < s.docs[i].lsp_diags.len() {
                 push_nav(mut s)
                 go_to_problem(mut s, k)
+            }
+        }
+        .About => {
+            if k == 0u64 {
+                if s.update_info.status == .Available {
+                    let url = if s.update_info.url.len() > 0u64 { copy_str(s.update_info.url) } else { copy_str(HEMA_RELEASES_URL) }
+                    s.open_url_next = move url
+                    s.request = .OpenUrl
+                } else if s.update_info.status != .Checking {
+                    start_update_check(mut s)
+                }
+            } else if k == 1u64 {
+                s.open_url_next = copy_str(HEMA_REPO_URL)
+                s.request = .OpenUrl
+            } else {
+                close_cards(mut s)
             }
         }
         .Nothing => {}

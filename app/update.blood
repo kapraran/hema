@@ -403,7 +403,7 @@ pub fn update(mut s: State, move msg: Msg) {
         .CompPick(idx) => { s.refocus = true; let _ = comp_accept(mut s, idx) }
         .LspPick => { s.refocus = true; s.mode = .Edit; toggle_problems(mut s) }
         .LspReady => if s.docs[i].lsp_diags.is_empty() { s.problems_open = false }
-        .GitReady => {}
+        .GitReady | .UpdateReady => {}
         .SideTab(k) => {
             s.refocus = true
             close_palette(mut s)

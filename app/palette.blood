@@ -366,7 +366,9 @@ fn open_save_as(mut s: State) {
 /// The commands of `GIT_CMDS` in the palette, from this one on.
 const GIT_FIRST: u64 = 85
 const SPLIT_DOWN: u64 = 106
-const ACTION_COUNT: u64 = 107
+const CMD_ABOUT: u64 = 107
+const CMD_CHECK_UPDATES: u64 = 108
+const ACTION_COUNT: u64 = 109
 
 /// Entry `i` of the command palette: editor actions, then one per color scheme.
 fn command_name(i: u64) -> str {
@@ -478,6 +480,8 @@ fn command_name(i: u64) -> str {
         103u64 => "Git: Who Changed This Line"
         104u64 => "Git: File History in Side Bar"
         SPLIT_DOWN => "View: Split Down"
+        CMD_ABOUT => "Help: About Hema"
+        CMD_CHECK_UPDATES => "Help: Check for Updates"
         _ => "Git: Revert This Change"
     }
     copy_str(n)
@@ -602,6 +606,8 @@ fn run_command(mut s: State, k: u64) {
         103u64 => toggle_blame_card(mut s)
         104u64 => { let path = git_path(s); open_history(mut s, path, true) }
         105u64 => revert_change(mut s)
+        CMD_ABOUT => open_about(mut s)
+        CMD_CHECK_UPDATES => start_update_check(mut s)
         _ => git_do(mut s, GIT_CMDS[k - GIT_FIRST])
     }
 }

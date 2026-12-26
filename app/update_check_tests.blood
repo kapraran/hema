@@ -1,0 +1,29 @@
+namespace hema
+
+test "semver comparison handles numeric segments, v prefix and prereleases" {
+    assert is_newer_version("v0.5.0", "0.4.0")
+    assert is_newer_version("0.10.0", "0.4.0")
+    assert is_newer_version("0.4.1", "0.4.0")
+    assert is_newer_version("1.0.0", "0.9.9")
+    assert !is_newer_version("v0.4.0", "0.4.0")
+    assert !is_newer_version("0.3.9", "0.4.0")
+    assert is_newer_version("0.4.0", "0.4.0-rc1")
+    assert !is_newer_version("0.4.0-rc1", "0.4.0")
+    assert !is_newer_version("not-a-version", "0.4.0")
+}
+
+test "GitHub release JSON parser extracts tag_name and html_url" {
+    let body = "{\"tag_name\": \"v0.5.0\", \"html_url\": \"https://github.com/kapraran/hema/releases/tag/v0.5.0\"}"
+    let r = parse_release_json(body, "0.4.0")
+    assert r.status == .Available
+    assert r.latest == "0.5.0"
+    assert r.url == "https://github.com/kapraran/hema/releases/tag/v0.5.0"
+
+    let same = parse_release_json(body, "0.5.0")
+    assert same.status == .UpToDate
+    assert same.latest == "0.5.0"
+
+    let bad = parse_release_json("{\"message\": \"Not Found\"}", "0.4.0")
+    assert bad.status == .Error
+    assert bad.error == "Not Found"
+}
