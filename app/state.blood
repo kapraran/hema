@@ -543,6 +543,8 @@ pub struct State {
     lsp_req_id: u64 = 1u64
     lsp_hover_req: u64 = 0u64
     lsp_hover_pointer: bool = false
+    lsp_hover_at: u64 = 0u64
+    lsp_hover_path: str = ""
     lsp_def_req: u64 = 0u64
     lsp_comp_req: u64 = 0u64
     lsp_server_name: str = ""

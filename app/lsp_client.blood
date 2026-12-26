@@ -563,9 +563,18 @@ fn apply_lsp_events(mut s: State, events: Vec<LspEvent>) -> bool needs { std.sys
             .Hover => {
                 if ev.id == s.lsp_hover_req && ev.found {
                     let i = s.cur
-                    open_hover(mut s, s.docs[i].caret, copy_str(ev.title), copy_str(ev.body), word_at(s.docs[i], s.docs[i].caret))
-                    s.hover.by_pointer = s.lsp_hover_pointer
-                    changed = true
+                    if i < s.docs.len() && s.docs[i].path == s.lsp_hover_path {
+                        let at = std.num.min(s.lsp_hover_at, s.docs[i].text.len())
+                        let word = word_at(s.docs[i], at)
+                        let start = at
+                        if word.len() > 0u64 {
+                            let bytes: [u8] = s.docs[i].text
+                            while start > 0u64 && is_word(bytes[start - 1u64]) { start -= 1u64 }
+                        }
+                        open_hover(mut s, start, copy_str(ev.title), copy_str(ev.body), move word)
+                        s.hover.by_pointer = s.lsp_hover_pointer
+                        changed = true
+                    }
                 }
             }
             .Completion => {
@@ -767,6 +776,8 @@ fn lsp_request_hover_at(mut s: State, at: u64, by_pointer: bool) -> bool {
     let id = lsp_next_id(mut s)
     s.lsp_hover_req = id
     s.lsp_hover_pointer = by_pointer
+    s.lsp_hover_at = pos
+    s.lsp_hover_path = copy_str(s.docs[i].path)
     s.lsp_out.push(lsp_hover_msg(id, path_to_uri(full_path(s.root, s.docs[i].path)), line, col16))
     true
 }

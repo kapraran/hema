@@ -95,6 +95,29 @@ test "lsp requests respect advertised capabilities" {
     assert s.lsp_out[1u64].contains("textDocument/definition")
 }
 
+test "lsp hover card anchors to hovered word rather than caret" {
+    let s = new_state()
+    s.settings.lsp_enabled = true
+    s.lsp_status = .Ready
+    s.lsp_caps = LspCaps { hover: true }
+    s.docs[0u64] = new_doc("C:/work/main.blood", "fn alpha() {}\nfn beta() {}\n")
+    s.docs[0u64].lsp_open = true
+    s.docs[0u64].caret = 3u64
+    // Hover over "beta" at line 1, col 5 (middle of the word).
+    assert lsp_request_hover_at(mut s, 19u64, true)
+    let evs: Vec<LspEvent> = []
+    evs.push(LspEvent { kind: .Hover, id: s.lsp_hover_req, found: true, title: copy_str("fn beta()"), body: copy_str("Second.") })
+    provide { std.sys.Host } {
+        assert apply_lsp_events(mut s, evs)
+    }
+    assert s.hover.open
+    assert s.hover.by_pointer
+    assert s.hover.word == "beta"
+    assert s.hover.line == 1u64
+    assert s.hover.col == 3u64
+    assert s.hover.at == 17u64
+}
+
 test "json_quote preserves multi-byte UTF-8 and escapes control bytes" {
     let sample = "• — α é \"hi\" \\x\n\t\r"
     let quoted = json_quote(sample)
