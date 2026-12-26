@@ -9,7 +9,7 @@ Run `blood check` and `blood test` after edits (both auto-sync disk).
 A simple, ultrafast Sublime Text alternative written in **Blood** (https://github.com/anomalyco/blood):
 
 - Open Markdown and programming-language files (at minimum **JS, Go, Markdown**; others via first-party `pkg/syntax`).
-- Minimal syntax highlighting, **no LSPs** for now.
+- Minimal syntax highlighting, built-in `blood lsp` + configurable `lsp.servers` (hover, definition, completion, diagnostics, inline diagnostic messages, minimap error marks, split error/warning counts).
 - **Millisecond-level loading** and no struggle on big files (virtualized rendering, lazy lexing, no per-line widgets).
 - A quiet, modern look: near-black neutrals, with crimson kept for what needs the eye (see Look). **No dripping or blood-drop decorations**: the user asked for
   them to be removed.

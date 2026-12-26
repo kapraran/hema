@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Hema: a stupidly fast text editor &amp; agent CLI, written in Blood</title>
-<meta name="description" content="A small, native text editor and headless agent CLI for Windows, written in Blood. Zero Electron, zero LSPs, ~54 MB RAM, sub-millisecond frames.">
+<meta name="description" content="A small, native text editor and headless agent CLI for Windows, written in Blood. Zero Electron, ~54 MB RAM, sub-millisecond frames, built-in Blood LSP and configurable servers.">
 <meta name="theme-color" content="#090909">
 <meta property="og:title" content="Hema: a stupidly fast text editor &amp; agent CLI">
 <meta property="og:description" content="Native Windows text editor and headless agent CLI written in Blood. Opens big files in milliseconds.">
@@ -28,12 +28,56 @@
   <header>
     <h1>Hema</h1>
     <p>a <span class="stamp">stupidly fast</span> native text editor and agent CLI for Windows.<br>
-    written entirely in <a href="https://blood-lang.org">Blood</a>. zero Electron, zero LSPs, ~54 MB RAM.</p>
+    written entirely in <a href="https://blood-lang.org">Blood</a>. zero Electron, ~54 MB RAM, sub-millisecond frames.</p>
     <p class="note">early version. keep backups of anything you care about.</p>
     <p class="links"><a href="https://github.com/kapraran/hema/releases/latest">Download</a><a href="guide.html">Guide</a><a href="https://github.com/kapraran/hema">GitHub</a><a href="#speed">Speed</a><a href="#cli">Agent CLI</a></p>
   </header>
 
   <img class="shot" src="hema.png" width="1486" height="933" alt="Hema in split panes: the folder tree, Blood source with a folded function, and a Markdown preview">
+
+  <div class="highlights" aria-label="Feature highlights">
+    <article class="card">
+      <div class="thumb thumb-lsp" aria-hidden="true">
+        <div class="t-row"><span class="t-ln">14</span><span class="t-kw">let</span> total = add(a, <span class="t-err">b</span>) <span class="t-inline">expected i64, found str  [type_mismatch]</span></div>
+        <div class="t-row"><span class="t-ln">15</span><span class="t-kw">return</span> total</div>
+        <div class="t-bar"><span class="t-dot t-ok"></span>blood <span class="t-dot t-bad"></span>1E 1W <span class="t-sp"></span>Ln 14, Col 20</div>
+      </div>
+      <h3>LSP &amp; live feedback</h3>
+      <p>built-in <code>blood lsp</code> and configurable <code>lsp.servers</code> for any language. squigglies, inline diagnostics, minimap marks, wrapped hover cards, completion and split counts.</p>
+    </article>
+
+    <article class="card">
+      <div class="thumb thumb-split" aria-hidden="true">
+        <div class="t-panes">
+          <div class="t-pane"><span class="t-tab t-on">code.blood</span><span class="t-code">fn draw() { … }</span></div>
+          <div class="t-pane"><span class="t-tab">notes.md</span><span class="t-md"># preview</span><span class="t-code">live sync</span></div>
+        </div>
+        <div class="t-bar">up to 6 nested panes <span class="t-sp"></span>tabs in title bar</div>
+      </div>
+      <h3>Split panes &amp; live preview</h3>
+      <p>side-by-side, stacked or nested panes with drag-to-resize seams. edit Markdown on the left and watch the wrapped preview update in sync on the right.</p>
+    </article>
+
+    <article class="card">
+      <div class="thumb thumb-git" aria-hidden="true">
+        <div class="t-row"><span class="t-g t-add"></span><span class="t-ln">42</span><span class="t-code">push_nav(mut s)</span><span class="t-blame">nikos, 2h ago · fix nav</span></div>
+        <div class="t-row"><span class="t-g t-mod"></span><span class="t-ln">43</span><span class="t-code">lsp_notify_save(mut s, i)</span></div>
+        <div class="t-bar">stage · commit · push · stash <span class="t-sp"></span>revert in place</div>
+      </div>
+      <h3>Git built in</h3>
+      <p>background Git worker so typing never waits. inline blame, clickable change marks with side-by-side old lines, one-click revert and file/line history.</p>
+    </article>
+
+    <article class="card">
+      <div class="thumb thumb-cli" aria-hidden="true">
+        <div class="t-row"><span class="t-p">&gt;</span> hema find "scan_from" --code</div>
+        <div class="t-row"><span class="t-ln">59µs</span><span class="t-code">editor/find.blood:48:k0</span></div>
+        <div class="t-row"><span class="t-p">&gt;</span> hema edit --replace 48:k0..48:k0</div>
+      </div>
+      <h3>Headless Agent CLI</h3>
+      <p>same native engine with no window or GPU. token-budgeted <code>map</code>, lexer-aware SIMD <code>find</code> and hash-anchored atomic <code>edit</code>.</p>
+    </article>
+  </div>
 
   <section id="speed">
     <h2>Really fast</h2>
@@ -75,7 +119,7 @@
       <li><strong>sidebar</strong>: folder tree that follows the disk, recent folders, new file or folder, rename, delete to Recycle Bin, copy path</li>
       <li><strong>editing</strong>: multiple cursors, box selection, folding, indent guides, join lines, auto-pairs, optional Vim mode. the same file can be open in several tabs, kept in sync, so Markdown source and preview change together</li>
       <li><strong>search</strong>: find and replace with regex, whole word, case and in selection; replace in files, with counts before writing</li>
-      <li><strong>code help, no LSP</strong>: suggestions while you type, a description when the pointer rests on a name, and problems (brackets, JSON, merge conflicts) listed from the status bar</li>
+      <li><strong>LSP &amp; code help</strong>: built-in <code>blood lsp</code> and configurable <code>lsp.servers</code> (hover, definition, completion, diagnostics), squiggly underlines, inline end-of-line diagnostics, minimap error/warning marks, split error/warning counts, wrapped hover cards, plus instant local fallback</li>
       <li><strong>git</strong>: a Changes tab in the sidebar to stage, commit, push, pull and stash; change marks that open the old lines beside the text, with revert; who changed the line, at its end; line and file history</li>
       <li><strong>terminal</strong>: your shell in the open folder, as a tab, on its own thread</li>
       <li><strong>viewers</strong>: Markdown preview with images from the project (nothing fetched from the web), side-by-side diff of two tabs, CSV/TSV table, images with zoom, hex</li>

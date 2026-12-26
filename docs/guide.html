@@ -93,13 +93,14 @@
   </section>
 
   <section id="code-help">
-    <h2>Code help</h2>
+    <h2>Code help &amp; LSP</h2>
     <div>
-      <p class="dim">built in, with no language server. it works from the open file, your other tabs and the language's keywords.</p>
+      <p class="dim">local suggestions and checks work immediately with no server. Blood gets built-in <code>blood lsp</code>; other languages plug into <code>lsp.servers</code> in <code>.hema.json</code>.</p>
       <dl class="wide">
-        <dt>Ctrl+Space</dt><dd>suggest. suggestions also open as you type. Tab takes one; Enter starts a new line until you pick with the arrows</dd>
-        <dt>Alt+H</dt><dd>describe the name at the caret, or rest the pointer on it</dd>
-        <dt>F8, Shift+F8</dt><dd>next and previous problem: brackets that do not pair, mistakes in JSON, merge conflicts left behind. the status bar lists them all</dd>
+        <dt>Ctrl+Space</dt><dd>suggest (also opens as you type, or after <code>.</code>, <code>:</code>, <code>&gt;</code> with an LSP). Tab takes one; Enter starts a new line until you pick with the arrows</dd>
+        <dt>Alt+H</dt><dd>describe the name or problem at the caret, or rest the pointer on it (asks the LSP when ready)</dd>
+        <dt>F12</dt><dd>go to definition (LSP when ready, else open tabs and workspace)</dd>
+        <dt>F8, Shift+F8</dt><dd>next and previous problem. squigglies, inline end-of-line messages and minimap marks show them as you type; the status bar splits error and warning counts</dd>
       </dl>
     </div>
   </section>
@@ -146,6 +147,7 @@
   "editor.autoPairs": true,
   "editor.matchBrackets": true,
   "editor.diagnostics": true,     // problems
+  "editor.inlineDiagnostics": true, // end-of-line diagnostic messages
   "editor.highlightWord": true,   // mark the same word elsewhere
   "editor.vim": false,
   "editor.trimWhitespace": false,
@@ -167,7 +169,14 @@
   "search.regex": false,
 
   "terminal.shell": "auto",       // or any command line, such as "cmd"
-  "terminal.scrollback": 10000
+  "terminal.scrollback": 10000,
+
+  "lsp.enabled": true,            // built-in blood lsp + configured servers
+  "lsp.maxFileKb": 2048,
+  "lsp.servers": {                // optional per-language stdio servers
+    // "go": "gopls",
+    // "typescript": "typescript-language-server --stdio"
+  }
 }</code></pre>
       <ul>
         <li><strong>indentation</strong> follows what you picked in the status bar, then <code>.editorconfig</code>, then <code>editor.indent</code>. "auto" looks at the file and falls back to <code>editor.indentSize</code> spaces</li>
