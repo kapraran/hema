@@ -171,6 +171,7 @@ fn paint_code_pane(mut v: ui.View<Msg>, s: State, n: u64, top: f32, view_left: u
     let th = theme(s.theme)
     if s.docs[n].blank { paint_welcome(mut v, s, wide); return }
     if s.docs[n].term != 0u64 { paint_term(mut v, s, n, wide, active, cw); return }
+    if s.docs[n].view_mode == .Diff { paint_diff_view(mut v, s, n, top, view_left, wide, cw); return }
     if s.docs[n].view_mode == .Hex && !s.docs[n].hex_bytes.is_empty() { paint_hex_view(mut v, s, n, top, wide, cw); return }
     if s.docs[n].unopened.len() > 0u64 { paint_unopened(mut v, s, n, wide); return }
     if is_img_doc(s.docs[n]) { paint_image_pane(mut v, s, n, wide, code_h(s)); return }

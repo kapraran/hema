@@ -1,0 +1,85 @@
+namespace hema
+
+test "diff identical and crlf ignored" {
+    let rows: Vec<DiffRow> = []
+    let hunks: Vec<u64> = []
+    let c = build_diff_rows("alpha\nbeta\ngamma", "alpha\r\nbeta\r\ngamma", mut rows, mut hunks)
+    assert c[0u64] == 0u64 && c[1u64] == 0u64
+    assert rows.len() == 3u64
+    assert hunks.is_empty()
+    for r in rows { assert r.kind == DIFF_EQ }
+}
+
+test "diff pure insert and delete" {
+    let rows: Vec<DiffRow> = []
+    let hunks: Vec<u64> = []
+    let add = build_diff_rows("a\nc", "a\nb1\nb2\nc", mut rows, mut hunks)
+    assert add[0u64] == 2u64 && add[1u64] == 0u64
+    assert rows.len() == 4u64
+    assert rows[0u64].kind == DIFF_EQ
+    assert rows[1u64].kind == DIFF_ADD && rows[1u64].lb == 2u64
+    assert rows[2u64].kind == DIFF_ADD && rows[2u64].lb == 3u64
+    assert rows[3u64].kind == DIFF_EQ
+    assert hunks.len() == 1u64 && hunks[0u64] == 1u64
+
+    let del = build_diff_rows("a\nx\ny\nc", "a\nc", mut rows, mut hunks)
+    assert del[0u64] == 0u64 && del[1u64] == 2u64
+    assert rows.len() == 4u64
+    assert rows[1u64].kind == DIFF_DEL && rows[1u64].la == 2u64
+    assert rows[2u64].kind == DIFF_DEL && rows[2u64].la == 3u64
+}
+
+test "diff paired change and inline span" {
+    let rows: Vec<DiffRow> = []
+    let hunks: Vec<u64> = []
+    let c = build_diff_rows("let x = 10\nend", "let x = 20\nend", mut rows, mut hunks)
+    assert c[0u64] == 1u64 && c[1u64] == 1u64
+    assert rows.len() == 2u64
+    assert rows[0u64].kind == DIFF_CHG
+    let sp = inline_diff_span("let x = 10\nend", rows[0u64].a0, rows[0u64].a1, "let x = 20\nend", rows[0u64].b0, rows[0u64].b1)
+    assert sp[0u64] == 8u64 && sp[1u64] == 9u64
+    assert sp[2u64] == 8u64 && sp[3u64] == 9u64
+}
+
+test "diff open tabs and hunk jump" {
+    let s = new_state()
+    s.docs[0u64] = new_doc("a.txt", "one\ntwo\nthree\nfour\nfive\nsix")
+    s.docs.push(new_doc("b.txt", "one\nTWO\nthree\nfour\nfive\nSIX"))
+    s.cur = 0u64
+    open_diff_picker(mut s)
+    assert s.mode == .Choose && s.choosing == .DiffTab
+    assert s.diff_cands.len() == 1u64 && s.diff_cands[0u64] == 1u64
+    choose(mut s, 0u64)
+    assert s.docs.len() == 3u64
+    let d = s.docs[s.cur]
+    assert d.view_mode == .Diff
+    assert is_readonly_doc(d)
+    assert d.diff_added == 2u64 && d.diff_removed == 2u64
+    assert d.diff_hunks.len() == 2u64
+    assert tab_name(d) == "a.txt ↔ b.txt"
+}
+
+test "diff large window uses linear fallback" {
+    let a = ""
+    let b = ""
+    let i: u64 = 0
+    while i < 450u64 {
+        a.push("old line ${i}\n")
+        b.push("new line ${i}\n")
+        i += 1u64
+    }
+    let rows: Vec<DiffRow> = []
+    let hunks: Vec<u64> = []
+    let c = build_diff_rows(a, b, mut rows, mut hunks)
+    assert c[0u64] == 450u64 && c[1u64] == 450u64
+    assert rows.len() == 450u64
+}
+
+test "git parse_packed_refs reads branches only" {
+    let out: Vec<str> = []
+    let text = "# pack-refs with: peeled fully-peeled\n1111111 refs/heads/main\n2222222 refs/heads/feat/diff\n3333333 refs/tags/v1.0\n^4444444\n5555555 refs/remotes/origin/main\n6666666 refs/heads/main\n"
+    parse_packed_refs(text, mut out)
+    assert out.len() == 2u64
+    assert out[0u64] == "main"
+    assert out[1u64] == "feat/diff"
+}

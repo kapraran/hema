@@ -1,0 +1,254 @@
+namespace hema
+
+// Fast line diff between two texts/tabs backed by Blood's first-party `pkg/diff`
+// (SIMD prefix/suffix matching, patience anchors, bounded Myers).
+// Computed once when a diff tab opens so drawing is strictly O(visible rows).
+
+/// Single-pass SIMD line index (strips trailing `\r` from displayed line ranges).
+fn index_diff_lines(t: str, mut starts: Vec<u64>, mut ends: Vec<u64>) {
+    starts.clear()
+    ends.clear()
+    let n = t.len()
+    let est = n / 48u64 + 1u64
+    starts.reserve(est)
+    ends.reserve(est)
+    if n == 0u64 { return }
+    let tb: [u8] = t
+    let pos: u64 = 0
+    while pos <= n {
+        let nl = std.bytes.find_byte(t, pos, n, 10u8)
+        let e = if nl > pos && tb[nl - 1u64] == 13u8 { nl - 1u64 } else { nl }
+        starts.push(pos)
+        ends.push(e)
+        if nl >= n { break }
+        pos = nl + 1u64
+    }
+}
+
+/// Emit paired modification rows followed by leftover additions or deletions.
+fn push_changed_run(
+    mut rows: Vec<DiffRow>,
+    la0: Vec<u64>, la1: Vec<u64>, a_from: u64, dc: u64,
+    lb0: Vec<u64>, lb1: Vec<u64>, b_from: u64, do_n: u64
+) -> [u64; 2] {
+    let pair = std.num.min(dc, do_n)
+    let k: u64 = 0
+    while k < pair {
+        let ai = a_from + k
+        let bi = b_from + k
+        rows.push(DiffRow {
+            kind: DIFF_CHG
+            la: ai + 1u64
+            lb: bi + 1u64
+            a0: la0[ai]
+            a1: la1[ai]
+            b0: lb0[bi]
+            b1: lb1[bi]
+        })
+        k += 1u64
+    }
+    while k < dc {
+        let ai = a_from + k
+        rows.push(DiffRow { kind: DIFF_DEL, la: ai + 1u64, a0: la0[ai], a1: la1[ai] })
+        k += 1u64
+    }
+    while k < do_n {
+        let bi = b_from + k
+        rows.push(DiffRow { kind: DIFF_ADD, lb: bi + 1u64, b0: lb0[bi], b1: lb1[bi] })
+        k += 1u64
+    }
+    [do_n, dc]
+}
+
+/// Normalize CRLF to LF only when needed so mixed line endings diff cleanly.
+fn diff_norm_bytes(t: str) -> str {
+    if std.bytes.find_byte(t, 0u64, t.len(), 13u8) >= t.len() { return copy_str(t) }
+    t.replace("\r\n", "\n")
+}
+
+/// Build aligned `rows` and hunk start indices for `left` vs `right` using `diff.diff_lines`.
+/// Returns `[added_lines, removed_lines]`.
+fn build_diff_rows(left: str, right: str, mut rows: Vec<DiffRow>, mut hunks: Vec<u64>) -> [u64; 2] {
+    rows.clear()
+    hunks.clear()
+    let la0: Vec<u64> = []
+    let la1: Vec<u64> = []
+    let lb0: Vec<u64> = []
+    let lb1: Vec<u64> = []
+    index_diff_lines(left, mut la0, mut la1)
+    index_diff_lines(right, mut lb0, mut lb1)
+
+    let na = la0.len()
+    let nb = lb0.len()
+    let a_has_cr = std.bytes.find_byte(left, 0u64, left.len(), 13u8) < left.len()
+    let b_has_cr = std.bytes.find_byte(right, 0u64, right.len(), 13u8) < right.len()
+    let edits: Vec<diff.Edit> = if a_has_cr != b_has_cr {
+        let a_n = diff_norm_bytes(left)
+        let b_n = diff_norm_bytes(right)
+        let ab: [u8] = a_n
+        let bb: [u8] = b_n
+        diff.diff_lines(ab, bb)
+    } else {
+        let ab: [u8] = left
+        let bb: [u8] = right
+        diff.diff_lines(ab, bb)
+    }
+
+    rows.reserve(std.num.max(na, nb) + 16u64)
+    let added: u64 = 0
+    let removed: u64 = 0
+    let ei: u64 = 0
+    let ne = edits.len()
+    while ei < ne {
+        let e = edits[ei]
+        if e.op == diff.EditOp.Equal {
+            let k: u64 = 0
+            while k < e.a_len && e.a_start + k < na && e.b_start + k < nb {
+                let ai = e.a_start + k
+                let bi = e.b_start + k
+                rows.push(DiffRow {
+                    kind: DIFF_EQ
+                    la: ai + 1u64
+                    lb: bi + 1u64
+                    a0: la0[ai]
+                    a1: la1[ai]
+                    b0: lb0[bi]
+                    b1: lb1[bi]
+                })
+                k += 1u64
+            }
+            ei += 1u64
+        } else if e.op == diff.EditOp.Delete {
+            hunks.push(rows.len())
+            if ei + 1u64 < ne && edits[ei + 1u64].op == diff.EditOp.Insert {
+                let ins = edits[ei + 1u64]
+                let c = push_changed_run(mut rows, la0, la1, e.a_start, e.a_len, lb0, lb1, ins.b_start, ins.b_len)
+                added += c[0u64]
+                removed += c[1u64]
+                ei += 2u64
+            } else {
+                let c = push_changed_run(mut rows, la0, la1, e.a_start, e.a_len, lb0, lb1, 0u64, 0u64)
+                added += c[0u64]
+                removed += c[1u64]
+                ei += 1u64
+            }
+        } else {
+            hunks.push(rows.len())
+            let c = push_changed_run(mut rows, la0, la1, 0u64, 0u64, lb0, lb1, e.b_start, e.b_len)
+            added += c[0u64]
+            removed += c[1u64]
+            ei += 1u64
+        }
+    }
+
+    [added, removed]
+}
+
+/// Inline changed byte span within two modified lines `[a0, a1)` and `[b0, b1)`.
+/// Returns `[a_diff_start, a_diff_end, b_diff_start, b_diff_end]` in O(line_len).
+fn inline_diff_span(left: str, a0: u64, a1: u64, right: str, b0: u64, b1: u64) -> [u64; 4] {
+    let lb: [u8] = left
+    let rb: [u8] = right
+    let la = a1 - a0
+    let lbn = b1 - b0
+    let max_pref = std.num.min(la, lbn)
+    let p: u64 = 0
+    while p < max_pref && lb[a0 + p] == rb[b0 + p] { p += 1u64 }
+    while p > 0u64 && p < max_pref && (is_cont(lb[a0 + p]) || is_cont(rb[b0 + p])) { p -= 1u64 }
+
+    let max_suf = std.num.min(la - p, lbn - p)
+    let s: u64 = 0
+    while s < max_suf && lb[a1 - 1u64 - s] == rb[b1 - 1u64 - s] { s += 1u64 }
+    while s > 0u64 && ((a1 - s < a1 && is_cont(lb[a1 - s])) || (b1 - s < b1 && is_cont(rb[b1 - s]))) { s -= 1u64 }
+
+    [a0 + p, a1 - s, b0 + p, b1 - s]
+}
+
+/// Whether `d` can be compared in a diff tab.
+fn can_diff_doc(d: Doc) -> bool {
+    !d.blank && d.term == 0u64 && !is_img_doc(d) && d.unopened.len() == 0u64 && d.view_mode != .Diff
+}
+
+/// Short tab name for diff headers and titles.
+fn diff_short_name(d: Doc) -> str {
+    if d.path.len() == 0u64 { copy_str("untitled") } else { base_name(d.path) }
+}
+
+/// Populate `s.diff_cands` with all other open text tabs and open the picker.
+fn open_diff_picker(mut s: State) {
+    let cur = s.cur
+    if !can_diff_doc(s.docs[cur]) {
+        s.note = copy_str("cannot compare this tab")
+        return
+    }
+    s.diff_cands.clear()
+    let k: u64 = 0
+    while k < s.docs.len() {
+        if k != cur && can_diff_doc(s.docs[k]) {
+            s.diff_cands.push(k)
+        }
+        k += 1u64
+    }
+    if s.diff_cands.is_empty() {
+        s.note = copy_str("open another file tab to compare")
+        return
+    }
+    open_choice(mut s, .DiffTab)
+}
+
+/// Create and activate a read-only diff tab comparing `left_idx` and `right_idx`.
+fn open_diff_tabs(mut s: State, left_idx: u64, right_idx: u64) {
+    if left_idx >= s.docs.len() || right_idx >= s.docs.len() || left_idx == right_idx { return }
+    let name_a = diff_short_name(s.docs[left_idx])
+    let name_b = diff_short_name(s.docs[right_idx])
+    let left_txt = copy_str(s.docs[left_idx].text)
+    let right_txt = copy_str(s.docs[right_idx].text)
+    let d = new_doc("", "")
+    d.view_mode = .Diff
+    d.tab = s.docs[left_idx].tab
+    d.title = "${name_a} ↔ ${name_b}"
+    d.diff_name_a = move name_a
+    d.diff_name_b = move name_b
+    let counts = build_diff_rows(left_txt, right_txt, mut d.diff_rows, mut d.diff_hunks)
+    d.diff_added = counts[0u64]
+    d.diff_removed = counts[1u64]
+    d.diff_left = move left_txt
+    d.diff_right = move right_txt
+    s.docs.push(move d)
+    s.cur = s.docs.len() - 1u64
+    if d_is_equal(s.docs[s.cur]) {
+        s.note = copy_str("files are identical")
+    } else {
+        let a = s.docs[s.cur].diff_added
+        let r = s.docs[s.cur].diff_removed
+        s.note = "+${a}  -${r}"
+    }
+}
+
+fn d_is_equal(d: Doc) -> bool { d.diff_added == 0u64 && d.diff_removed == 0u64 }
+
+/// Alt+F5 / Shift+Alt+F5 inside a diff tab: jump to the next or previous hunk.
+fn next_diff_hunk(mut s: State, back: bool) {
+    let i = s.cur
+    let n = s.docs[i].diff_hunks.len()
+    if n == 0u64 { s.note = copy_str("no differences"); return }
+    let lh = line_h(s)
+    let cur_row = (std.f32.max(s.docs[i].top - DIFF_TOP, 0.0) / lh).to_u64()
+    let target = s.docs[i].diff_hunks[0u64]
+    if !back {
+        let found = false
+        for h in s.docs[i].diff_hunks {
+            if h > cur_row + 1u64 { target = h; found = true; break }
+        }
+        if !found { target = s.docs[i].diff_hunks[0u64] }
+    } else {
+        target = s.docs[i].diff_hunks[n - 1u64]
+        let k = n
+        while k > 0u64 {
+            k -= 1u64
+            if s.docs[i].diff_hunks[k] < cur_row { target = s.docs[i].diff_hunks[k]; break }
+        }
+    }
+    let y = DIFF_TOP + (if target > 2u64 { target - 2u64 } else { 0u64 }).to_f32() * lh
+    scroll_to(mut s, y)
+}

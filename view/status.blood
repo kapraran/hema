@@ -38,7 +38,32 @@ fn status_marks(mut v: ui.View<Msg>, s: State, width: f32) -> [f32; 4] {
 fn ending_name(d: Doc) -> str { if is_crlf(d) { "CRLF" } else { "LF" } }
 fn indent_name(d: Doc) -> str { if d.unit == 0u64 { "Tabs: ${d.tab}" } else { "Spaces: ${d.unit}" } }
 
-fn paint_status(mut v: ui.View<Msg>, s: State, width: f32, marks: [f32; 4]) {
+/// Width of the clickable git branch chip on the left of the status bar (0 when hidden).
+fn status_branch_w(mut v: ui.View<Msg>, s: State) -> f32 {
+    let d = s.docs[s.cur]
+    if s.branch.len() == 0u64 || s.armed != 0u64 || d.conflict || d.gone || (s.settings.vim && s.vim.line_on) {
+        return 0.0
+    }
+    v.measure_text(s.branch, sans()) + 34.0
+}
+
+fn paint_branch_chip(mut v: ui.View<Msg>, s: State, bw: f32, th: Theme, base_color: ui.Color) {
+    let hover = s.zone == .Branch
+    let active = s.mode == .Choose && s.choosing == .Branch
+    if hover || active {
+        round_fill(mut v, 6.0, 3.0, bw - 2.0, STATUS_H - 5.0, 4.0, ink(if active { raised(th) } else { hovered(th) }))
+    }
+    let fg = if hover || active { ink(th.fg) } else { base_color }
+    // Minimal vector branch icon (2 nodes + stem).
+    fill(mut v, 15.0, 9.0, 1.5, 9.0, fg)
+    fill(mut v, 13.5, 7.0, 4.5, 4.5, fg)
+    fill(mut v, 13.5, 16.0, 4.5, 4.5, fg)
+    fill(mut v, 16.5, 13.0, 4.0, 1.5, fg)
+    fill(mut v, 19.5, 9.5, 1.5, 4.5, fg)
+    label(mut v, s.branch, 26.0, 0.0, bw - 28.0, STATUS_H, fg, sans())
+}
+
+fn paint_status(mut v: ui.View<Msg>, s: State, width: f32, marks: [f32; 4], branch_w: f32) {
     let th = theme(s.theme)
     let n = s.cur
     if s.armed != 0u64 {
@@ -68,27 +93,40 @@ fn paint_status(mut v: ui.View<Msg>, s: State, width: f32, marks: [f32; 4]) {
         label(mut v, "${prefix}${s.vim.line}", 16.0, 0.0, width - 32.0, STATUS_H, ink(th.fg), ui.Font.sized(12.0, ui.FACE_MONO))
         return
     }
+    let left_x: f32 = if branch_w > 0.0 {
+        paint_branch_chip(mut v, s, branch_w, th, color)
+        branch_w + 14.0
+    } else {
+        16.0
+    }
     if s.docs[n].blank {
-        label(mut v, s.note, 16.0, 0.0, width - 32.0, STATUS_H, color, sans())
+        label(mut v, s.note, left_x, 0.0, std.f32.max(width - left_x - 16.0, 40.0), STATUS_H, color, sans())
+        return
+    }
+    if s.docs[n].view_mode == .Diff {
+        let d = s.docs[n]
+        let sum = if d_is_equal(d) { copy_str("identical") } else { "+${d.diff_added}  -${d.diff_removed}" }
+        label(mut v, "${d.title}     ${sum}     ${s.note}", left_x, 0.0, std.f32.max(width - left_x - 200.0, 60.0), STATUS_H, color, sans())
+        label_end(mut v, "Diff     Alt+F5 next change", width - 216.0, 0.0, 200.0, STATUS_H, color, sans())
         return
     }
     if s.docs[n].term != 0u64 {
         let t = term_at(s, n)
         let back = if t == NONE { 0u64 } else { s.terms[t].snap.scroll.viewport_offset }
-        label(mut v, if back > 0u64 { "${back} lines back     ${s.note}" } else { copy_str(s.note) }, 16.0, 0.0, std.f32.max(width - 140.0, 60.0), STATUS_H, color, sans())
+        label(mut v, if back > 0u64 { "${back} lines back     ${s.note}" } else { copy_str(s.note) }, left_x, 0.0, std.f32.max(width - left_x - 140.0, 60.0), STATUS_H, color, sans())
         label_end(mut v, "Terminal", width - 136.0, 0.0, 120.0, STATUS_H, color, sans())
         return
     }
     if s.docs[n].unopened.len() > 0u64 {
         let info = if s.docs[n].size_bytes > 0u64 { "${s.docs[n].unopened}  ·  ${format_bytes(s.docs[n].size_bytes)}" } else { copy_str(s.docs[n].unopened) }
-        label(mut v, info, 16.0, 0.0, width - 32.0, STATUS_H, color, sans())
+        label(mut v, info, left_x, 0.0, std.f32.max(width - left_x - 16.0, 40.0), STATUS_H, color, sans())
         return
     }
     if is_img_doc(s.docs[n]) {
         let scale = image_scale(s.docs[n], pane_w(s), code_h(s), s.settings.image_upscale)
         let pct = std.f32.round(scale * 100.0).to_u64()
         let left_info = "${s.docs[n].img_w} × ${s.docs[n].img_h}     ${image_format_name(s.docs[n].img_fmt)}     ${format_bytes(s.docs[n].size_bytes)}     ${s.note}"
-        label(mut v, left_info, 16.0, 0.0, std.f32.max(width - 240.0, 60.0), STATUS_H, color, sans())
+        label(mut v, left_info, left_x, 0.0, std.f32.max(width - left_x - 240.0, 60.0), STATUS_H, color, sans())
         let fit_tag = if s.docs[n].img_zoom == 0.0 { " (Fit)" } else { "" }
         label_end(mut v, "${pct}%${fit_tag}     Read-only", width - 236.0, 0.0, 220.0, STATUS_H, color, sans())
         return
@@ -96,7 +134,7 @@ fn paint_status(mut v: ui.View<Msg>, s: State, width: f32, marks: [f32; 4]) {
     if s.docs[n].view_mode == .Hex && !s.docs[n].hex_bytes.is_empty() {
         let shown = s.docs[n].hex_bytes.len()
         let size_note = if s.docs[n].size_bytes > shown { "first ${format_bytes(shown)} of ${format_bytes(s.docs[n].size_bytes)}" } else { format_bytes(shown) }
-        label(mut v, "${status_path(s.root, s.docs[n].path)}     ${size_note}     ${s.note}", 16.0, 0.0, std.f32.max(width - 200.0, 60.0), STATUS_H, color, sans())
+        label(mut v, "${status_path(s.root, s.docs[n].path)}     ${size_note}     ${s.note}", left_x, 0.0, std.f32.max(width - left_x - 200.0, 60.0), STATUS_H, color, sans())
         label_end(mut v, "Hex     Read-only", width - 196.0, 0.0, 180.0, STATUS_H, color, sans())
         return
     }
@@ -104,13 +142,13 @@ fn paint_status(mut v: ui.View<Msg>, s: State, width: f32, marks: [f32; 4]) {
         let delim = csv_delim(s.docs[n])
         let kind = if delim == 9u8 { "TSV Table" } else { "CSV Table" }
         let rows = table_rows(s.docs[n])
-        label(mut v, "${status_path(s.root, s.docs[n].path)}     ${rows} rows     ${s.note}", 16.0, 0.0, std.f32.max(width - 220.0, 60.0), STATUS_H, color, sans())
+        label(mut v, "${status_path(s.root, s.docs[n].path)}     ${rows} rows     ${s.note}", left_x, 0.0, std.f32.max(width - left_x - 220.0, 60.0), STATUS_H, color, sans())
         label_end(mut v, "${kind}     Read-only", width - 216.0, 0.0, 200.0, STATUS_H, color, sans())
         return
     }
     if s.docs[n].view_mode == .Markdown {
         let lines = s.docs[n].lines.len()
-        label(mut v, "${status_path(s.root, s.docs[n].path)}     ${lines} lines     ${s.note}", 16.0, 0.0, std.f32.max(width - 240.0, 60.0), STATUS_H, color, sans())
+        label(mut v, "${status_path(s.root, s.docs[n].path)}     ${lines} lines     ${s.note}", left_x, 0.0, std.f32.max(width - left_x - 240.0, 60.0), STATUS_H, color, sans())
         label_end(mut v, "MD Preview     Ctrl+Shift+M", width - 236.0, 0.0, 220.0, STATUS_H, color, sans())
         return
     }
@@ -121,7 +159,6 @@ fn paint_status(mut v: ui.View<Msg>, s: State, width: f32, marks: [f32; 4]) {
     let sel = if cursors > 0u64 { "${cursors + 1u64} cursors     " }
         else if picked > 0u64 { "${picked} selected     " }
         else { copy_str("") }
-    let git_tag = if s.settings.git_gutter && s.branch.len() > 0u64 { "${s.branch}     " } else { "" }
     let sym = enclosing_sym_near(s.docs[n], l)
     let rel = status_path(s.root, s.docs[n].path)
     let crumb = if sym.len() > 0u64 { "${rel} › ${sym}     " } else if rel.len() > 0u64 { "${rel}     " } else { rel }
@@ -132,7 +169,7 @@ fn paint_status(mut v: ui.View<Msg>, s: State, width: f32, marks: [f32; 4]) {
         let pk = pending_keys(s.vim)
         if pk.len() > 0u64 { "${mode_label(s.vim.mode)}  ${pk}     " } else { "${mode_label(s.vim.mode)}     " }
     } else { copy_str("") }
-    label(mut v, "${vim_tag}${git_tag}${crumb}${s.note}", 16.0, 0.0, std.f32.max(at - 32.0, 60.0), STATUS_H, color, sans())
+    label(mut v, "${vim_tag}${crumb}${s.note}", left_x, 0.0, std.f32.max(at - left_x - 12.0, 60.0), STATUS_H, color, sans())
     label(mut v, place, at, 0.0, wide, STATUS_H, color, sans())
     let names = [indent_name(s.docs[n]), ending_name(s.docs[n]), copy_str(s.docs[n].lang.label())]
     for k in 0..3u64 {

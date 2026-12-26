@@ -21,10 +21,10 @@ Zero Electron, zero LSPs, ~54 MB RAM. Named after Greek *αίμα* (*aíma*, blo
 - **Sidebar**: resizable folder tree, live watch, recent folders, new file/folder, rename, delete to Recycle Bin, copy path.
 - **Editing**: multiple cursors, box selection, code folding, indent guides, join lines, auto-pairs, bracket matching, optional Vim mode (`editor.vim`). The same file can open in several tabs, kept in sync, so Markdown source and preview update each other live. Language, indentation and line ending from the status bar.
 - **Search**: regex, whole word, case and in-selection; find and replace in files, with counts before writing.
-- **Git**: branch in the status bar, diff gutter markers (added / modified / deleted) and hunk navigation.
+- **Git**: clickable branch switcher in the status bar, diff gutter markers (added / modified / deleted) and hunk navigation.
 - **Languages**: 30+, no LSP. Blood, Rust, Go, JS/TS/JSX/TSX, Python, C/C++, Java, C#, Swift, Kotlin, Zig, Dart, PHP, Ruby, Lua, Shell, PowerShell, Batch, SQL, GraphQL, Protobuf, HTML/XML/SVG/Vue/Svelte/Astro, CSS/SCSS/Less, JSON/JSONC, YAML/TOML/INI, Markdown, Diff, Dockerfile, Makefile, CMake, Terraform/HCL.
 - **Terminal**: `` Ctrl+` `` opens your shell in the open folder as a tab, on its own thread. `terminal.shell` picks pwsh, Windows PowerShell, cmd or a command line.
-- **Viewers**: Markdown preview with images from the project (no web fetch, width via `ui.markdownWidth`), CSV/TSV table, images with zoom and optional upscale, hex view.
+- **Viewers**: Markdown preview with images from the project (no web fetch, width via `ui.markdownWidth`), side-by-side tab diff (with inline highlights and hunk jumping), CSV/TSV table, images with zoom and optional upscale, hex view.
 - **Files**: atomic saves, crash recovery, live reload on disk changes, placeholders for binary or oversized files (`files.maxSizeMb`).
 - **Config**: 28 colour schemes, minimap, `.editorconfig`, JSONC settings in `%USERPROFILE%\.hema.json`.
 

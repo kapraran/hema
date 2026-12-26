@@ -83,6 +83,8 @@ const ARMED_QUIT: u64 = 18446744073709551615
     Settings
     /// Vim clipboard registers (`+`, `*`).
     ClipWrite, ClipRead
+    /// List local git branches and switch to `State.open_next`.
+    ListBranches, SwitchBranch
 }
 
 /// What the pointer is over: drives hover highlights and the cursor shape.
@@ -119,6 +121,8 @@ const ARMED_QUIT: u64 = 18446744073709551615
     Unopened(u64)
     /// The indentation, line ending or language in the status bar.
     Status(u64)
+    /// The git branch button in the status bar.
+    Branch
 }
 
 /// The window buttons, which `app/frame` keeps up with.
@@ -218,6 +222,8 @@ pub enum Msg {
     UnopenedAction(u64)
     /// Click on the indentation, line ending or language in the status bar.
     StatusPick(Choice)
+    /// Click on the git branch button in the status bar.
+    BranchPick
     /// In a terminal: pane, row, column, shift held, click count
     TermDown(u64, u64, u64, bool, u32)
     /// row, column
@@ -374,6 +380,10 @@ pub struct State {
     nav_at: u64 = 0
     /// Current Git branch name (from `.git/HEAD`), empty outside a repo.
     branch: str = ""
+    /// Cached branch names while the branch picker is open.
+    branches: Vec<str> = []
+    /// Open tab indices offered by the diff target picker (`Choice.DiffTab`).
+    diff_cands: Vec<u64> = []
     /// Split panes (empty = single-pane mode; 2-3 entries when split).
     panes: Vec<Pane> = []
     pane: u64 = 0

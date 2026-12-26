@@ -206,6 +206,7 @@ fn compute_git_diff(mut d: Doc) {
 /// Alt+F5 / Shift+Alt+F5: jump to the next (or previous) git hunk in the current document.
 fn next_git_hunk(mut s: State, back: bool) {
     let i = s.cur
+    if s.docs[i].view_mode == .Diff { next_diff_hunk(mut s, back); return }
     let marks = s.docs[i].git_marks
     let n = marks.len()
     if n == 0u64 { s.note = copy_str("no git changes"); return }
@@ -237,4 +238,159 @@ fn next_git_hunk(mut s: State, back: bool) {
     }
     push_nav(mut s)
     jump(mut s, target)
+}
+
+// ---- branch listing and switching -------------------------------------------
+
+fn push_unique_branch(mut out: Vec<str>, name: str) {
+    if name.len() == 0u64 { return }
+    for b in out { if b == name { return } }
+    out.push(copy_str(name))
+}
+
+/// Recursively collect loose branch refs under `dir` (e.g. `.git/refs/heads`).
+fn walk_ref_heads(dir: str, prefix: str, depth: u64, mut out: Vec<str>) needs { std.sys.Fs } {
+    if depth > 8u64 { return }
+    try {
+        let entries = std.sys.Fs.list(dir)?
+        for e in entries {
+            let name = copy_str(e.name)
+            if name == "." || name == ".." { continue }
+            let full = "${dir}/${name}"
+            let ref_name = if prefix.len() > 0u64 { "${prefix}/${name}" } else { copy_str(name) }
+            if e.kind is std.sys.FileKind.Dir {
+                walk_ref_heads(full, ref_name, depth + 1u64, mut out)
+            } else {
+                push_unique_branch(mut out, ref_name)
+            }
+        }
+    } catch {
+        std.sys.IoError { .. } => {}
+    }
+}
+
+/// Parse `refs/heads/<name>` lines from `.git/packed-refs` text.
+fn parse_packed_refs(text: str, mut out: Vec<str>) {
+    let n = text.len()
+    let pos: u64 = 0
+    while pos < n {
+        let nl = std.bytes.find_byte(text, pos, n, 10u8)
+        let e = if nl > pos && text.byte(nl - 1u64) == 13u8 { nl - 1u64 } else { nl }
+        let line = text[pos..e]
+        // Lines look like: "<sha> refs/heads/<branch>"
+        let sp = std.bytes.find_byte(line, 0u64, line.len(), 32u8)
+        if sp < line.len() && line.byte(0u64) != '#' && line.byte(0u64) != '^' {
+            let ref_part = line[sp + 1u64..line.len()]
+            if ref_part.starts_with("refs/heads/") && ref_part.len() > 11u64 {
+                push_unique_branch(mut out, copy_str(ref_part[11u64..ref_part.len()]))
+            }
+        }
+        if nl >= n { break }
+        pos = nl + 1u64
+    }
+}
+
+/// Collect local branch names: pure Blood `.git/refs/heads` + `.git/packed-refs` first
+/// (sub-millisecond), falling back to `git for-each-ref` for worktrees or submodules.
+fn list_git_branches(mut out: Vec<str>) needs { std.sys.Fs, std.sys.Process } {
+    out.clear()
+    walk_ref_heads(".git/refs/heads", "", 0u64, mut out)
+    try {
+        let packed = std.sys.Fs.read_text(".git/packed-refs")?
+        parse_packed_refs(packed, mut out)
+    } catch {
+        std.sys.IoError { .. } => {}
+        std.Malformed { .. } => {}
+    }
+    if out.is_empty() {
+        let cmd = std.sys.command("git")
+        std.sys.arg(mut cmd, "for-each-ref")
+        std.sys.arg(mut cmd, "--format=%(refname:short)")
+        std.sys.arg(mut cmd, "refs/heads")
+        std.sys.timeout(mut cmd, 500000000u64)
+        let cmds: Vec<std.sys.Command> = []
+        cmds.push(move cmd)
+        try {
+            let outs = std.sys.run_batch(cmds, 1u64)?
+            if !outs.is_empty() && !outs[0u64].timed_out {
+                if outs[0u64].status is std.sys.Exit.Code { code } && code == 0u8 {
+                    let raw = outs[0u64].stdout
+                    let n = raw.len()
+                    let pos: u64 = 0
+                    while pos < n {
+                        let nl = std.bytes.find_byte(raw, pos, n, 10u8)
+                        let e = if nl > pos && raw.byte(nl - 1u64) == 13u8 { nl - 1u64 } else { nl }
+                        if e > pos { push_unique_branch(mut out, copy_str(raw[pos..e])) }
+                        if nl >= n { break }
+                        pos = nl + 1u64
+                    }
+                }
+            }
+        } catch {
+            std.sys.IoError { .. } => {}
+        }
+    }
+    // Insertion sort (branch lists are small).
+    let i: u64 = 1
+    while i < out.len() {
+        let j = i
+        while j > 0u64 && out[j] < out[j - 1u64] {
+            out.swap(j, j - 1u64)
+            j -= 1u64
+        }
+        i += 1u64
+    }
+}
+
+/// First non-empty line of `s`, capped for the status bar note.
+fn first_note_line(t: str) -> str {
+    let n = t.len()
+    let pos: u64 = 0
+    while pos < n {
+        let nl = std.bytes.find_byte(t, pos, n, 10u8)
+        let e = if nl > pos && t.byte(nl - 1u64) == 13u8 { nl - 1u64 } else { nl }
+        while pos < e && t.byte(pos) == 32u8 { pos += 1u64 }
+        if e > pos {
+            let stop = std.num.min(e, pos + 96u64)
+            return copy_str(t[pos..stop])
+        }
+        if nl >= n { break }
+        pos = nl + 1u64
+    }
+    copy_str("branch switch failed")
+}
+
+/// Run `git checkout <branch>` and refresh the workspace state on success.
+fn switch_git_branch(mut s: State, name: str) needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+    if name.len() == 0u64 || name == s.branch { return }
+    let cmd = std.sys.command("git")
+    std.sys.arg(mut cmd, "checkout")
+    std.sys.arg(mut cmd, name)
+    std.sys.timeout(mut cmd, 5000000000u64)
+    let cmds: Vec<std.sys.Command> = []
+    cmds.push(move cmd)
+    try {
+        let outs = std.sys.run_batch(cmds, 1u64)?
+        if !outs.is_empty() && !outs[0u64].timed_out {
+            if outs[0u64].status is std.sys.Exit.Code { code } && code == 0u8 {
+                s.branch = read_git_branch()
+                s.index.clear()
+                let _ = refresh_tree(mut s)
+                sync_disk(mut s)
+                let k: u64 = 0
+                while k < s.docs.len() {
+                    s.docs[k].git_loaded = false
+                    k += 1u64
+                }
+                s.note = "switched to ${s.branch}"
+                return
+            }
+            let err = if outs[0u64].stderr.len() > 0u64 { outs[0u64].stderr } else { outs[0u64].stdout }
+            s.note = first_note_line(err)
+            return
+        }
+        s.note = copy_str("git checkout timed out")
+    } catch {
+        std.sys.IoError { .. } => s.note = copy_str("git not found")
+    }
 }

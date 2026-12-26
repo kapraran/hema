@@ -405,7 +405,7 @@ fn open_save_as(mut s: State) {
 
 // ---- commands ---------------------------------------------------------------
 
-const ACTION_COUNT: u64 = 75
+const ACTION_COUNT: u64 = 77
 
 /// Entry `i` of the command palette: editor actions, then one per color scheme.
 fn command_name(i: u64) -> str {
@@ -485,7 +485,9 @@ fn command_name(i: u64) -> str {
         71u64 => "View: New Terminal"
         72u64 => "Preferences: Toggle Vim Mode"
         73u64 => "View: Duplicate Tab"
-        _ => "View: Open Markdown Preview in New Tab"
+        74u64 => "View: Open Markdown Preview in New Tab"
+        75u64 => "View: Compare with Tab…"
+        _ => "Git: Switch Branch…"
     }
     copy_str(n)
 }
@@ -586,13 +588,15 @@ fn run_command(mut s: State, k: u64) {
         71u64 => new_term(mut s)
         72u64 => toggle_vim(mut s)
         73u64 => duplicate_tab(mut s, i, s.docs[i].view_mode)
-        _ => {
+        74u64 => {
             if Lang.from_name(s.docs[i].path) == .Markdown || s.docs[i].view_mode == .Markdown {
                 duplicate_tab(mut s, i, .Markdown)
             } else {
                 s.note = copy_str("not a Markdown file")
             }
         }
+        75u64 => open_diff_picker(mut s)
+        _ => s.request = .ListBranches
     }
 }
 

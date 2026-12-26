@@ -30,6 +30,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
     let scroll_speed = s.settings.scroll_speed
     let folders = folder_count(s)
     let marks = status_marks(mut v, s, width)
+    let branch_w = status_branch_w(mut v, s)
     let top = s.docs[n].top
     let left = s.docs[n].left
     let dragging = s.dragging
@@ -282,13 +283,14 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                 })
             }
         }
-        v.col("status", ui.Box { h: .Fixed(STATUS_H), style: chrome }) { mut v => paint_status(mut v, s, width, marks) }
+        v.col("status", ui.Box { h: .Fixed(STATUS_H), style: chrome }) { mut v => paint_status(mut v, s, width, marks, branch_w) }
         v.on_input(|move ev| {
+            let on_branch = branch_w > 0.0 && ev.x >= 6.0 && ev.x < 6.0 + branch_w
             let k: u64 = if ev.x < marks[0u64] || ev.x >= marks[3u64] { NONE } else if ev.x < marks[1u64] { 0u64 } else if ev.x < marks[2u64] { 1u64 } else { 2u64 }
             match ev.kind {
-                .Down { .. } => if k == NONE { .Pass } else { .Send(.StatusPick(if k == 0u64 { .Indent } else if k == 1u64 { .Ending } else { .Lang })) }
+                .Down { .. } => if on_branch { .Send(.BranchPick) } else if k == NONE { .Pass } else { .Send(.StatusPick(if k == 0u64 { .Indent } else if k == 1u64 { .Ending } else { .Lang })) }
                 .Move => {
-                    let z: Zone = if k == NONE { .Nowhere } else { .Status(k) }
+                    let z: Zone = if on_branch { .Branch } else if k == NONE { .Nowhere } else { .Status(k) }
                     if z != zone { .Send(.Over(z)) } else { .Pass }
                 }
                 .Leave => if zone != .Nowhere { .Send(.Over(.Nowhere)) } else { .Pass }

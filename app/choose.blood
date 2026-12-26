@@ -3,8 +3,8 @@ namespace hema
 // What the user picks for one tab from the status bar: its language, indentation and line endings.
 // A pick wins over the file name, `.editorconfig` and the settings, and is kept in the session.
 
-/// What the prompt box offers in `.Choose` mode, in the status bar's order.
-@derive(Copy, Eq) pub enum Choice { Indent, Ending, Lang }
+/// What the prompt box offers in `.Choose` mode.
+@derive(Copy, Eq) pub enum Choice { Indent, Ending, Lang, Branch, DiffTab }
 
 const LANG_COUNT: u64 = 35
 const LANGS: [Lang; 35] = [
@@ -28,11 +28,17 @@ fn indent_choice(k: u64) -> [u64; 2] {
     }
 }
 
-fn choice_count(c: Choice) -> u64 {
-    match c { .Indent => INDENT_COUNT, .Ending => 2u64, .Lang => LANG_COUNT }
+fn choice_count(s: State, c: Choice) -> u64 {
+    match c {
+        .Indent => INDENT_COUNT
+        .Ending => 2u64
+        .Lang => LANG_COUNT
+        .Branch => s.branches.len()
+        .DiffTab => s.diff_cands.len()
+    }
 }
 
-fn choice_label(c: Choice, k: u64) -> str {
+fn choice_label(s: State, c: Choice, k: u64) -> str {
     match c {
         .Lang => copy_str(LANGS[k].label())
         .Ending => copy_str(if k == 0u64 { "LF (Unix)" } else { "CRLF (Windows)" })
@@ -41,6 +47,14 @@ fn choice_label(c: Choice, k: u64) -> str {
             let to = indent_choice(k)
             if to[0u64] == 0u64 { "Tabs: ${to[1u64]}" } else { "Spaces: ${to[0u64]}" }
         }
+        .Branch => if k < s.branches.len() { copy_str(s.branches[k]) } else { copy_str("") }
+        .DiffTab => {
+            if k >= s.diff_cands.len() { return copy_str("") }
+            let idx = s.diff_cands[k]
+            if idx >= s.docs.len() { return copy_str("") }
+            let d = s.docs[idx]
+            if d.path.len() == 0u64 { copy_str("untitled") } else { status_path(s.root, d.path) }
+        }
     }
 }
 
@@ -48,7 +62,7 @@ fn choice_label(c: Choice, k: u64) -> str {
 fn choice_now(s: State) -> u64 {
     let d = s.docs[s.cur]
     let k: u64 = 0
-    while k < choice_count(s.choosing) {
+    while k < choice_count(s, s.choosing) {
         let same = match s.choosing {
             .Lang => LANGS[k] == d.lang
             .Ending => (k == 1u64) == is_crlf(d)
@@ -56,6 +70,8 @@ fn choice_now(s: State) -> u64 {
                 let to = indent_choice(k)
                 k + 1u64 < INDENT_COUNT && to[0u64] == d.unit && (d.unit > 0u64 || to[1u64] == d.tab)
             }
+            .Branch => k < s.branches.len() && s.branches[k] == s.branch
+            .DiffTab => false
         }
         if same { return k }
         k += 1u64
@@ -65,7 +81,10 @@ fn choice_now(s: State) -> u64 {
 
 /// Offer the choices, with the present one highlighted.
 fn open_choice(mut s: State, c: Choice) {
-    if s.docs[s.cur].blank || !can_edit(s.docs[s.cur]) { s.note = copy_str("nothing to set for this view"); return }
+    if c != .Branch && c != .DiffTab && (s.docs[s.cur].blank || !can_edit(s.docs[s.cur])) {
+        s.note = copy_str("nothing to set for this view")
+        return
+    }
     s.choosing = c
     open_palette(mut s, .Choose)
     s.hit = choice_now(s)
@@ -74,10 +93,11 @@ fn open_choice(mut s: State, c: Choice) {
 /// List what the query leaves of the choices: names holding it as typed, then looser matches.
 fn choice_filter(mut s: State) {
     let c = s.choosing
+    let total = choice_count(s, c)
     let passes: u64 = if s.query.len() == 0u64 { 1u64 } else { 2u64 }
     for pass in 0..passes {
-        for k in 0..choice_count(c) {
-            if ranked(choice_label(c, k), s.query, pass) { s.hits.push(k) }
+        for k in 0..total {
+            if ranked(choice_label(s, c, k), s.query, pass) { s.hits.push(k) }
         }
     }
 }
@@ -89,8 +109,12 @@ fn choose(mut s: State, k: u64) {
             set_lang(mut s.docs[i], LANGS[k])
             // Picking what the name says anyway leaves later renames free to change it.
             s.docs[i].lang_set = LANGS[k] != Lang.from_name(s.docs[i].path)
+            s.docs[i].preview = false
         }
-        .Ending => set_ending(mut s, i, if k == 1u64 { .Crlf } else { .Lf })
+        .Ending => {
+            set_ending(mut s, i, if k == 1u64 { .Crlf } else { .Lf })
+            s.docs[i].preview = false
+        }
         .Indent => {
             if k + 1u64 == INDENT_COUNT {
                 s.docs[i].unit_set = false
@@ -99,9 +123,24 @@ fn choose(mut s: State, k: u64) {
                 let to = indent_choice(k)
                 set_unit(mut s.docs[i], to[0u64], if to[1u64] > 0u64 { to[1u64] } else { s.docs[i].tab })
             }
+            s.docs[i].preview = false
+        }
+        .Branch => {
+            if k < s.branches.len() {
+                let target = copy_str(s.branches[k])
+                if target != s.branch {
+                    s.open_next = move target
+                    s.request = .SwitchBranch
+                }
+            }
+        }
+        .DiffTab => {
+            if k < s.diff_cands.len() {
+                let other = s.diff_cands[k]
+                open_diff_tabs(mut s, i, other)
+            }
         }
     }
-    s.docs[i].preview = false
 }
 
 fn set_lang(mut d: Doc, to: Lang) {

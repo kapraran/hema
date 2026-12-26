@@ -6,7 +6,7 @@ namespace hema
 fn cursor_for(z: Zone) -> ui.PointerCursor {
     match z {
         .Code => ui.PointerCursor.Text
-        .Gutter | .Tab(_, _) | .TabClose(_, _) | .More(_) | .Side(_) | .Row | .Title(_) | .Folder | .SideToggle | .Flag(_) | .Hello(_) | .Unopened(_) | .Status(_) => ui.PointerCursor.Pointer
+        .Gutter | .Tab(_, _) | .TabClose(_, _) | .More(_) | .Side(_) | .Row | .Title(_) | .Folder | .SideToggle | .Flag(_) | .Hello(_) | .Unopened(_) | .Status(_) | .Branch => ui.PointerCursor.Pointer
         .SideEdge => ui.PointerCursor.ResizeEW
         .Nowhere | .Map | .Panel | .SideBar => ui.PointerCursor.Default
     }
@@ -356,6 +356,10 @@ pub fn update(mut s: State, move msg: Msg) {
             s.refocus = true
             // A second click puts the list away.
             if s.mode == .Choose && s.choosing == c { close_palette(mut s) } else { open_choice(mut s, c) }
+        }
+        .BranchPick => {
+            s.refocus = true
+            if s.mode == .Choose && s.choosing == .Branch { close_palette(mut s) } else { s.request = .ListBranches }
         }
         .TermDown(p, row, col, shift, clicks) => { focus_pane(mut s, p); term_down(mut s, row, col, shift, clicks) }
         .TermDrag(row, col) => term_drag(mut s, row, col)

@@ -28,6 +28,7 @@ fn name_from(path: str) -> u64 {
 /// The room tab `d` asks for: its name, and what stands on either side of it.
 fn tab_natural(d: Doc) -> f32 {
     let name = if d.term != 0u64 { sans_w(d.title, 0u64, .Text) + TAB_ICON }
+        else if d.view_mode == .Diff { sans_w(d.title, 0u64, .Text) }
         else if d.path.len() == 0u64 { sans_w("untitled", 0u64, .Text) }
         else { sans_w(d.path, name_from(d.path), .Text) }
     // The hair over keeps rounding from clipping the last letter.
@@ -221,7 +222,7 @@ fn side_fit(s: State, want: f32) -> f32 {
     std.f32.round(std.f32.max(std.f32.min(want, std.f32.min(SIDE_MAX, s.w / 2.0)), SIDE_MIN))
 }
 fn side_w(s: State) -> f32 { if s.side { side_fit(s, s.side_wide) } else { 0.0 } }
-fn map_w(s: State) -> f32 { if s.map && pane_count(s) <= 1u64 && s.docs[s.cur].term == 0u64 { MAP_W } else { 0.0 } }
+fn map_w(s: State) -> f32 { if s.map && pane_count(s) <= 1u64 && s.docs[s.cur].term == 0u64 && s.docs[s.cur].view_mode != .Diff { MAP_W } else { 0.0 } }
 fn line_h(s: State) -> f32 { std.f32.round(s.size * s.settings.line_height) }
 
 fn digits(n: u64) -> u64 {

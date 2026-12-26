@@ -562,6 +562,18 @@ fn perform(mut s: State, mut cmds: ui.Cmds<Msg>, host: u64) needs { std.sys.Fs, 
         .ClipRead => {
             if ui.engine.host_clipboard_read(host) is .Some(t) { vim_clip_done(mut s, t) }
         }
+        .ListBranches => {
+            list_git_branches(mut s.branches)
+            if s.branches.is_empty() {
+                s.note = copy_str("no local git branches found")
+            } else {
+                open_choice(mut s, .Branch)
+            }
+        }
+        .SwitchBranch => {
+            let name = copy_str(s.open_next)
+            switch_git_branch(mut s, name)
+        }
         .Copy | .Cut => {
             let t = term_at(s, i)
             if t != NONE { s.terms[t].ops.push(.Copy) }

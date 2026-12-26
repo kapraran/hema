@@ -20,7 +20,23 @@ pub struct Change {
 const JOIN_MAX: u64 = 1048576
 
 /// How a tab is rendered in the main pane.
-@derive(Copy, Eq) pub enum ViewMode { Source, Markdown, Table, Hex, Term }
+@derive(Copy, Eq) pub enum ViewMode { Source, Markdown, Table, Hex, Term, Diff }
+
+const DIFF_EQ: u8 = 0
+const DIFF_ADD: u8 = 1
+const DIFF_DEL: u8 = 2
+const DIFF_CHG: u8 = 3
+
+/// One aligned row in a diff view tab (`a` = left text, `b` = right text).
+@derive(Copy) pub struct DiffRow {
+    kind: u8 = 0
+    la: u64 = 0
+    lb: u64 = 0
+    a0: u64 = 0
+    a1: u64 = 0
+    b0: u64 = 0
+    b1: u64 = 0
+}
 
 pub struct Doc {
     path: str
@@ -116,6 +132,15 @@ pub struct Doc {
     git_loaded: bool = false
     git_head: Vec<u64> = []
     git_marks: Vec<u8> = []
+    /// Read-only diff view payload (`view_mode == .Diff`).
+    diff_left: str = ""
+    diff_right: str = ""
+    diff_name_a: str = ""
+    diff_name_b: str = ""
+    diff_rows: Vec<DiffRow> = []
+    diff_hunks: Vec<u64> = []
+    diff_added: u64 = 0
+    diff_removed: u64 = 0
 }
 
 fn copy_str(a: str) -> str {
@@ -149,7 +174,7 @@ fn blank_doc() -> Doc {
 
 fn is_img_doc(d: Doc) -> bool { d.img_w > 0u32 && d.img_h > 0u32 }
 
-fn is_readonly_doc(d: Doc) -> bool { d.unopened.len() > 0u64 || is_img_doc(d) || d.term != 0u64 }
+fn is_readonly_doc(d: Doc) -> bool { d.unopened.len() > 0u64 || is_img_doc(d) || d.term != 0u64 || d.view_mode == .Diff }
 
 /// Whether the user may change the text now. The viewers show no caret, so an edit there would go
 /// unseen; the file itself can still be saved.

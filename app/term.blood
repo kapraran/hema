@@ -54,7 +54,7 @@ fn term_at(s: State, d: u64) -> u64 {
 }
 
 /// What a tab is called.
-fn tab_name(d: Doc) -> str { if d.term != 0u64 { copy_str(d.title) } else { base_name(d.path) } }
+fn tab_name(d: Doc) -> str { if d.term != 0u64 || d.view_mode == .Diff { copy_str(d.title) } else { base_name(d.path) } }
 
 /// A shell names itself by its path at first; its name says enough.
 fn term_title(raw: str) -> str {
