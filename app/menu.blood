@@ -8,7 +8,9 @@ const MENU_W: f32 = 290.0
 const MENU_ROW: f32 = 28.0
 const MENU_GAP: f32 = 9.0
 const MENU_PAD: f32 = 6.0
-const MENU_TITLES: u64 = 5
+const MENU_TITLES: u64 = 7
+/// The title whose entries carry a tick while they are on.
+const MENU_VIEW: u64 = 6
 
 /// A separator line.
 const SEP: u64 = 9999
@@ -29,6 +31,10 @@ const NONE: u64 = 18446744073709551615
     Closed
     Bar(u64)
     Text
+    /// The same over a file git can know about.
+    TextGit
+    /// A file of the Changes tab.
+    Change
     Term
     TabTitle
     SideFile
@@ -54,11 +60,13 @@ fn title(k: u64) -> str {
         1u64 => "Edit"
         2u64 => "Selection"
         3u64 => "Find"
+        4u64 => "Go"
+        5u64 => "Git"
         _ => "View"
     }
 }
 
-fn title_w(k: u64) -> f32 { if k == 2u64 { 82.0 } else { 50.0 } }
+fn title_w(k: u64) -> f32 { if k == 2u64 { 82.0 } else if k == 4u64 || k == 5u64 { 42.0 } else { 50.0 } }
 
 /// Titles start at `left`, where the tabs do.
 fn title_x(left: f32, k: u64) -> f32 {
@@ -83,12 +91,16 @@ fn menu_items(m: Menu) -> Vec<u64> {
         .Closed => []
         .Bar(k) => match k {
             0u64 => [29u64, 30u64, 61u64, 43u64, SEP, 1u64, 2u64, 21u64, 31u64, SEP, 32u64, 33u64, SEP, 37u64, SEP, 3u64, 35u64, SEP, 7u64]
-            1u64 => [8u64, 9u64, SEP, 10u64, 11u64, 12u64, SEP, 23u64, 24u64, 25u64, 26u64, 44u64]
+            1u64 => [8u64, 9u64, SEP, 10u64, 11u64, 12u64, SEP, 23u64, 24u64, 25u64, 26u64, 44u64, SEP, 47u64, 48u64, 49u64, 50u64]
             2u64 => [13u64, 14u64, 15u64, SEP, 27u64, 45u64, 41u64, 42u64]
-            3u64 => [6u64, 39u64, 40u64, 20u64, 22u64, 46u64, SEP, 4u64, 5u64, 28u64, 51u64, 52u64, 53u64, SEP, 54u64, 55u64, 76u64]
-            _ => [36u64, 71u64, SEP, 0u64, 38u64, 19u64, 58u64, 59u64, 60u64, SEP, 62u64, 63u64, 64u64, 75u64, SEP, 56u64, 57u64, SEP, 47u64, 48u64, 49u64, 50u64, SEP, 16u64, 17u64, 18u64]
+            3u64 => [6u64, 39u64, 40u64, 20u64, SEP, 22u64, 46u64]
+            4u64 => [4u64, 5u64, 28u64, 51u64, SEP, 77u64, 78u64, SEP, 79u64, 80u64, SEP, 52u64, 53u64]
+            5u64 => [101u64, 90u64, 95u64, 96u64, 97u64, SEP, 98u64, 99u64, SEP, 85u64, 100u64, 104u64, 102u64, 103u64, SEP, 54u64, 55u64, SEP, 92u64, 94u64]
+            _ => [36u64, 71u64, SEP, 0u64, 38u64, 19u64, 58u64, 59u64, SEP, 60u64, 84u64, 82u64, 83u64, 72u64, SEP, 62u64, 63u64, 64u64, SEP, 56u64, 57u64, 75u64, SEP, 16u64, 17u64, 18u64]
         }
-        .Text => [10u64, 11u64, 12u64, SEP, 13u64, SEP, 28u64, 23u64, SEP, 32u64, 33u64]
+        .Text => [10u64, 11u64, 12u64, SEP, 51u64, 78u64, 23u64, SEP, 33u64, 32u64]
+        .TextGit => [10u64, 11u64, 12u64, SEP, 51u64, 78u64, 23u64, SEP, 102u64, 104u64, 105u64, SEP, 33u64, 32u64]
+        .Change => [85u64, SIDE_OPEN, SEP, 86u64, 104u64, SEP, 88u64, SEP, 33u64, 32u64]
         .Term => [11u64, 12u64, SEP, 71u64, 3u64]
         .TabTitle => [3u64, 34u64, 35u64, SEP, 73u64, 75u64, SEP, 65u64, 66u64, 67u64, SEP, 33u64, SIDE_COPY_REL, 32u64, 31u64]
         .SideFile => [SIDE_OPEN, SIDE_OPEN_COPY, SEP, SIDE_NEW_FILE, SIDE_NEW_FOLDER, SIDE_RENAME, SIDE_DELETE, SEP, 33u64, SIDE_COPY_REL, 32u64]
@@ -108,12 +120,12 @@ fn menu_items(m: Menu) -> Vec<u64> {
 /// An entry's label and the shortcut shown beside it.
 fn menu_text(id: u64) -> [str; 2] {
     match id {
-        0u64 => ["Toggle Side Bar", "Ctrl+B"]
+        0u64 => ["Side Bar", "Ctrl+B"]
         1u64 => ["New File", "Ctrl+N"]
         2u64 => ["Save", "Ctrl+S"]
         3u64 => ["Close File", "Ctrl+W"]
-        4u64 => ["Goto Anything", "Ctrl+P"]
-        5u64 => ["Goto Line", "Ctrl+G"]
+        4u64 => ["Go to File", "Ctrl+P"]
+        5u64 => ["Go to Line", "Ctrl+G"]
         6u64 => ["Find", "Ctrl+F"]
         7u64 => ["Exit", "Ctrl+Q"]
         8u64 => ["Undo", "Ctrl+Z"]
@@ -127,7 +139,7 @@ fn menu_text(id: u64) -> [str; 2] {
         16u64 => ["Zoom In", "Ctrl++"]
         17u64 => ["Zoom Out", "Ctrl+-"]
         18u64 => ["Reset Zoom", "Ctrl+0"]
-        19u64 => ["Toggle Word Wrap", ""]
+        19u64 => ["Word Wrap", ""]
         20u64 => ["Replace", "Ctrl+H"]
         21u64 => ["Save As…", "Ctrl+Shift+S"]
         22u64 => ["Find in Files", "Ctrl+Shift+F"]
@@ -136,7 +148,7 @@ fn menu_text(id: u64) -> [str; 2] {
         25u64 => ["Move Line Up", "Ctrl+Shift+Up"]
         26u64 => ["Move Line Down", "Ctrl+Shift+Down"]
         27u64 => ["Add Next Occurrence", "Ctrl+D"]
-        28u64 => ["Goto Symbol", "Ctrl+R"]
+        28u64 => ["Go to Symbol", "Ctrl+R"]
         29u64 => ["Open File…", "Ctrl+O"]
         30u64 => ["Open Folder…", "Ctrl+Shift+O"]
         31u64 => ["Reload from Disk", ""]
@@ -146,7 +158,7 @@ fn menu_text(id: u64) -> [str; 2] {
         35u64 => ["Close All Files", ""]
         36u64 => ["Command Palette", "Ctrl+Shift+P"]
         37u64 => ["Settings", ""]
-        38u64 => ["Toggle Minimap", ""]
+        38u64 => ["Minimap", ""]
         39u64 => ["Find Next", "F3"]
         40u64 => ["Find Previous", "Shift+F3"]
         41u64 => ["Add Cursor Above", "Ctrl+Alt+Up"]
@@ -160,27 +172,52 @@ fn menu_text(id: u64) -> [str; 2] {
         49u64 => ["Fold All", ""]
         50u64 => ["Unfold All", ""]
         51u64 => ["Go to Definition", "F12"]
-        52u64 => ["Go Back", "Alt+Left"]
-        53u64 => ["Go Forward", "Alt+Right"]
-        54u64 => ["Next Git Change", "Alt+F5"]
-        55u64 => ["Previous Git Change", "Shift+Alt+F5"]
+        52u64 => ["Back", "Alt+Left"]
+        53u64 => ["Forward", "Alt+Right"]
+        54u64 => ["Next Change", "Alt+F5"]
+        55u64 => ["Previous Change", "Shift+Alt+F5"]
         56u64 => ["Split Right", "Ctrl+\\"]
         57u64 => ["Close Split Pane", "Ctrl+Shift+\\"]
-        58u64 => ["Toggle Line Numbers", ""]
-        59u64 => ["Toggle Indent Guides", ""]
-        60u64 => ["Toggle Git Gutter", ""]
+        58u64 => ["Line Numbers", ""]
+        59u64 => ["Indent Guides", ""]
+        60u64 => ["Change Marks", ""]
         61u64 => ["Open Recent…", "Ctrl+Shift+R"]
-        62u64 => ["Toggle Markdown Preview", "Ctrl+Shift+M"]
-        63u64 => ["Toggle CSV / TSV Table View", ""]
-        64u64 => ["Toggle Hex View", ""]
+        62u64 => ["Markdown Preview", "Ctrl+Shift+M"]
+        63u64 => ["CSV / TSV Table View", ""]
+        64u64 => ["Hex View", ""]
         65u64 => ["Move Tab Left", ""]
         66u64 => ["Move Tab Right", ""]
         67u64 => ["Move Tab to Other Pane", ""]
         71u64 => ["New Terminal", "Ctrl+`"]
+        72u64 => ["Vim Keys", ""]
         73u64 => ["Duplicate Tab", ""]
         74u64 => ["Open Markdown Preview in New Tab", ""]
         75u64 => ["Compare with Tab…", ""]
-        76u64 => ["Switch Branch…", ""]
+        76u64 => ["Git Commands…", "Ctrl+Alt+G"]
+        77u64 => ["Suggest", "Ctrl+Space"]
+        78u64 => ["Describe Name", "Alt+H"]
+        79u64 => ["Next Problem", "F8"]
+        80u64 => ["Previous Problem", "Shift+F8"]
+        82u64 => ["Problems", ""]
+        83u64 => ["Same Word Highlight", ""]
+        84u64 => ["Who Changed This Line", "Alt+B"]
+        85u64 => ["Show Changes in File", ""]
+        86u64 => ["Stage", ""]
+        88u64 => ["Discard Changes…", ""]
+        90u64 => ["Commit…", ""]
+        92u64 => ["Stash Changes…", ""]
+        94u64 => ["Stashes…", ""]
+        95u64 => ["Push", ""]
+        96u64 => ["Pull", ""]
+        97u64 => ["Fetch", ""]
+        98u64 => ["Switch Branch…", ""]
+        99u64 => ["New Branch…", ""]
+        100u64 => ["Compare File with Branch…", ""]
+        101u64 => ["Changes", "Ctrl+Shift+G"]
+        102u64 => ["Line History", "Alt+Shift+H"]
+        103u64 => ["Who Changed This Line", "Alt+G"]
+        104u64 => ["File History", ""]
+        105u64 => ["Revert This Change", ""]
         SIDE_OPEN => ["Open", ""]
         SIDE_OPEN_COPY => ["Open in New Tab", ""]
         SIDE_OPEN_PREVIEW => ["Open Markdown Preview in New Tab", ""]
@@ -191,6 +228,26 @@ fn menu_text(id: u64) -> [str; 2] {
         SIDE_DELETE => ["Delete", ""]
         SIDE_COPY_REL => ["Copy Relative Path", ""]
         _ => ["", ""]
+    }
+}
+
+/// Whether an entry of the View menu is on.
+fn menu_tick(s: State, id: u64) -> bool {
+    match id {
+        0u64 => s.side
+        38u64 => s.map
+        19u64 => s.wrap
+        58u64 => s.settings.line_numbers
+        59u64 => s.settings.indent_guides
+        60u64 => s.settings.git_gutter
+        84u64 => s.settings.git_blame
+        82u64 => s.settings.diagnostics
+        83u64 => s.settings.highlight_word
+        72u64 => s.settings.vim
+        62u64 => s.docs[s.cur].view_mode == .Markdown
+        63u64 => s.docs[s.cur].view_mode == .Table
+        64u64 => s.docs[s.cur].view_mode == .Hex
+        _ => false
     }
 }
 
@@ -230,6 +287,7 @@ fn entry_under(m: Menu, left: f32, top: f32, px: f32, py: f32) -> u64 {
 fn open_menu(mut s: State, m: Menu, x: f32, y: f32) {
     close_palette(mut s)
     s.menu = m
+    s.refocus = true
     s.menu_x = x
     s.menu_y = y
     s.menu_hot = NONE
@@ -238,7 +296,11 @@ fn open_menu(mut s: State, m: Menu, x: f32, y: f32) {
 
 fn open_bar(mut s: State, k: u64) { let x = title_x(block_w(s), k); open_menu(mut s, .Bar(k), x, TAB_H - 2.0) }
 
-fn close_menu(mut s: State) { s.menu = .Closed; s.menu_hot = NONE }
+fn close_menu(mut s: State) {
+    if s.menu != .Closed { s.refocus = true }
+    s.menu = .Closed
+    s.menu_hot = NONE
+}
 
 /// Move the highlight, skipping separators and wrapping around.
 fn step_menu(mut s: State, down: bool) {
@@ -272,7 +334,12 @@ fn pick_entry(mut s: State, k: u64) {
         let f = id - FOLDER_FIRST
         if f < s.recent_folders.len() && !is_open_folder(s, f) { s.open_next = copy_str(s.recent_folders[f]); s.request = .SwitchFolder }
     }
-    else { run_command(mut s, id) }
+    else {
+        // A git command of the sidebar's menu is about the file under it.
+        s.on_target = s.target.len() > 0u64
+        run_command(mut s, id)
+        s.on_target = false
+    }
 }
 
 /// Keys while a menu is open. False lets the key carry on to the editor.

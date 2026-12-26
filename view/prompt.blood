@@ -83,6 +83,17 @@ fn browse_label(s: State) -> str {
     "${verb}${cut}${dir[from..dir.len()]}${slash}"
 }
 
+/// One choice with what it would act on at the end, or the head of a group of them.
+fn paint_pick(mut v: ui.View<Msg>, s: State, id: u64, y: f32, wide: f32) {
+    let th = theme(s.theme)
+    let name = choice_label(s, s.choosing, id)
+    if is_choice_head(s, id) { label(mut v, name, 18.0, y + 2.0, wide - 36.0, PAL_ROW, ink(dimmed(th)), sans()); return }
+    let detail = choice_detail(s, s.choosing, id)
+    let tail = if detail.len() > 0u64 { v.measure_text(detail, sans()) + 16.0 } else { 0.0 }
+    paint_choice(mut v, s, name, y, std.f32.max(wide - 36.0 - tail, 60.0), 0u64)
+    if tail > 0.0 { label_end(mut v, detail, wide - 18.0 - tail, y, tail, PAL_ROW, ink(dimmed(th)), sans()) }
+}
+
 /// What stands in the box while it is empty.
 fn invitation(s: State) -> str {
     match s.mode {
@@ -94,13 +105,12 @@ fn invitation(s: State) -> str {
             .Lang => "Language"
             .Indent => "Indentation"
             .Ending => "Line endings"
-            .Branch => "Switch branch"
+            .Branch => if s.git_branch_for_diff { "Compare with branch" } else { "Switch branch" }
             .DiffTab => "Compare with tab"
-            .Lsp => "LSP actions"
-            .GitHub => "Git actions"
-            .GitHistory => "Commit history"
+            .GitHub => "Git command"
+            .GitHistory => "History"
             .Stash => "Stashes"
-            .StashAction => "Stash action"
+            .StashAction => "Stash"
         }
         .Input => ""
         .Find => "Find"
@@ -126,7 +136,7 @@ fn verdict(s: State) -> str {
         }
     }
     if s.mode == .SearchReplaceWith {
-        return if s.found.is_empty() { copy_str("No matches") } else { "${s.found.len()} hits · Enter reviews" }
+        return if s.found.is_empty() { copy_str("No matches") } else { "${s.found.len()} hits, Enter to review" }
     }
     if s.mode == .ConfirmReplace {
         let files = found_file_count(s)
@@ -202,7 +212,7 @@ fn paint_prompt(mut v: ui.View<Msg>, s: State) {
         let y = PAL_HEAD + k.to_f32() * PAL_ROW
         let at = first + k
         let hit = s.hits[at]
-        if at == s.hit { round_fill(mut v, 6.0, y, wide - 12.0, PAL_ROW, 6.0, ink(picked(th))) }
+        if at == s.hit && !is_choice_head(s, hit) { round_fill(mut v, 6.0, y, wide - 12.0, PAL_ROW, 6.0, ink(picked(th))) }
         match s.mode {
             .Browse => paint_choice(mut v, s, browse_row(s, hit), y, wide - 36.0, 0u64)
             .Recent => {
@@ -210,9 +220,12 @@ fn paint_prompt(mut v: ui.View<Msg>, s: State) {
                 let quiet = if recent_is_folder(s, hit) { lbl.len() } else { dir_len(lbl) }
                 paint_choice(mut v, s, lbl, y, wide - 36.0, quiet)
             }
-            .Choose => paint_choice(mut v, s, choice_label(s, s.choosing, hit), y, wide - 36.0, 0u64)
+            .Choose => paint_pick(mut v, s, hit, y, wide)
             .Command => paint_command(mut v, s, hit, y, wide)
-            .Symbol => paint_choice(mut v, s, s.symbols[hit].label, y, wide - 36.0, 0u64)
+            .Symbol => {
+                let at = symbol_span(s.docs[s.cur].text, s.symbols[hit])
+                paint_choice(mut v, s, s.docs[s.cur].text[at[0u64]..at[1u64]], y, wide - 36.0, 0u64)
+            }
             .Search | .SearchReplaceWith | .ConfirmReplace => paint_choice(mut v, s, s.found[hit].label, y, wide - 36.0, s.found[hit].path.len())
             _ => paint_choice(mut v, s, s.index[hit], y, wide - 36.0, dir_len(s.index[hit]))
         }

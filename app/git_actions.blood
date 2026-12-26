@@ -1,9 +1,34 @@
 namespace hema
 
-// GitLens-style actions: Git Hub (`Ctrl+Shift+G`), Stash browser, File/Line History,
-// Diff vs HEAD/Branch/Commit, undoable Hunk Revert, Commit Peek Card, and two-press safety.
+// Git commands, wherever they are picked: the Changes tab, the Git command list, the Git menu, the
+// command palette and the keys all end up in `git_do`. Each one queues a job for `app/git_worker`.
 
-const GIT_HUB_COUNT: u64 = 16
+/// The commands of the Git list, in its order: this file, all changes, the branch.
+@derive(Copy, Eq) pub enum GitCmd {
+    ShowChanges
+    Stage
+    History
+    Discard
+    StageAll
+    Commit
+    Amend
+    Stash
+    StashNew
+    Stashes
+    Push
+    Pull
+    Fetch
+    Switch
+    NewBranch
+    Compare
+}
+
+const GIT_CMD_COUNT: u64 = 16
+const GIT_CMDS: [GitCmd; 16] = [
+    .ShowChanges, .Stage, .History, .Discard
+    .StageAll, .Commit, .Amend, .Stash, .StashNew, .Stashes
+    .Push, .Pull, .Fetch, .Switch, .NewBranch, .Compare
+]
 const STASH_ACT_COUNT: u64 = 4
 
 /// Queue a background Git job (drains into `git_thread` on the next `main` loop turn).
@@ -16,177 +41,340 @@ fn queue_git_job(mut s: State, move job: GitJob) {
     s.git_jobs.push(move job)
 }
 
+/// Run `verb` on git, saying `busy` until it is done.
+fn queue_action(mut s: State, verb: str, path: str, arg: str, busy: str) {
+    s.git_busy = copy_str(busy)
+    s.git_failed = copy_str("")
+    s.git_fix = .Nothing
+    s.note = copy_str("")
+    queue_git_job(mut s, GitJob { kind: .Action, path: copy_str(path), arg1: copy_str(verb), arg2: copy_str(arg) })
+}
+
+/// A file git can know about: inside the open folder, and with a name.
+fn in_repo(d: Doc) -> bool { !d.blank && d.path.len() > 0u64 && !is_absolute(d.path) && d.term == 0u64 }
+
+/// The file git commands are about: the one a menu was opened on, else the current tab's.
+fn git_path(s: State) -> str {
+    if s.on_target && s.target.len() > 0u64 { return copy_str(s.target) }
+    let d = s.docs[s.cur]
+    if d.vid != 0u64 && d.vid == s.past.vid { return copy_str(s.past.path) }
+    if d.view_mode == .Diff { return copy_str(d.diff_path) }
+    if in_repo(d) { copy_str(d.path) } else { copy_str("") }
+}
+
+/// Give tab `k` its stable name if it has none.
+fn name_doc(mut s: State, k: u64) -> u64 {
+    if s.docs[k].vid == 0u64 {
+        s.git_job_ids += 1u64
+        s.docs[k].vid = s.git_job_ids
+    }
+    s.docs[k].vid
+}
+
 /// Queue async HEAD diff + inline blame loads for the active document when needed.
 fn schedule_doc_git(mut s: State) {
     if s.branch.len() == 0u64 { return }
     let i = s.cur
     if i >= s.docs.len() { return }
-    let d = s.docs[i]
-    if d.blank || is_readonly_doc(d) || d.path.len() == 0u64 || is_absolute(d.path) { return }
+    if !in_repo(s.docs[i]) || is_readonly_doc(s.docs[i]) { return }
+    // The author of a line also comes from the last commit's text, once edits have moved lines.
+    let want_head = (s.settings.git_gutter || s.settings.git_blame) && !s.docs[i].git_loaded
+    let want_blame = s.settings.git_blame && !s.docs[i].blame_loaded
+    if !want_head && !want_blame { return }
     let cap = s.settings.git_max_kb * 1024u64
-    if d.text.len() > cap { return }
-    if d.vid == 0u64 {
-        s.git_job_ids += 1u64
-        s.docs[i].vid = s.git_job_ids
-    }
-    let vid = s.docs[i].vid
+    if s.docs[i].text.len() > cap { return }
+    let vid = name_doc(mut s, i)
     let tid = text_id(s.docs[i])
     let path = copy_str(s.docs[i].path)
-    if s.settings.git_gutter && !s.docs[i].git_loaded {
+    if want_head {
         s.docs[i].git_loaded = true
         s.git_head_gen += 1u64
         let gen = s.git_head_gen
         queue_git_job(mut s, GitJob { gen, doc_vid: vid, text_id: tid, kind: .Head, path: copy_str(path), max_bytes: cap })
     }
-    if s.settings.git_blame && !s.docs[i].blame_loaded {
+    if want_blame {
         s.docs[i].blame_loaded = true
         s.git_blame_gen += 1u64
         let gen = s.git_blame_gen
-        queue_git_job(mut s, GitJob { gen, doc_vid: vid, text_id: tid, kind: .Blame, path: copy_str(path), max_bytes: cap })
+        queue_git_job(mut s, GitJob { gen, doc_vid: vid, text_id: tid, kind: .Blame, path: move path, max_bytes: cap })
     }
 }
 
-/// Open the Git Hub palette (`Ctrl+Shift+G` or clicking the status bar branch chip).
+/// True inside a repository; says so otherwise.
+fn has_repo(mut s: State) -> bool {
+    if s.branch.len() > 0u64 { return true }
+    s.note = copy_str("This folder is not in a Git repository")
+    false
+}
+
+/// Open the list of Git commands (`Ctrl+Alt+G`, or the branch in the status bar).
 fn open_git_hub(mut s: State) {
-    if s.branch.len() == 0u64 {
-        s.note = copy_str("not in a git repository")
-        return
-    }
+    if !has_repo(mut s) { return }
     s.blame_card_open = false
+    ask_git_status(mut s)
     open_choice(mut s, .GitHub)
 }
 
-fn git_hub_label(k: u64) -> str {
-    match k {
-        0u64 => copy_str("Branch: Switch branch…")
-        1u64 => copy_str("Branch: Create branch…")
-        2u64 => copy_str("Changes: Diff current file vs HEAD")
-        3u64 => copy_str("Changes: Diff current file vs branch…")
-        4u64 => copy_str("Changes: Stage current file")
-        5u64 => copy_str("Changes: Unstage current file")
-        6u64 => copy_str("Changes: Stage all changes")
-        7u64 => copy_str("Changes: Discard file changes (2× confirm)")
-        8u64 => copy_str("Commit: Commit staged changes…")
-        9u64 => copy_str("Commit: Amend last commit…")
-        10u64 => copy_str("Sync: Fetch")
-        11u64 => copy_str("Sync: Pull")
-        12u64 => copy_str("Sync: Push")
-        13u64 => copy_str("Stash: Browse stashes…")
-        14u64 => copy_str("Stash: Create stash…")
-        _ => copy_str("Stash: Stash including untracked…")
+/// Whether a command has anything to act on now.
+fn git_can(s: State, c: GitCmd) -> bool {
+    match c {
+        .ShowChanges => { let p = git_path(s); p.len() > 0u64 && (is_loose(s, p) || is_staged(s, p) || !s.git.ready || s.docs[s.cur].dirty) }
+        .Stage => { let p = git_path(s); p.len() > 0u64 && (is_loose(s, p) || is_staged(s, p)) }
+        .Discard => { let p = git_path(s); p.len() > 0u64 && (is_loose(s, p) || is_staged(s, p)) }
+        .History | .Compare => git_path(s).len() > 0u64
+        .StageAll => !s.git.loose.is_empty()
+        .Commit | .Stash | .StashNew => s.git.count > 0u64 || !s.git.ready
+        .Stashes => !s.stashes.is_empty()
+        .Pull => s.git.upstream || !s.git.ready
+        .Amend | .Push | .Fetch | .Switch | .NewBranch => true
     }
 }
 
-fn stash_act_label(k: u64) -> str {
-    match k {
-        0u64 => copy_str("View Diff")
-        1u64 => copy_str("Apply (keep stash)")
-        2u64 => copy_str("Pop (apply & drop)")
-        _ => copy_str("Drop Stash (2× confirm)")
+fn git_cmd_name(s: State, c: GitCmd) -> str {
+    match c {
+        .ShowChanges => copy_str("Show changes")
+        .Stage => copy_str(if is_loose(s, git_path(s)) { "Stage" } else { "Unstage" })
+        .History => copy_str("History")
+        .Discard => copy_str("Discard changes…")
+        .StageAll => copy_str("Stage all")
+        .Commit => copy_str("Commit…")
+        .Amend => copy_str("Change last commit…")
+        .Stash => copy_str("Stash…")
+        .StashNew => copy_str("Stash with new files…")
+        .Stashes => copy_str("Stashes…")
+        .Push => copy_str("Push")
+        .Pull => copy_str("Pull")
+        .Fetch => copy_str("Fetch")
+        .Switch => copy_str("Switch branch…")
+        .NewBranch => copy_str("New branch…")
+        .Compare => copy_str("Compare file with branch…")
     }
 }
 
-/// Open File History (`Ctrl+Shift+H` or palette).
-fn open_file_history(mut s: State) {
-    let i = s.cur
-    if s.branch.len() == 0u64 { s.note = copy_str("not in a git repository"); return }
-    if s.docs[i].blank || s.docs[i].path.len() == 0u64 || is_absolute(s.docs[i].path) {
-        s.note = copy_str("save file inside repo to view history")
+/// What a command would act on, shown at the end of its row.
+fn git_cmd_detail(s: State, c: GitCmd) -> str {
+    match c {
+        .StageAll => "${s.git.loose.len()} changed"
+        .Commit => if s.git.staged.is_empty() { copy_str("") } else { "${s.git.staged.len()} staged" }
+        .Stashes => "${s.stashes.len()}"
+        .Push => if s.git.ahead > 0u64 { "${s.git.ahead} to push" } else { copy_str("") }
+        .Pull => if s.git.behind > 0u64 { "${s.git.behind} to pull" } else { copy_str("") }
+        _ => copy_str("")
+    }
+}
+
+/// Which head of the Git list a command stands under, and that head's words.
+fn git_group(k: u64) -> u64 { if k < 4u64 { 0u64 } else if k < 10u64 { 1u64 } else { 2u64 } }
+fn git_group_name(s: State, g: u64) -> str {
+    if g == 0u64 { base_name(git_path(s)) } else if g == 1u64 { copy_str("All changes") } else { copy_str(s.branch) }
+}
+
+/// Carry out a Git command, asking for what it needs first.
+fn git_do(mut s: State, c: GitCmd) {
+    if !has_repo(mut s) { return }
+    let path = git_path(s)
+    let on_file = c == .ShowChanges || c == .Stage || c == .History || c == .Discard || c == .Compare
+    if on_file && path.len() == 0u64 { s.note = copy_str("Open a file of this folder first"); return }
+    match c {
+        .ShowChanges => show_changes(mut s, path)
+        .Stage => if is_loose(s, path) || !is_staged(s, path) { stage_file(mut s, path) } else { queue_action(mut s, "unstage", path, "", "Unstaging…") }
+        .History => open_history(mut s, path, false)
+        .Discard => ask_discard(mut s, path)
+        .StageAll => if !unsaved_in_way(mut s, "") { queue_action(mut s, "stage_all", "", "", "Staging…") }
+        .Commit => open_commit(mut s)
+        .Amend => open_git_input(mut s, .GitAmend)
+        .Stash => if !unsaved_in_way(mut s, "") { open_git_input(mut s, .GitStash) }
+        .StashNew => if !unsaved_in_way(mut s, "") { open_git_input(mut s, .GitStashU) }
+        .Stashes => if s.stashes.is_empty() { s.note = copy_str("There are no stashes") } else { open_choice(mut s, .Stash) }
+        // Until git says otherwise the branch is taken to be on the server.
+        .Push => queue_action(mut s, if s.git.ready && !s.git.upstream { "publish" } else { "push" }, "", "", "Pushing…")
+        .Pull => queue_action(mut s, "pull", "", "", "Pulling…")
+        .Fetch => queue_action(mut s, "fetch", "", "", "Fetching…")
+        .Switch => { s.git_branch_for_diff = false; s.request = .ListBranches }
+        .NewBranch => open_git_input(mut s, .GitBranch)
+        .Compare => { s.git_branch_for_diff = true; s.request = .ListBranches }
+    }
+}
+
+/// Git reads files from disk, so edits not saved yet would be left out. Names the file and returns
+/// true when `path` (or any file, for an empty one) has some.
+fn unsaved_in_way(mut s: State, path: str) -> bool {
+    for k in 0..s.docs.len() {
+        if s.docs[k].dirty && in_repo(s.docs[k]) && (path.len() == 0u64 || s.docs[k].path == path) {
+            s.note = "Save ${base_name(s.docs[k].path)} first"
+            return true
+        }
+    }
+    false
+}
+
+fn stage_file(mut s: State, path: str) {
+    if !unsaved_in_way(mut s, path) { queue_action(mut s, "stage", path, "", "Staging…") }
+}
+
+/// A new file has nothing to go back to: it goes to the recycle bin, which asks by itself.
+fn ask_discard(mut s: State, path: str) {
+    for f in s.git.loose { if f.path == path && f.kind == '?' { open_input(mut s, .Delete, path); return } }
+    s.git_ask = .Discard
+    s.git_ask_arg = copy_str(path)
+}
+
+/// The red bar's button.
+fn git_answer(mut s: State, yes: bool) {
+    let arg = copy_str(s.git_ask_arg)
+    let ask = s.git_ask
+    disarm_git(mut s)
+    if !yes { return }
+    match ask {
+        .Discard => queue_action(mut s, "discard", arg, "", "Discarding…")
+        .DropStash => queue_action(mut s, "stash_drop", "", arg, "Dropping…")
+        .Nothing => {}
+    }
+}
+
+/// Put away the red bar without doing what it asks about.
+fn disarm_git(mut s: State) {
+    s.git_ask = .Nothing
+    s.git_ask_arg = copy_str("")
+}
+
+/// What the buttons of the status bar are for now.
+@derive(Copy, Eq) pub enum BarKind { Nothing, Ask, Fix, Hunks }
+
+fn bar_kind(s: State) -> BarKind {
+    if s.armed != 0u64 { return .Nothing }
+    if s.git_ask != .Nothing { return .Ask }
+    if s.docs[s.cur].conflict || s.docs[s.cur].gone || (s.settings.vim && s.vim.line_on) { return .Nothing }
+    if s.git_failed.len() > 0u64 { .Fix } else if s.docs[s.cur].view_mode == .Diff && !d_is_equal(s.docs[s.cur]) { .Hunks } else { .Nothing }
+}
+
+fn bar_button(s: State, kind: BarKind, k: u64) -> str {
+    match kind {
+        .Ask => if k == 1u64 { "Keep" } else if s.git_ask == .Discard { "Discard" } else { "Drop" }
+        .Fix => if k == 1u64 || s.git_fix == .Nothing { "Close" } else if s.git_fix == .Pull { "Pull" } else { "Push" }
+        .Hunks => if k == 0u64 { "Previous change" } else { "Next change" }
+        .Nothing => ""
+    }
+}
+
+fn press_bar(mut s: State, k: u64) {
+    match bar_kind(s) {
+        .Ask => git_answer(mut s, k == 0u64)
+        .Fix => {
+            let fix = if k == 0u64 { s.git_fix } else { GitFix.Nothing }
+            clear_failure(mut s)
+            if fix == .Pull { git_do(mut s, .Pull) } else if fix == .Push { git_do(mut s, .Push) }
+        }
+        .Hunks => next_diff_hunk(mut s, k == 0u64)
+        .Nothing => {}
+    }
+}
+
+fn clear_failure(mut s: State) {
+    if s.git_failed.len() == 0u64 { return }
+    s.git_failed = copy_str("")
+    s.git_fix = .Nothing
+}
+
+/// The question on the red bar.
+fn git_question(s: State) -> str {
+    if s.git_ask == .Discard { return "Discard all changes to ${base_name(s.git_ask_arg)}? This cannot be undone." }
+    for st in s.stashes { if st.ref_name == s.git_ask_arg { return "Drop the stash “${stash_name(st)}”? This cannot be undone." } }
+    copy_str("Drop the stash? This cannot be undone.")
+}
+
+/// Show what changed in `path` since the last commit, side by side. An open tab shows its text as
+/// it stands; with the last commit at hand too, there is nothing to wait for.
+fn show_changes(mut s: State, path: str) {
+    if !has_repo(mut s) { return }
+    let k = tab_of_file(s, path)
+    let name = base_name(path)
+    if k != NONE && !s.docs[k].git_head.is_empty() {
+        let left = copy_str(s.docs[k].git_head_text)
+        let right = copy_str(s.docs[k].text)
+        open_diff_as(mut s, "${name} changes", path, "${name}, last commit", left, name, right)
         return
     }
-    s.note = copy_str("loading file history…")
-    queue_git_job(mut s, GitJob { kind: .FileLog, path: copy_str(s.docs[i].path) })
+    s.git_busy = copy_str("Loading…")
+    let vid = if k == NONE { 0u64 } else { name_doc(mut s, k) }
+    queue_git_job(mut s, GitJob { kind: .FileDiff, path: copy_str(path), arg1: copy_str("head"), doc_vid: vid })
+}
+
+/// The text tab of `path`, or `NONE`.
+fn tab_of_file(s: State, path: str) -> u64 {
+    for k in 0..s.docs.len() { if same_text_file(s.docs[k], path) { return k } }
+    NONE
+}
+
+/// The commits of a file: as a list to pick one from, or as a tab to go through them.
+fn open_history(mut s: State, path: str, as_tab: bool) {
+    if !has_repo(mut s) { return }
+    if path.len() == 0u64 { s.note = copy_str("Open a file of this folder first"); return }
+    s.git_busy = copy_str("Loading history…")
+    queue_git_job(mut s, GitJob { kind: .FileLog, path: copy_str(path), arg1: copy_str(if as_tab { "tab" } else { "" }) })
 }
 
 /// Open Line History for the current line/selection (`Alt+Shift+H`).
 fn open_line_history(mut s: State) {
     let i = s.cur
-    if s.branch.len() == 0u64 { s.note = copy_str("not in a git repository"); return }
-    if s.docs[i].blank || s.docs[i].path.len() == 0u64 || is_absolute(s.docs[i].path) {
-        s.note = copy_str("save file inside repo to view line history")
-        return
-    }
+    if !has_repo(mut s) { return }
+    if !in_repo(s.docs[i]) || is_readonly_doc(s.docs[i]) { s.note = copy_str("Open a file of this folder first"); return }
     let a = line_of(s.docs[i], sel_from(s.docs[i])) + 1u64
     let b = line_of(s.docs[i], sel_to(s.docs[i])) + 1u64
-    let la = std.num.min(a, b)
-    let lb = std.num.max(a, b)
-    s.note = "loading history for L${la}…"
-    queue_git_job(mut s, GitJob { kind: .LineLog, path: copy_str(s.docs[i].path), line_a: la, line_b: lb })
+    s.git_busy = copy_str("Loading history…")
+    queue_git_job(mut s, GitJob { kind: .LineLog, path: copy_str(s.docs[i].path), line_a: a, line_b: b })
 }
 
-/// Open Diff vs HEAD for the active file using the instant cached `git_head_text` when available.
-fn diff_cur_vs_head(mut s: State) {
-    let i = s.cur
-    if s.branch.len() == 0u64 { s.note = copy_str("not in a git repository"); return }
-    if s.docs[i].blank || s.docs[i].path.len() == 0u64 {
-        s.note = copy_str("nothing to compare")
-        return
-    }
-    if s.docs[i].git_loaded && s.docs[i].git_head_text.len() > 0u64 {
-        let name_a = "HEAD:${base_name(s.docs[i].path)}"
-        let name_b = base_name(s.docs[i].path)
-        let left_t = copy_str(s.docs[i].git_head_text)
-        let right_t = copy_str(s.docs[i].text)
-        open_diff_texts(mut s, name_a, left_t, name_b, right_t)
-        return
-    }
-    s.note = copy_str("loading diff vs HEAD…")
-    queue_git_job(mut s, GitJob { kind: .BranchDiff, path: copy_str(s.docs[i].path), arg1: copy_str("HEAD") })
+/// The file as commit `c` changed it.
+fn show_commit(mut s: State, path: str, sha: str) {
+    s.git_busy = copy_str("Loading…")
+    queue_git_job(mut s, GitJob { kind: .CommitDiff, path: copy_str(path), arg1: copy_str(sha) })
 }
 
-/// Toggle the floating Commit Peek Card (`Alt+G`).
+/// Toggle the card about the commit that last changed the line (`Alt+G`).
 fn toggle_blame_card(mut s: State) {
-    if s.blame_card_open {
-        s.blame_card_open = false
-        return
-    }
-    if s.branch.len() == 0u64 { s.note = copy_str("not in a git repository"); return }
+    if s.blame_card_open { s.blame_card_open = false; return }
+    if !has_repo(mut s) { return }
     let i = s.cur
     if s.docs[i].blank || is_readonly_doc(s.docs[i]) { return }
     let l = line_of(s.docs[i], s.docs[i].caret)
     match blame_at_line(s.docs[i], l) {
         .Some(c) => {
+            close_cards(mut s)
             s.blame_card_commit = move c
             s.blame_card_open = true
         }
         .None => {
-            s.note = copy_str("blame not loaded yet")
+            s.note = copy_str("Still loading who changed this line")
+            // Asked for by hand, so with the setting off too.
+            let on = s.settings.git_blame
+            s.settings.git_blame = true
             schedule_doc_git(mut s)
+            s.settings.git_blame = on
         }
     }
 }
 
-/// Execute a button click inside the Commit Peek Card (0=Diff, 1=Line History, 2=Copy SHA).
+/// The card's buttons: the commit, the line's history, the hash.
 fn blame_card_action(mut s: State, k: u64) {
     let c = s.blame_card_commit
     s.blame_card_open = false
+    let path = copy_str(s.docs[s.cur].path)
     if k == 0u64 {
-        if c.uncommitted {
-            diff_cur_vs_head(mut s)
-        } else if c.sha.len() > 0u64 {
-            s.note = "loading ${c.short_sha} diff…"
-            queue_git_job(mut s, GitJob { kind: .CommitDiff, path: copy_str(s.docs[s.cur].path), arg1: copy_str(c.sha), arg2: copy_str(c.short_sha) })
-        }
+        if c.uncommitted { show_changes(mut s, path) } else { show_commit(mut s, path, c.sha) }
     } else if k == 1u64 {
         open_line_history(mut s)
-    } else if k == 2u64 && !c.uncommitted && c.sha.len() > 0u64 {
+    } else if k == 2u64 && !c.uncommitted {
         s.vim.clip = copy_str(c.sha)
         s.request = .ClipWrite
-        s.note = "copied ${c.short_sha}"
+        s.note = "Copied ${c.short_sha}"
     }
 }
 
-/// Open the Stash browser list off-thread.
-fn open_stash_browser(mut s: State) {
-    if s.branch.len() == 0u64 { s.note = copy_str("not in a git repository"); return }
-    s.note = copy_str("loading stashes…")
-    queue_git_job(mut s, GitJob { kind: .StashList })
-}
-
-/// Open a simple message prompt for a Git action (`GitCommit`, `GitAmend`, `GitStash`, `GitBranch`).
-fn open_git_input(mut s: State, kind: InputKind, prompt_text: str) {
+/// Ask for a commit message, a stash name or a branch name.
+fn open_git_input(mut s: State, kind: InputKind) {
     s.input_kind = kind
-    s.input_target = copy_str(prompt_text)
+    s.input_target = copy_str("")
     s.query = copy_str("")
     s.seeded = false
     s.mode = .Input
@@ -194,145 +382,56 @@ fn open_git_input(mut s: State, kind: InputKind, prompt_text: str) {
     s.hit = 0u64
 }
 
-/// Run an entry picked from the Git Hub palette.
-fn run_git_hub(mut s: State, k: u64) {
-    let i = s.cur
-    let path = copy_str(s.docs[i].path)
-    let has_repo_file = !s.docs[i].blank && path.len() > 0u64 && !is_absolute(path)
-    match k {
-        0u64 => { s.git_branch_for_diff = false; s.request = .ListBranches }
-        1u64 => open_git_input(mut s, .GitBranch, "New branch name")
-        2u64 => diff_cur_vs_head(mut s)
-        3u64 => {
-            if !has_repo_file { s.note = copy_str("save file inside repo first"); return }
-            s.git_branch_for_diff = true
-            s.request = .ListBranches
-        }
-        4u64 => {
-            if !has_repo_file { s.note = copy_str("no repo file to stage"); return }
-            queue_git_job(mut s, GitJob { kind: .Action, path, arg1: copy_str("stage") })
-        }
-        5u64 => {
-            if !has_repo_file { s.note = copy_str("no repo file to unstage"); return }
-            queue_git_job(mut s, GitJob { kind: .Action, path, arg1: copy_str("unstage") })
-        }
-        6u64 => {
-            s.note = copy_str("staging all…")
-            queue_git_job(mut s, GitJob { kind: .Action, arg1: copy_str("stage_all") })
-        }
-        7u64 => {
-            if !has_repo_file { s.note = copy_str("no repo file to discard"); return }
-            if s.git_armed_kind == "discard" && s.git_armed_arg == path {
-                s.git_armed_kind = copy_str("")
-                s.git_armed_arg = copy_str("")
-                queue_git_job(mut s, GitJob { kind: .Action, path, arg1: copy_str("discard") })
-            } else {
-                s.git_armed_kind = copy_str("discard")
-                s.git_armed_arg = copy_str(path)
-                s.note = copy_str("select discard again to confirm")
-            }
-        }
-        8u64 => open_git_input(mut s, .GitCommit, "Commit message")
-        9u64 => open_git_input(mut s, .GitAmend, "Amend message (empty keeps current)")
-        10u64 => { s.note = copy_str("fetching…"); queue_git_job(mut s, GitJob { kind: .Action, arg1: copy_str("fetch") }) }
-        11u64 => { s.note = copy_str("pulling…"); queue_git_job(mut s, GitJob { kind: .Action, arg1: copy_str("pull") }) }
-        12u64 => { s.note = copy_str("pushing…"); queue_git_job(mut s, GitJob { kind: .Action, arg1: copy_str("push") }) }
-        13u64 => open_stash_browser(mut s)
-        14u64 => open_git_input(mut s, .GitStash, "Stash message (optional)")
-        _ => open_git_input(mut s, .GitStashU, "Stash + untracked message (optional)")
+/// Submit a Git input prompt.
+fn submit_git_input(mut s: State, kind: InputKind, val: str) {
+    let t = copy_str(val.trim())
+    match kind {
+        .GitCommit => commit_now(mut s, t)
+        .GitAmend => queue_action(mut s, "amend", "", t, "Committing…")
+        .GitStash => queue_action(mut s, "stash_push", "", t, "Stashing…")
+        .GitStashU => queue_action(mut s, "stash_push_u", "", t, "Stashing…")
+        .GitBranch => if t.len() == 0u64 { s.note = copy_str("Type a name for the branch") } else { queue_action(mut s, "create_branch", "", t, "Creating…") }
+        _ => {}
     }
 }
 
-/// Submit a Git input prompt (`Commit`, `Amend`, `Stash`, `StashU`, `Branch`).
-fn submit_git_input(mut s: State, kind: InputKind, val: str) {
-    let trimmed = val.trim()
-    match kind {
-        .GitCommit => {
-            if trimmed.len() == 0u64 { s.note = copy_str("commit message cannot be empty"); return }
-            s.note = copy_str("committing…")
-            queue_git_job(mut s, GitJob { kind: .Action, arg1: copy_str("commit"), arg2: copy_str(trimmed) })
-        }
-        .GitAmend => {
-            s.note = copy_str("amending…")
-            queue_git_job(mut s, GitJob { kind: .Action, arg1: copy_str("amend"), arg2: copy_str(trimmed) })
-        }
-        .GitStash => {
-            s.note = copy_str("stashing…")
-            queue_git_job(mut s, GitJob { kind: .Action, arg1: copy_str("stash_push"), arg2: copy_str(trimmed) })
-        }
-        .GitStashU => {
-            s.note = copy_str("stashing (+untracked)…")
-            queue_git_job(mut s, GitJob { kind: .Action, arg1: copy_str("stash_push_u"), arg2: copy_str(trimmed) })
-        }
-        .GitBranch => {
-            if trimmed.len() == 0u64 { s.note = copy_str("branch name cannot be empty"); return }
-            queue_git_job(mut s, GitJob { kind: .Action, arg1: copy_str("create_branch"), arg2: copy_str(trimmed) })
-        }
-        _ => {}
+/// Commit what is staged, or everything when nothing is.
+fn commit_now(mut s: State, message: str) {
+    if message.len() == 0u64 { s.note = copy_str("Type a commit message first"); return }
+    if s.git.ready && s.git.count == 0u64 { s.note = copy_str("There is nothing to commit"); return }
+    if !s.git.staged.is_empty() { queue_action(mut s, "commit", "", message, "Committing…") }
+    else if !unsaved_in_way(mut s, "") { queue_action(mut s, "commit_all", "", message, "Committing…") }
+}
+
+fn stash_act_label(k: u64) -> str {
+    match k {
+        0u64 => copy_str("Show changes")
+        1u64 => copy_str("Apply")
+        2u64 => copy_str("Apply and drop")
+        _ => copy_str("Drop…")
     }
 }
 
 /// Run an action on the currently selected stash (`s.git_stash_ref`).
 fn run_stash_action(mut s: State, k: u64) {
-    let ref_name = copy_str(s.git_stash_ref)
-    if ref_name.len() == 0u64 { return }
+    let name = copy_str(s.git_stash_ref)
+    if name.len() == 0u64 { return }
     match k {
         0u64 => {
-            s.note = "loading ${ref_name}…"
-            queue_git_job(mut s, GitJob { kind: .StashDiff, arg1: ref_name })
+            let shown = copy_str(name)
+            for st in s.stashes { if st.ref_name == name { shown = stash_name(st) } }
+            s.git_busy = copy_str("Loading…")
+            queue_git_job(mut s, GitJob { kind: .StashDiff, arg1: move name, arg2: move shown })
         }
-        1u64 => {
-            s.note = "applying ${ref_name}…"
-            queue_git_job(mut s, GitJob { kind: .Action, arg1: copy_str("stash_apply"), arg2: ref_name })
-        }
-        2u64 => {
-            s.note = "popping ${ref_name}…"
-            queue_git_job(mut s, GitJob { kind: .Action, arg1: copy_str("stash_pop"), arg2: ref_name })
-        }
-        _ => {
-            if s.git_armed_kind == "stash_drop" && s.git_armed_arg == ref_name {
-                s.git_armed_kind = copy_str("")
-                s.git_armed_arg = copy_str("")
-                queue_git_job(mut s, GitJob { kind: .Action, arg1: copy_str("stash_drop"), arg2: ref_name })
-            } else {
-                s.git_armed_kind = copy_str("stash_drop")
-                s.git_armed_arg = ref_name
-                s.note = copy_str("drop stash again to confirm")
-            }
-        }
+        1u64 => queue_action(mut s, "stash_apply", "", name, "Applying…")
+        2u64 => queue_action(mut s, "stash_pop", "", name, "Applying…")
+        _ => { s.git_ask = .DropStash; s.git_ask_arg = move name }
     }
-}
-
-/// Clear any pending two-press destructive Git confirmation.
-fn disarm_git(mut s: State) {
-    s.git_armed_kind = copy_str("")
-    s.git_armed_arg = copy_str("")
 }
 
 /// Toggle `editor.gitBlame` live and schedule blame for the current tab if enabled.
 fn toggle_git_blame(mut s: State) {
     s.settings.git_blame = !s.settings.git_blame
-    if s.settings.git_blame {
-        schedule_doc_git(mut s)
-        s.note = copy_str("inline git blame on")
-    } else {
-        s.blame_card_open = false
-        s.note = copy_str("inline git blame off")
-    }
+    if s.settings.git_blame { schedule_doc_git(mut s) } else { s.blame_card_open = false }
     s.dirty_settings = s.dirty_settings | DIRTY_GIT_BLAME
-}
-
-/// Undoable single-hunk revert to `HEAD` using `d.git_head_text` + `diff.diff_lines`.
-fn revert_cur_file_to_head(mut s: State) {
-    let i = s.cur
-    if !can_edit(s.docs[i]) { return }
-    if s.docs[i].git_head_text.len() == 0u64 {
-        s.note = copy_str("no HEAD version loaded")
-        return
-    }
-    let old_text = copy_str(s.docs[i].git_head_text)
-    swap_text(mut s, i, old_text)
-    compute_git_diff(mut s.docs[i])
-    reveal(mut s)
-    s.note = copy_str("reverted file to HEAD (Ctrl+Z to undo)")
 }

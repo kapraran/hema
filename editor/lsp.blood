@@ -54,6 +54,8 @@ pub struct CompItem {
     detail: str = ""
     kind: CompKind = .Text
     from_lsp: bool = false
+    /// Where it is declared in the current document, `NO_LINE` elsewhere.
+    line: u64 = 18446744073709551615
 }
 
 /// State for the floating autocomplete popup.
@@ -70,6 +72,8 @@ pub struct CompState {
     selected: u64 = 0
     first: u64 = 0
     from_lsp: bool = false
+    /// It opened by itself: Enter is still a line break until an entry is chosen with the arrows.
+    auto: bool = false
     req_id: u64 = 0
 }
 
@@ -77,7 +81,13 @@ pub struct CompState {
 pub struct HoverState {
     open: bool = false
     line: u64 = 0
+    /// Bytes from the start of the line.
     col: u64 = 0
+    /// The name described and where it stands; empty for a problem.
+    word: str = ""
+    at: u64 = 0
+    /// The pointer brought it up, so leaving takes it away again.
+    by_pointer: bool = false
     title: str = ""
     body: str = ""
     req_id: u64 = 0
@@ -91,29 +101,19 @@ pub struct HoverState {
     Failed
 }
 
-/// Single-letter badge shown on the left of each completion row.
-fn comp_kind_tag(k: CompKind) -> str {
+/// What a suggestion is, at the end of its row.
+fn comp_kind_word(k: CompKind) -> str {
     match k {
-        .Text => "t"
-        .Method => "m"
-        .Function => "f"
-        .Field => "p"
-        .Variable => "v"
-        .Class => "c"
-        .Type => "T"
-        .Keyword => "k"
-        .Module => "n"
-        .Snippet => "s"
-    }
-}
-
-/// Short human label for `LspStatus`.
-fn lsp_status_label(st: LspStatus) -> str {
-    match st {
-        .Off => "off"
-        .Starting => "starting…"
-        .Ready => "ready"
-        .Failed => "failed"
+        .Text => "word"
+        .Method => "method"
+        .Function => "function"
+        .Field => "field"
+        .Variable => "variable"
+        .Class => "class"
+        .Type => "type"
+        .Keyword => "keyword"
+        .Module => "module"
+        .Snippet => "snippet"
     }
 }
 
@@ -377,7 +377,7 @@ fn uri_to_path(uri: str) -> str {
 fn jump_diag(mut s: State, back: bool) {
     let i = s.cur
     if s.docs[i].lsp_diags.is_empty() {
-        s.note = copy_str("no diagnostics")
+        s.note = copy_str("There are no problems")
         return
     }
     let cur_line = line_of(s.docs[i], s.docs[i].caret)

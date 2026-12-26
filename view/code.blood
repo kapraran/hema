@@ -220,6 +220,7 @@ fn paint_code_pane(mut v: ui.View<Msg>, s: State, n: u64, top: f32, view_left: u
     let show_guides = s.settings.indent_guides
     let hi_line = s.settings.highlight_line
     let has_git = s.settings.git_gutter && !s.docs[n].git_marks.is_empty()
+    let peek_on = active && s.peek.open
     let has_folds = !s.docs[n].folds.is_empty()
     let has_diags = !s.docs[n].lsp_diags.is_empty()
     let diag_i: u64 = if has_diags && !rows.is_empty() { diag_lower_bound(s.docs[n].lsp_diags, rows[0u64].line) } else { 0u64 }
@@ -277,9 +278,12 @@ fn paint_code_pane(mut v: ui.View<Msg>, s: State, n: u64, top: f32, view_left: u
         if row.start == a {
             if has_git && row.line < s.docs[n].git_marks.len() {
                 let gm = s.docs[n].git_marks[row.line]
-                if gm == GIT_ADDED { fill(mut v, 2.0, y, 2.0, lh, ink(th.string)) }
-                else if gm == GIT_MODIFIED { fill(mut v, 2.0, y, 2.0, lh, ink(th.accent)) }
-                else if gm == GIT_DELETED { fill(mut v, 2.0, y + lh - 2.0, 5.0, 2.0, ink(th.op)) }
+                // The open change is marked heavier.
+                let heavy_mark = peek_on && row.line >= s.peek.hunk.a && row.line < s.peek.hunk.b
+                let mark_w: f32 = if heavy_mark { 5.0 } else { 2.0 }
+                if gm == GIT_ADDED { fill(mut v, 2.0, y, mark_w, lh, ink(th.added)) }
+                else if gm == GIT_MODIFIED { fill(mut v, 2.0, y, mark_w, lh, ink(th.accent)) }
+                else if gm == GIT_DELETED { fill(mut v, 2.0, y + lh - 2.0, 7.0, 2.0, ink(th.removed)) }
             }
             if show_nums {
                 let wide_d = digits(row.line + 1u64).to_f32() * cw
@@ -397,7 +401,7 @@ fn paint_code_pane(mut v: ui.View<Msg>, s: State, n: u64, top: f32, view_left: u
         }
         if active {
             if row.line == caret_line && plain && row.end == shown_end(s.docs[n], row.line) {
-                paint_blame_ghost(mut v, s, n, gut, cw, lh, left, limit, row.line, col, y, s.now_sec)
+                paint_blame_ghost(mut v, s, n, gut, cw, lh, left, limit, row.line, col, y)
             }
             paint_caret(mut v, s, n, gut, cw, a, row, left, y, caret, mono_font)
             for e in s.docs[n].extra { paint_caret(mut v, s, n, gut, cw, a, row, left, y, e.caret, mono_font) }

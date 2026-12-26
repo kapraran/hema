@@ -233,7 +233,7 @@ fn toggle_fold(mut d: Doc, line: u64) -> bool {
 /// Fold all top-level declarations / Markdown headings in `d`.
 fn fold_all(mut d: Doc) {
     d.folds.clear()
-    let syms: Vec<Found> = []
+    let syms: Vec<Symbol> = []
     scan_symbols(d, mut syms)
     for sym in syms {
         let end = sym_end_line(d, sym.line)

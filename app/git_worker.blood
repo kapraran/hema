@@ -1,7 +1,7 @@
 namespace hema
 
 // Single lazy background Git worker: runs every `git` command off the UI thread,
-// coalesces stale HEAD/blame jobs by generation, and wakes the window once per result.
+// coalesces stale jobs by generation, and wakes the window once per result.
 // Zero threads and zero cost until a Git job is actually queued.
 
 @derive(Copy, Eq) pub enum GitJobKind {
@@ -11,8 +11,10 @@ namespace hema
     LineLog
     CommitDiff
     BranchDiff
-    StashList
+    /// One entry of the Changes tab: what is staged, or what is not.
+    FileDiff
     StashDiff
+    Status
     Action
 }
 
@@ -31,6 +33,8 @@ pub struct GitJob {
     ignore_ws: bool = true
     limit: u64 = 100
     timeout_ns: u64 = 3000000000u64
+    /// The status on screen, so that the same one again is dropped off the UI thread.
+    print: u64 = 0
 }
 
 pub struct GitDone {
@@ -50,9 +54,17 @@ pub struct GitDone {
     commits: Vec<CommitInfo> = []
     blame_lines: Vec<u32> = []
     stashes: Vec<StashEntry> = []
+    status: GitStatus = GitStatus {}
+    fix: GitFix = .Nothing
+    /// A history was asked for as a tab.
+    as_tab: bool = false
     refresh_branch: bool = false
     refresh_docs: bool = false
     re_blame: bool = false
+    /// The commit message was used up.
+    committed: bool = false
+    /// The file whose edits were thrown away on purpose.
+    dropped: str = ""
 }
 
 /// Shared mailbox between the window loop and `git_thread`.
@@ -61,6 +73,8 @@ pub struct GitBox {
     done: Vec<GitDone> = []
     head_gen: u64 = 0
     blame_gen: u64 = 0
+    status_gen: u64 = 0
+    past_id: u64 = 0
     busy: bool = false
 }
 
@@ -71,6 +85,9 @@ fn give_git_jobs(mut b: GitBox, mut jobs: Vec<GitJob>) -> bool {
             let j = jobs.remove(0u64)?
             if j.kind == .Head && j.gen > b.head_gen { b.head_gen = j.gen }
             if j.kind == .Blame && j.gen > b.blame_gen { b.blame_gen = j.gen }
+            if j.kind == .Status && j.gen > b.status_gen { b.status_gen = j.gen }
+            // Going down a history quickly, only the last commit is worth reading.
+            if j.kind == .CommitDiff && j.doc_vid != 0u64 && j.id > b.past_id { b.past_id = j.id }
             b.jobs.push(move j)
         } catch {
             std.NotFound { .. } => break
@@ -87,13 +104,15 @@ fn take_git_done(mut b: GitBox, mut out: Vec<GitDone>) -> bool {
     b.busy
 }
 
-/// Pop the next non-stale job, dropping obsolete queued HEAD/blame requests before spawning `git`.
+/// Pop the next non-stale job, dropping obsolete queued requests before spawning `git`.
 fn next_git_job(mut b: GitBox) -> Option<GitJob> {
     while !b.jobs.is_empty() {
         try {
             let j = b.jobs.remove(0u64)?
             if j.kind == .Head && j.gen < b.head_gen { continue }
             if j.kind == .Blame && j.gen < b.blame_gen { continue }
+            if j.kind == .Status && j.gen < b.status_gen { continue }
+            if j.kind == .CommitDiff && j.doc_vid != 0u64 && j.id < b.past_id { continue }
             return .Some(move j)
         } catch {
             std.NotFound { .. } => break
@@ -112,25 +131,87 @@ fn run_git_args(args: Vec<str>, timeout_ns: u64) -> [str; 3] needs { std.sys.Pro
     cmds.push(move cmd)
     try {
         let outs = std.sys.run_batch(cmds, 1u64)?
-        if outs.is_empty() { return [copy_str(""), copy_str(""), copy_str("git failed")] }
-        if outs[0u64].timed_out { return [copy_str(""), copy_str(""), copy_str("git timed out")] }
+        if outs.is_empty() { return [copy_str(""), copy_str(""), copy_str("Git failed")] }
+        if outs[0u64].timed_out { return [copy_str(""), copy_str(""), copy_str("Git took too long")] }
         if outs[0u64].status is std.sys.Exit.Code { code } && code == 0u8 {
             return [copy_str("1"), copy_str(outs[0u64].stdout), copy_str(outs[0u64].stderr)]
         }
         let err = if outs[0u64].stderr.len() > 0u64 { copy_str(outs[0u64].stderr) } else { copy_str(outs[0u64].stdout) }
         [copy_str(""), copy_str(""), move err]
     } catch {
-        std.sys.IoError { .. } => [copy_str(""), copy_str(""), copy_str("git not found")]
+        std.sys.IoError { .. } => [copy_str(""), copy_str(""), copy_str("Git is not installed")]
     }
 }
 
 fn run_git_show_spec(spec: str, timeout_ns: u64) -> [str; 3] needs { std.sys.Process } {
-    let args: Vec<str> = [copy_str("show"), copy_str(spec)]
-    run_git_args(args, timeout_ns)
+    run_git_args(["show", copy_str(spec)], timeout_ns)
+}
+
+/// The contents of `path` on disk, empty when it is gone or not text.
+fn disk_text(path: str) -> str needs { std.sys.Fs } {
+    try { std.sys.Fs.read_text(path)? }
+    catch {
+        std.sys.IoError { .. } => copy_str("")
+        std.Malformed { .. } => copy_str("")
+    }
+}
+
+/// The git command for an action, and what to say when it worked.
+fn action_args(job: GitJob, mut out: GitDone) -> Vec<str> {
+    let verb = job.arg1
+    let arg = job.arg2
+    let name = base_name(job.path)
+    if verb == "stage" { out.note = "Staged ${name}"; return ["add", "--", copy_str(job.path)] }
+    if verb == "unstage" { out.note = "Unstaged ${name}"; return ["reset", "-q", "HEAD", "--", copy_str(job.path)] }
+    if verb == "stage_all" { out.note = copy_str("Staged all changes"); return ["add", "-A"] }
+    if verb == "fetch" { out.note = copy_str("Fetched"); return ["fetch"] }
+    if verb == "push" { out.note = copy_str("Pushed"); return ["push"] }
+    // A new branch has nowhere to go on the server yet.
+    if verb == "publish" { out.note = copy_str("Pushed"); return ["push", "-u", "origin", "HEAD"] }
+    if verb == "stash_drop" { out.note = copy_str("Stash dropped"); return ["stash", "drop", copy_str(arg)] }
+    if verb == "create_branch" { out.note = "Created ${arg}"; out.refresh_branch = true; return ["checkout", "-b", copy_str(arg)] }
+    // The rest change what files hold or what they are compared with.
+    out.re_blame = true
+    if verb == "commit" || verb == "commit_all" { out.committed = true; out.note = copy_str("Committed"); return ["commit", "-m", copy_str(arg)] }
+    if verb == "amend" {
+        out.note = copy_str("Changed the last commit")
+        return if arg.len() > 0u64 { ["commit", "--amend", "-m", copy_str(arg)] } else { ["commit", "--amend", "--no-edit"] }
+    }
+    out.refresh_docs = true
+    if verb == "pull" { out.note = copy_str("Pulled"); out.refresh_branch = true; return ["pull"] }
+    if verb == "switch_branch" { out.note = "Switched to ${arg}"; out.refresh_branch = true; return ["checkout", copy_str(arg), "--"] }
+    if verb == "discard" { out.note = "Discarded changes to ${name}"; out.dropped = copy_str(job.path); return ["checkout", "HEAD", "--", copy_str(job.path)] }
+    if verb == "stash_push" || verb == "stash_push_u" {
+        out.note = copy_str("Stashed")
+        let args: Vec<str> = ["stash", "push"]
+        if verb == "stash_push_u" { args.push("-u") }
+        if arg.len() > 0u64 { args.push("-m"); args.push(copy_str(arg)) }
+        return args
+    }
+    if verb == "stash_apply" { out.note = copy_str("Stash applied"); return ["stash", "apply", copy_str(arg)] }
+    if verb == "stash_pop" { out.note = copy_str("Stash applied and dropped"); return ["stash", "pop", copy_str(arg)] }
+    []
+}
+
+fn run_git_action(job: GitJob, mut out: GitDone) needs { std.sys.Process } {
+    let args = action_args(job, mut out)
+    if args.is_empty() { out.note = copy_str("Git cannot do that"); return }
+    let far = job.arg1 == "push" || job.arg1 == "publish" || job.arg1 == "pull" || job.arg1 == "fetch"
+    if job.arg1 == "commit_all" {
+        let first = run_git_args(["add", "-A"], 20000000000u64)
+        if first[0u64].len() == 0u64 { out.note = git_reason(first[2u64]); return }
+    }
+    let res = run_git_args(args, if far { 60000000000u64 } else { 20000000000u64 })
+    if res[0u64].len() > 0u64 { out.ok = true; return }
+    let err = res[2u64]
+    if far && (err.contains("[rejected]") || err.contains("fetch first")) {
+        out.note = copy_str("Push rejected: pull first")
+        out.fix = .Pull
+    } else { out.note = git_reason(err) }
 }
 
 /// Execute one `GitJob` on the worker thread.
-fn run_git_job(job: GitJob) -> GitDone needs { std.sys.Process } {
+fn run_git_job(job: GitJob) -> GitDone needs { std.sys.Process, std.sys.Fs } {
     let out = GitDone {
         id: job.id
         gen: job.gen
@@ -138,199 +219,98 @@ fn run_git_job(job: GitJob) -> GitDone needs { std.sys.Process } {
         text_id: job.text_id
         kind: job.kind
         path: copy_str(job.path)
+        as_tab: job.arg1 == "tab"
     }
+    let wait = if job.timeout_ns > 0u64 { job.timeout_ns } else { 3000000000u64 }
+    let name = base_name(job.path)
     match job.kind {
         .Head => {
-            let t_ns = if job.timeout_ns > 0u64 { job.timeout_ns } else { 1500000000u64 }
-            let res = run_git_show_spec("HEAD:${job.path}", t_ns)
+            let res = run_git_show_spec("HEAD:${job.path}", wait)
             if res[0u64].len() > 0u64 {
                 out.ok = true
                 out.text = copy_str(res[1u64])
             }
         }
         .Blame => {
-            let args: Vec<str> = [copy_str("blame"), copy_str("--porcelain")]
-            if job.ignore_ws { args.push(copy_str("-w")) }
-            args.push(copy_str("--"))
+            let args: Vec<str> = ["blame", "--porcelain"]
+            if job.ignore_ws { args.push("-w") }
+            args.push("--")
             args.push(copy_str(job.path))
-            let t_ns = if job.timeout_ns > 0u64 { job.timeout_ns } else { 2500000000u64 }
-            let res = run_git_args(args, t_ns)
+            let res = run_git_args(args, wait)
             if res[0u64].len() > 0u64 {
                 out.ok = true
                 parse_blame_porcelain(res[1u64], 50000u64, mut out.commits, mut out.blame_lines)
             }
         }
-        .FileLog => {
-            let lim = if job.limit > 0u64 { job.limit } else { 100u64 }
-            let args: Vec<str> = [copy_str("log"), copy_str("-n"), "${lim}", copy_str("--follow"), copy_str("--format=%H%x09%h%x09%an%x09%at%x09%s"), copy_str("--"), copy_str(job.path)]
-            let t_ns = if job.timeout_ns > 0u64 { job.timeout_ns } else { 3000000000u64 }
-            let res = run_git_args(args, t_ns)
+        .FileLog | .LineLog => {
+            let lines = job.kind == .LineLog
+            let lim = if lines { std.num.min(job.limit, 200u64) } else { job.limit }
+            let args: Vec<str> = ["log", "-n", "${lim}", "--format=%H%x09%h%x09%an%x09%at%x09%s"]
+            if lines { args.push("-s"); args.push("-L"); args.push("${job.line_a},${job.line_b}:${job.path}") }
+            else { args.push("--follow"); args.push("--"); args.push(copy_str(job.path)) }
+            let res = run_git_args(args, wait)
             if res[0u64].len() > 0u64 {
                 out.ok = true
                 parse_git_log(res[1u64], mut out.commits)
             } else {
-                out.note = first_note_line(res[2u64])
-            }
-        }
-        .LineLog => {
-            let lim = if job.limit > 0u64 { std.num.min(job.limit, 200u64) } else { 50u64 }
-            let range = "${job.line_a},${job.line_b}:${job.path}"
-            let args: Vec<str> = [copy_str("log"), copy_str("-n"), "${lim}", copy_str("-s"), copy_str("--format=%H%x09%h%x09%an%x09%at%x09%s"), copy_str("-L"), move range]
-            let t_ns = if job.timeout_ns > 0u64 { job.timeout_ns } else { 4000000000u64 }
-            let res = run_git_args(args, t_ns)
-            if res[0u64].len() > 0u64 {
-                out.ok = true
-                parse_git_log(res[1u64], mut out.commits)
-            } else {
-                out.note = first_note_line(res[2u64])
+                out.note = git_reason(res[2u64])
             }
         }
         .CommitDiff => {
-            // arg1 = commit sha, arg2 = short sha (or "HEAD" for parent comparison).
-            let sha = job.arg1
-            let short_s = if job.arg2.len() > 0u64 { copy_str(job.arg2) } else { copy_str(sha[0u64..std.num.min(7u64, sha.len())]) }
-            let left_res = run_git_show_spec("${sha}~1:${job.path}", 2500000000u64)
-            let right_res = run_git_show_spec("${sha}:${job.path}", 2500000000u64)
-            if right_res[0u64].len() > 0u64 {
-                out.ok = true
-                out.left_text = if left_res[0u64].len() > 0u64 { copy_str(left_res[1u64]) } else { copy_str("") }
-                out.right_text = copy_str(right_res[1u64])
-                out.name_a = "${short_s}~1:${base_name(job.path)}"
-                out.name_b = "${short_s}:${base_name(job.path)}"
-            } else {
-                out.note = first_note_line(right_res[2u64])
-            }
+            // arg1 = commit hash. The first commit of a file has nothing before it, and the one
+            // that deleted it nothing after.
+            let both = run_git_all([["show", "${job.arg1}~1:${job.path}"], ["show", "${job.arg1}:${job.path}"]])
+            out.left_text = copy_str(both[0u64])
+            out.right_text = copy_str(both[1u64])
+            out.ok = out.left_text.len() + out.right_text.len() > 0u64
+            out.name_a = copy_str("Before")
+            out.name_b = copy_str("After")
+            if !out.ok { out.note = "${name} is not in that commit" }
         }
         .BranchDiff => {
-            // arg1 = branch/ref name, arg2 = working copy text passed on caller side or fetched via HEAD.
-            let res = run_git_show_spec("${job.arg1}:${job.path}", 2500000000u64)
+            // arg1 = branch name. The other side is the open tab (`doc_vid`).
+            let res = run_git_show_spec("${job.arg1}:${job.path}", wait)
             if res[0u64].len() > 0u64 {
                 out.ok = true
                 out.left_text = copy_str(res[1u64])
-                out.name_a = "${job.arg1}:${base_name(job.path)}"
-                out.name_b = base_name(job.path)
+                out.name_a = "${name} on ${job.arg1}"
+                out.name_b = move name
             } else {
-                out.note = first_note_line(res[2u64])
+                out.note = "${name} is not on ${job.arg1}"
             }
         }
-        .StashList => {
-            let args: Vec<str> = [copy_str("stash"), copy_str("list"), copy_str("--format=%gd%x09%cr%x09%gs")]
-            let res = run_git_args(args, 2500000000u64)
-            if res[0u64].len() > 0u64 {
-                out.ok = true
-                parse_stash_list(res[1u64], mut out.stashes)
-            } else {
-                out.note = first_note_line(res[2u64])
-            }
+        .FileDiff => {
+            // arg1 = `staged` compares the last commit with what is staged, `loose` that with the
+            // file as it is, and `head` the last commit with the file. arg2 says it is staged too.
+            let old = if job.arg1 == "loose" { ":${job.path}" } else { "HEAD:${job.path}" }
+            let sets: Vec<Vec<str>> = [["show", move old]]
+            if job.arg1 == "staged" { sets.push(["show", ":${job.path}"]) }
+            let both = run_git_all(sets)
+            out.left_text = copy_str(both[0u64])
+            out.right_text = if job.arg1 == "staged" { copy_str(both[1u64]) } else { disk_text(job.path) }
+            out.name_a = if job.arg1 == "loose" && job.arg2 == "1" { "${name}, staged" } else { "${name}, last commit" }
+            out.name_b = if job.arg1 == "staged" { "${name}, staged" } else { move name }
+            out.ok = true
         }
+        .Status => git_status_job(job.print, mut out)
         .StashDiff => {
             // arg1 = stash ref (e.g. "stash@{0}")
-            let args: Vec<str> = [copy_str("stash"), copy_str("show"), copy_str("-p"), copy_str(job.arg1)]
-            let res = run_git_args(args, 3000000000u64)
+            let res = run_git_args(["stash", "show", "-p", copy_str(job.arg1)], wait)
             if res[0u64].len() > 0u64 {
                 out.ok = true
                 out.text = copy_str(res[1u64])
-                out.name_a = copy_str(job.arg1)
+                out.name_a = copy_str(job.arg2)
             } else {
-                out.note = first_note_line(res[2u64])
+                out.note = git_reason(res[2u64])
             }
         }
-        .Action => {
-            // arg1 = verb, arg2 = argument/message
-            let verb = job.arg1
-            let args: Vec<str> = []
-            let timeout_ns: u64 = 5000000000u64
-            let ok_note = ""
-            if verb == "stage" {
-                args.push(copy_str("add")); args.push(copy_str("--")); args.push(copy_str(job.path))
-                ok_note = "staged ${base_name(job.path)}"
-            } else if verb == "unstage" {
-                args.push(copy_str("reset")); args.push(copy_str("HEAD")); args.push(copy_str("--")); args.push(copy_str(job.path))
-                ok_note = "unstaged ${base_name(job.path)}"
-            } else if verb == "stage_all" {
-                args.push(copy_str("add")); args.push(copy_str("-A"))
-                ok_note = copy_str("staged all changes")
-            } else if verb == "commit" {
-                args.push(copy_str("commit")); args.push(copy_str("-m")); args.push(copy_str(job.arg2))
-                ok_note = copy_str("committed")
-                out.refresh_docs = true
-                out.re_blame = true
-            } else if verb == "amend" {
-                if job.arg2.len() > 0u64 {
-                    args.push(copy_str("commit")); args.push(copy_str("--amend")); args.push(copy_str("-m")); args.push(copy_str(job.arg2))
-                } else {
-                    args.push(copy_str("commit")); args.push(copy_str("--amend")); args.push(copy_str("--no-edit"))
-                }
-                ok_note = copy_str("amended commit")
-                out.refresh_docs = true
-                out.re_blame = true
-            } else if verb == "fetch" {
-                args.push(copy_str("fetch"))
-                timeout_ns = 15000000000u64
-                ok_note = copy_str("fetched")
-            } else if verb == "pull" {
-                args.push(copy_str("pull"))
-                timeout_ns = 15000000000u64
-                ok_note = copy_str("pulled")
-                out.refresh_branch = true
-                out.refresh_docs = true
-                out.re_blame = true
-            } else if verb == "push" {
-                args.push(copy_str("push"))
-                timeout_ns = 15000000000u64
-                ok_note = copy_str("pushed")
-            } else if verb == "discard" {
-                args.push(copy_str("checkout")); args.push(copy_str("--")); args.push(copy_str(job.path))
-                ok_note = "discarded ${base_name(job.path)}"
-                out.refresh_docs = true
-                out.re_blame = true
-            } else if verb == "create_branch" {
-                args.push(copy_str("checkout")); args.push(copy_str("-b")); args.push(copy_str(job.arg2))
-                ok_note = "created ${job.arg2}"
-                out.refresh_branch = true
-            } else if verb == "stash_push" {
-                args.push(copy_str("stash")); args.push(copy_str("push"))
-                if job.arg2.len() > 0u64 { args.push(copy_str("-m")); args.push(copy_str(job.arg2)) }
-                ok_note = copy_str("stashed changes")
-                out.refresh_docs = true
-                out.re_blame = true
-            } else if verb == "stash_push_u" {
-                args.push(copy_str("stash")); args.push(copy_str("push")); args.push(copy_str("-u"))
-                if job.arg2.len() > 0u64 { args.push(copy_str("-m")); args.push(copy_str(job.arg2)) }
-                ok_note = copy_str("stashed changes (+untracked)")
-                out.refresh_docs = true
-                out.re_blame = true
-            } else if verb == "stash_apply" {
-                args.push(copy_str("stash")); args.push(copy_str("apply")); args.push(copy_str(job.arg2))
-                ok_note = "applied ${job.arg2}"
-                out.refresh_docs = true
-                out.re_blame = true
-            } else if verb == "stash_pop" {
-                args.push(copy_str("stash")); args.push(copy_str("pop")); args.push(copy_str(job.arg2))
-                ok_note = "popped ${job.arg2}"
-                out.refresh_docs = true
-                out.re_blame = true
-            } else if verb == "stash_drop" {
-                args.push(copy_str("stash")); args.push(copy_str("drop")); args.push(copy_str(job.arg2))
-                ok_note = "dropped ${job.arg2}"
-            } else {
-                out.note = copy_str("unknown git action")
-                return out
-            }
-            let res = run_git_args(args, timeout_ns)
-            if res[0u64].len() > 0u64 {
-                out.ok = true
-                out.note = ok_note
-            } else {
-                out.note = first_note_line(res[2u64])
-            }
-        }
+        .Action => run_git_action(job, mut out)
     }
     out
 }
 
 /// Worker thread body: drains `GitBox` one job at a time and exits cleanly when idle.
-fn git_thread(move share: std.sync.Shared<std.sync.Mutex<GitBox>>, host: u64) needs { std.sys.Process, Con } {
+fn git_thread(move share: std.sync.Shared<std.sync.Mutex<GitBox>>, host: u64) needs { std.sys.Process, std.sys.Fs, Con } {
     loop {
         match std.sync.Shared.with_mutex(share, |mut b| next_git_job(mut b)) {
             .None => break
@@ -355,12 +335,53 @@ fn doc_by_vid(s: State, vid: u64) -> u64 {
     NONE
 }
 
+/// A git command changed files or the commit they are compared with.
+fn after_action(mut s: State, r: GitDone) needs { std.sys.Fs, std.sys.Env } {
+    if r.refresh_branch {
+        s.branch = read_git_branch()
+        s.index.clear()
+        let _ = refresh_tree(mut s)
+    }
+    if r.dropped.len() > 0u64 {
+        // The user agreed to lose the edits, so the tab follows the file. Undo still has them.
+        for k in 0..s.docs.len() { if s.docs[k].path == r.dropped { s.docs[k].dirty = false; s.docs[k].conflict = false } }
+    }
+    if r.refresh_docs { sync_disk(mut s) }
+    if r.re_blame {
+        for k in 0..s.docs.len() {
+            s.docs[k].git_loaded = false
+            s.docs[k].blame_loaded = false
+        }
+    }
+}
+
 /// Apply completed background Git results to `State`. Returns true if a redraw is needed.
 fn apply_git_done(mut s: State, done: Vec<GitDone>) -> bool needs { std.sys.Fs, std.sys.Env } {
     let any = false
     for r in done {
+        if r.kind == .Status {
+            // Asked for before something that made it stale.
+            if r.gen != s.git_status_gen { continue }
+            s.git_status_wait = false
+            if s.git_status_again { s.git_status_again = false; ask_git_status(mut s) }
+            // The same answer again changes nothing on screen.
+            if !r.ok || r.status.print == s.git.print { continue }
+            // A commit made elsewhere: what the open files are compared with has changed.
+            if s.git.ready && r.status.tip != s.git.tip {
+                for k in 0..s.docs.len() { s.docs[k].git_loaded = false; s.docs[k].blame_loaded = false }
+            }
+            s.git = move r.status
+            s.stashes = move r.stashes
+            lay_changes(mut s)
+            relay_git_list(mut s)
+            any = true
+            continue
+        }
         any = true
+        // A job that said "loading" is over.
+        if r.kind != .Head && r.kind != .Blame { s.git_busy = copy_str("") }
         match r.kind {
+            .Status => {}
             .Head => {
                 let idx = doc_by_vid(s, r.doc_vid)
                 if idx == NONE { continue }
@@ -369,8 +390,10 @@ fn apply_git_done(mut s: State, done: Vec<GitDone>) -> bool needs { std.sys.Fs, 
                     set_git_head_text(mut s.docs[idx], r.text, cap)
                 } else {
                     s.docs[idx].git_loaded = true
+                    s.docs[idx].git_head_text = copy_str("")
                     s.docs[idx].git_head.clear()
                     s.docs[idx].git_marks.clear()
+                    s.docs[idx].git_hunks.clear()
                 }
             }
             .Blame => {
@@ -384,39 +407,36 @@ fn apply_git_done(mut s: State, done: Vec<GitDone>) -> bool needs { std.sys.Fs, 
                 }
             }
             .FileLog | .LineLog => {
-                if !r.ok {
-                    s.note = if r.note.len() > 0u64 { copy_str(r.note) } else { copy_str("no git history") }
-                } else if r.commits.is_empty() {
-                    s.note = copy_str("no commits for this target")
-                } else {
+                if !r.ok { s.note = copy_str(r.note) }
+                else if r.commits.is_empty() { s.note = copy_str("No commits yet") }
+                else if r.as_tab { open_past(mut s, r.path, move r.commits) }
+                else {
                     s.git_log = move r.commits
                     s.git_log_path = copy_str(r.path)
                     open_choice(mut s, .GitHistory)
                 }
             }
             .CommitDiff => {
-                if r.ok {
-                    open_diff_texts(mut s, r.name_a, r.left_text, r.name_b, r.right_text)
-                } else {
-                    s.note = if r.note.len() > 0u64 { copy_str(r.note) } else { copy_str("could not load commit diff") }
-                }
+                if r.doc_vid != 0u64 {
+                    // For the history tab, unless it went on to another commit or was closed.
+                    let idx = doc_by_vid(s, r.doc_vid)
+                    if idx == NONE || r.id != s.past.want { continue }
+                    fill_diff(mut s.docs[idx], r.name_a, r.left_text, r.name_b, r.right_text)
+                    show_first_hunk(mut s, idx)
+                    if !r.ok { s.note = copy_str(r.note) }
+                } else if r.ok {
+                    open_diff_as(mut s, "${base_name(r.path)} changes", r.path, r.name_a, r.left_text, r.name_b, r.right_text)
+                } else { s.note = copy_str(r.note) }
             }
-            .BranchDiff => {
-                if r.ok {
-                    let cur_txt = copy_str(s.docs[s.cur].text)
-                    open_diff_texts(mut s, r.name_a, r.left_text, r.name_b, cur_txt)
-                } else {
-                    s.note = if r.note.len() > 0u64 { copy_str(r.note) } else { copy_str("file not found on branch") }
-                }
-            }
-            .StashList => {
-                if !r.ok {
-                    s.note = if r.note.len() > 0u64 { copy_str(r.note) } else { copy_str("could not list stashes") }
-                } else if r.stashes.is_empty() {
-                    s.note = copy_str("no stashes")
-                } else {
-                    s.stashes = move r.stashes
-                    open_choice(mut s, .Stash)
+            .BranchDiff | .FileDiff => {
+                if !r.ok { s.note = copy_str(r.note); continue }
+                let title = "${base_name(r.path)} changes"
+                // An open tab stands for its file, unsaved edits and all.
+                let idx = doc_by_vid(s, r.doc_vid)
+                if idx == NONE { open_diff_as(mut s, title, r.path, r.name_a, r.left_text, r.name_b, r.right_text) }
+                else {
+                    let right = copy_str(s.docs[idx].text)
+                    open_diff_as(mut s, title, r.path, r.name_a, r.left_text, r.name_b, right)
                 }
             }
             .StashDiff => {
@@ -426,31 +446,23 @@ fn apply_git_done(mut s: State, done: Vec<GitDone>) -> bool needs { std.sys.Fs, 
                     d.title = copy_str(r.name_a)
                     s.docs.push(move d)
                     s.cur = s.docs.len() - 1u64
-                    s.note = "showing ${r.name_a}"
-                } else {
-                    s.note = if r.note.len() > 0u64 { copy_str(r.note) } else { copy_str("empty stash") }
-                }
+                } else { s.note = copy_str(r.note) }
             }
             .Action => {
-                s.note = copy_str(r.note)
+                s.note = copy_str("")
                 if r.ok {
-                    if r.refresh_branch {
-                        s.branch = read_git_branch()
-                        s.index.clear()
-                        let _ = refresh_tree(mut s)
-                    }
-                    if r.refresh_docs {
-                        sync_disk(mut s)
-                    }
-                    if r.re_blame {
-                        let k: u64 = 0
-                        while k < s.docs.len() {
-                            s.docs[k].git_loaded = false
-                            s.docs[k].blame_loaded = false
-                            k += 1u64
-                        }
-                    }
+                    s.git_failed = copy_str("")
+                    s.git_fix = .Nothing
+                    if r.committed { s.commit_text = copy_str(""); s.commit_on = false }
+                    after_action(mut s, r)
+                    s.note = copy_str(r.note)
+                } else {
+                    s.git_failed = copy_str(r.note)
+                    s.git_fix = r.fix
                 }
+                // The index stamp would find this too, a little later.
+                s.git_status_wait = false
+                ask_git_status(mut s)
             }
         }
     }

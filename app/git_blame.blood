@@ -32,33 +32,46 @@ fn unix_now_sec() -> i64 needs { Win32 } {
     (ticks / 10000000u64).to_i64() - 11644473600i64
 }
 
-/// Human-friendly relative age string (`just now`, `5m ago`, `3h ago`, `2d ago`, `4mo ago`, `1y ago`).
+/// How long ago in words: `just now`, `1 hour ago`, `3 days ago`.
 fn format_relative_age(commit_time: i64, now_sec: i64) -> str {
     if commit_time <= 0i64 { return copy_str("") }
     let delta = if now_sec > commit_time { now_sec - commit_time } else { 0i64 }
     if delta < 60i64 { return copy_str("just now") }
     let mins = delta / 60i64
-    if mins < 60i64 { return "${mins}m ago" }
+    if mins < 60i64 { return ages(mins, "minute") }
     let hours = mins / 60i64
-    if hours < 24i64 { return "${hours}h ago" }
+    if hours < 24i64 { return ages(hours, "hour") }
     let days = hours / 24i64
-    if days < 30i64 { return "${days}d ago" }
+    if days < 30i64 { return ages(days, "day") }
     let months = days / 30i64
-    if months < 12i64 { return "${months}mo ago" }
-    let years = days / 365i64
-    "${std.num.max(years, 1i64)}y ago"
+    if months < 12i64 { return ages(months, "month") }
+    ages(std.num.max(days / 365i64, 1i64), "year")
+}
+
+fn ages(n: i64, what: str) -> str { if n == 1i64 { "1 ${what} ago" } else { "${n} ${what}s ago" } }
+
+/// The author's name, or "You" for `me`.
+fn author_of(c: CommitInfo, me: str) -> str {
+    if me.len() > 0u64 && c.author == me { copy_str("You") } else { copy_str(c.author) }
+}
+
+/// Who committed `c` and when.
+fn commit_byline(c: CommitInfo, me: str, now_sec: i64) -> str {
+    let age = format_relative_age(c.author_time, now_sec)
+    if age.len() > 0u64 { "${author_of(c, me)}, ${age}" } else { author_of(c, me) }
 }
 
 /// Format inline blame ghost text for a single line.
-fn format_blame_ghost(info: CommitInfo, now_sec: i64, max_subj: u64) -> str {
-    if info.uncommitted { return copy_str("Not Committed Yet") }
+fn format_blame_ghost(info: CommitInfo, me: str, now_sec: i64, max_subj: u64) -> str {
+    if info.uncommitted { return copy_str("Not committed yet") }
     let age = format_relative_age(info.author_time, now_sec)
-    let who = if info.author.len() > 20u64 {
+    let name = author_of(info, me)
+    let who = if name.len() > 20u64 {
         let end = 20u64
-        while end > 0u64 && is_cont(info.author.byte(end)) { end -= 1u64 }
-        info.author[0u64..end]
+        while end > 0u64 && is_cont(name.byte(end)) { end -= 1u64 }
+        copy_str(name[0u64..end])
     } else {
-        info.author
+        name
     }
     let cap = if max_subj == 0u64 { 64u64 } else { max_subj }
     let subj = if info.summary.len() > cap {
@@ -68,7 +81,7 @@ fn format_blame_ghost(info: CommitInfo, now_sec: i64, max_subj: u64) -> str {
     } else {
         copy_str(info.summary)
     }
-    if age.len() > 0u64 && subj.len() > 0u64 { "${who}, ${age} • ${subj}" }
+    if age.len() > 0u64 && subj.len() > 0u64 { "${who}, ${age}: ${subj}" }
     else if age.len() > 0u64 { "${who}, ${age}" }
     else { copy_str(who) }
 }
@@ -253,17 +266,13 @@ fn parse_stash_list(raw: str, mut out: Vec<StashEntry>) {
     }
 }
 
-/// Format a stash entry for the palette list.
-fn stash_label(st: StashEntry) -> str {
-    if st.age.len() > 0u64 { "${st.ref_name} · ${st.age} · ${st.subject}" }
-    else { "${st.ref_name} · ${st.subject}" }
-}
-
-/// Format a commit log entry for the File / Line History palette list.
-fn commit_log_label(c: CommitInfo, now_sec: i64) -> str {
-    let age = format_relative_age(c.author_time, now_sec)
-    if age.len() > 0u64 { "${c.short_sha} · ${age} · ${c.author} · ${c.summary}" }
-    else { "${c.short_sha} · ${c.author} · ${c.summary}" }
+/// A stash's name, without the `On main: ` git puts before it.
+fn stash_name(st: StashEntry) -> str {
+    if st.subject.starts_with("On ") {
+        let colon = std.bytes.find_byte(st.subject, 0u64, st.subject.len(), 58u8)
+        if colon + 2u64 < st.subject.len() { return copy_str(st.subject[colon + 2u64..st.subject.len()]) }
+    }
+    copy_str(st.subject)
 }
 
 /// Fast zero-allocation blame index lookup for per-frame ghost rendering.
@@ -283,7 +292,7 @@ fn blame_at_line(d: Doc, line: u64) -> Option<CommitInfo> {
     let idx = blame_idx_at_line(d, line)
     if idx == NO_BLAME_IDX { return .None }
     if idx == UNCOMMITTED_IDX {
-        return .Some(CommitInfo { uncommitted: true, summary: copy_str("Not Committed Yet") })
+        return .Some(CommitInfo { uncommitted: true, summary: copy_str("Not committed yet") })
     }
     let c = d.blame_commits[idx.to_u64()]
     .Some(CommitInfo {

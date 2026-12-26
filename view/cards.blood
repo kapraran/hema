@@ -1,0 +1,138 @@
+namespace hema
+
+// Painting of the cards over the code (`app/cards`). Only the open one costs anything.
+
+fn card_font(card: Card, k: u64) -> ui.Font { if card == .Change && k >= 2u64 { glyph(10.0) } else { sans() } }
+
+/// Where the open card is, with its buttons measured.
+fn card_map(mut v: ui.View<Msg>, s: State, cw: f32) -> CardMap {
+    let card = card_open(s)
+    if card == .Nothing { return CardMap {} }
+    let m = CardMap { card, at: card_box(s, card, cw), count: card_buttons(s, card), first: s.problems_first }
+    m.btn_y = m.at[3u64] - CARD_BTN - (if card == .Change { 6.0 } else { 10.0 })
+    let x = CARD_PAD
+    for k in 0..m.count {
+        let wide = if card == .Change && k >= 2u64 { CARD_BTN } else { v.measure_text(card_button(s, card, k), card_font(card, k)) + 24.0 }
+        x += std.f32.round(wide) + 6.0
+        m.ends[k] = x
+    }
+    m
+}
+
+fn paint_card(mut v: ui.View<Msg>, s: State, m: CardMap, cw: f32) {
+    let w = m.at[2u64]
+    match m.card {
+        .Author => paint_author(mut v, s, w)
+        .Change => paint_change(mut v, s, w, cw)
+        .Name => paint_name(mut v, s, w)
+        .Problems => { paint_problems(mut v, s, w); return }
+        .Nothing => return
+    }
+    let th = theme(s.theme)
+    let x = CARD_PAD
+    for k in 0..m.count {
+        let wide = m.ends[k] - 6.0 - x
+        let lit = s.zone == .Card(k)
+        let quiet = m.card == .Change && k >= 2u64
+        if lit || !quiet { round_fill(mut v, x, m.btn_y, wide, CARD_BTN, 5.0, ink(if lit { picked(th) } else { raised(th) })) }
+        label_mid(mut v, card_button(s, m.card, k), x, m.btn_y, wide, CARD_BTN, ink(if lit { th.fg } else { soft(th) }), card_font(m.card, k))
+        x = m.ends[k]
+    }
+}
+
+/// Who last changed the line, and in which commit.
+fn paint_author(mut v: ui.View<Msg>, s: State, w: f32) {
+    let th = theme(s.theme)
+    let c = s.blame_card_commit
+    let head = if c.summary.len() > 0u64 { copy_str(c.summary) } else { copy_str("Commit without a message") }
+    label(mut v, head, CARD_PAD, 12.0, w - CARD_PAD * 2.0, 20.0, ink(th.fg), ui.Font.sized(SANS_PT, FACE_SANS_BOLD))
+    let by = if c.uncommitted { copy_str("Changed since the last commit") } else { commit_byline(c, s.git.me, s.now_sec) }
+    label(mut v, by, CARD_PAD, 36.0, w - CARD_PAD * 2.0, 20.0, ink(dimmed(th)), sans())
+}
+
+/// The lines as they were, above the buttons.
+fn paint_change(mut v: ui.View<Msg>, s: State, w: f32, cw: f32) {
+    let th = theme(s.theme)
+    let lh = line_h(s)
+    let p = s.peek
+    if p.rows == 0u64 { return }
+    let shown = std.num.min(p.rows, PEEK_ROWS)
+    fill(mut v, 1.0, 4.0, w - 2.0, shown.to_f32() * lh, ink(mix(th.bg, th.removed, 28u32)))
+    let t = s.docs[s.cur].git_head_text
+    let fits = ((w - 40.0) / cw).to_u64()
+    let mono = ui.Font.sized(s.size, ui.FACE_MONO)
+    let at = std.num.min(p.from, t.len())
+    let y: f32 = 4.0
+    for k in 0..shown {
+        let nl = std.bytes.find_byte(t, at, t.len(), 10u8)
+        let e = if nl > at && t.byte(nl - 1u64) == 13u8 { nl - 1u64 } else { nl }
+        label(mut v, "−", CARD_PAD, y, 14.0, lh, ink(dimmed(th)), mono)
+        if k + 1u64 == shown && p.rows > shown {
+            label(mut v, "${p.rows - shown + 1u64} more lines", 28.0, y, w - 40.0, lh, ink(dimmed(th)), sans())
+        } else {
+            let line = untab(t, at, e, s.docs[s.cur].tab, fits)
+            let _ = v.paint_text(line, ui.PaintText { at: ui.Rect.new(28.0, y + 1.0, w - 32.0, lh), color: ink(th.fg), font: mono })
+        }
+        if nl >= t.len() { break }
+        at = nl + 1u64
+        y += lh
+    }
+}
+
+/// `t[a..b]` with its tabs as spaces, cut after `most` columns.
+fn untab(t: str, a: u64, b: u64, tab: u64, most: u64) -> str {
+    let out = ""
+    let col: u64 = 0
+    let i = a
+    while i < b && col < most {
+        let next = next_char(t, i)
+        if t.byte(i) == 9u8 {
+            let to = (col / tab + 1u64) * tab
+            while col < to { out.push(" "); col += 1u64 }
+        } else {
+            out.push(t[i..next])
+            col += 1u64
+        }
+        i = next
+    }
+    out
+}
+
+/// What a name is, or what is wrong with it.
+fn paint_name(mut v: ui.View<Msg>, s: State, w: f32) {
+    let th = theme(s.theme)
+    let named = s.hover.word.len() > 0u64
+    let font = if named { ui.Font.sized(12.0, ui.FACE_MONO) } else { sans() }
+    label(mut v, s.hover.title, CARD_PAD, 7.0, w - CARD_PAD * 2.0, 20.0, ink(th.fg), font)
+    let y: f32 = 32.0
+    let from: u64 = 0
+    let n = s.hover.body.len()
+    for _k in 0..hover_lines(s.hover.body) {
+        let nl = std.bytes.find_byte(s.hover.body, from, n, 10u8)
+        label(mut v, s.hover.body[from..nl], CARD_PAD, y, w - CARD_PAD * 2.0, DOC_LINE, ink(soft(th)), sans())
+        if nl >= n { break }
+        from = nl + 1u64
+        y += DOC_LINE
+    }
+}
+
+fn paint_problems(mut v: ui.View<Msg>, s: State, w: f32) {
+    let th = theme(s.theme)
+    let n = s.cur
+    let total = s.docs[n].lsp_diags.len()
+    let y: f32 = 4.0
+    let k = s.problems_first
+    let here = line_of(s.docs[n], s.docs[n].caret)
+    while k < total && k < s.problems_first + PROBLEM_ROWS {
+        let sp = s.docs[n].lsp_diags[k]
+        let lit = s.zone == .Card(k)
+        if lit || sp.line == here { round_fill(mut v, 4.0, y, w - 8.0, PROBLEM_ROW, 5.0, ink(if lit { picked(th) } else { raised(th) })) }
+        round_fill(mut v, 13.0, y + PROBLEM_ROW / 2.0 - 3.0, 6.0, 6.0, 3.0, diag_ink(th, sp.sev))
+        if sp.msg_idx < s.docs[n].lsp_diag_msgs.len() {
+            label(mut v, s.docs[n].lsp_diag_msgs[sp.msg_idx].msg, 28.0, y, w - 120.0, PROBLEM_ROW, ink(th.fg), sans())
+        }
+        label_end(mut v, "Line ${sp.line + 1u64}", w - 88.0, y, 76.0, PROBLEM_ROW, ink(dimmed(th)), sans())
+        y += PROBLEM_ROW
+        k += 1u64
+    }
+}

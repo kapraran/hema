@@ -1,0 +1,275 @@
+namespace hema
+
+// What git says about the open folder: changed files, stashes and how far it is from the server.
+// The worker asks git and reads the answer (`git_status_job`), so the window only swaps the result
+// in, and an answer equal to the last one draws nothing. `app/changes` shows it.
+
+/// Files kept for each list. Beyond this only the count goes on.
+const CHANGED_MAX: u64 = 2000
+
+/// One changed file: `kind` is git's letter for it (`M`, `A`, `D`, `R`, `U`, or `?` for a new one).
+pub struct ChangedFile {
+    path: str = ""
+    kind: u8 = 77
+    added: u64 = 0
+    removed: u64 = 0
+}
+
+pub struct GitStatus {
+    /// Git has answered at least once.
+    ready: bool = false
+    /// Tells one answer from another.
+    print: u64 = 0
+    /// Tells the last commit from another.
+    tip: u64 = 0
+    staged: Vec<ChangedFile> = []
+    loose: Vec<ChangedFile> = []
+    /// Files that changed, each counted once.
+    count: u64 = 0
+    /// Commits to push and to pull. Without a branch on the server there is neither.
+    upstream: bool = false
+    ahead: u64 = 0
+    behind: u64 = 0
+    /// The name the user commits under, shown as "You".
+    me: str = ""
+}
+
+/// A row of the Changes tab: the head of a list, or an entry of it.
+@derive(Copy, Eq) pub enum ChangeRow { Head(u64), Staged(u64), Loose(u64), Kept(u64) }
+
+/// What the red bar asks about.
+@derive(Copy, Eq) pub enum GitAsk { Nothing, Discard, DropStash }
+
+/// What would get past the last failure.
+@derive(Copy, Eq) pub enum GitFix { Nothing, Pull, Push }
+
+/// The history tab: the document that shows it (by `vid`), the file, and its commits.
+pub struct Past {
+    vid: u64 = 0
+    path: str = ""
+    commits: Vec<CommitInfo> = []
+    at: u64 = 0
+    top: f32 = 0.0
+    /// The job whose answer it waits for. Any other is for a commit already left.
+    want: u64 = 0
+}
+
+@overflow(wrap) fn print_of(t: str, from: u64) -> u64 {
+    let tb: [u8] = t
+    let h = from
+    let k: u64 = 0
+    while k < tb.len() { h = (h ^ tb[k].to_u64()) * 1099511628211u64; k += 1u64 }
+    h
+}
+
+/// The byte after field `k` of a record, fields being separated by single spaces.
+fn after_fields(raw: str, from: u64, to: u64, k: u64) -> u64 {
+    let p = from
+    for _n in 0..k {
+        p = std.bytes.find_byte(raw, p, to, 32u8) + 1u64
+        if p > to { return to }
+    }
+    p
+}
+
+fn keep_changed(mut all: Vec<ChangedFile>, path: str, kind: u8) {
+    if all.len() < CHANGED_MAX { all.push(ChangedFile { path: copy_str(path), kind }) }
+}
+
+/// Read `git status --porcelain=v2 --branch -z`: records end in a zero byte, so names need no quotes.
+fn parse_status(raw: str, mut out: GitStatus) {
+    out.staged.clear()
+    out.loose.clear()
+    out.count = 0u64
+    out.upstream = false
+    out.ahead = 0u64
+    out.behind = 0u64
+    let n = raw.len()
+    let p: u64 = 0
+    while p + 2u64 < n {
+        let e = std.bytes.find_byte(raw, p, n, 0u8)
+        let kind = raw.byte(p)
+        if kind == '#' {
+            if raw[p..e].starts_with("# branch.oid ") { out.tip = print_of(raw[p..e], 14695981039346656037) }
+            else if raw[p..e].starts_with("# branch.ab +") {
+                out.upstream = true
+                let minus = std.bytes.find_byte(raw, p, e, 45u8)
+                out.ahead = parse_i64_slice(raw, p + 13u64, e).to_u64()
+                out.behind = parse_i64_slice(raw, std.num.min(minus + 1u64, e), e).to_u64()
+            }
+        } else if kind == '?' {
+            out.count += 1u64
+            keep_changed(mut out.loose, raw[p + 2u64..e], '?')
+        } else if (kind == '1' || kind == '2' || kind == 'u') && p + 4u64 < e {
+            out.count += 1u64
+            let at = after_fields(raw, p, e, if kind == '1' { 8u64 } else if kind == '2' { 9u64 } else { 10u64 })
+            let path = raw[at..e]
+            if kind == 'u' { keep_changed(mut out.loose, path, 'U') }
+            else {
+                if raw.byte(p + 2u64) != '.' { keep_changed(mut out.staged, path, raw.byte(p + 2u64)) }
+                if raw.byte(p + 3u64) != '.' { keep_changed(mut out.loose, path, raw.byte(p + 3u64)) }
+            }
+            // A renamed file is followed by its old name.
+            if kind == '2' { e = std.bytes.find_byte(raw, std.num.min(e + 1u64, n), n, 0u8) }
+        }
+        p = e + 1u64
+    }
+}
+
+/// Read `git diff --numstat -z` into the files it names. Both lists are in git's order, so the
+/// next name is nearly always the next file.
+fn parse_numstat(raw: str, mut files: Vec<ChangedFile>) {
+    let n = raw.len()
+    let p: u64 = 0
+    let at: u64 = 0
+    while p < n && !files.is_empty() {
+        let e = std.bytes.find_byte(raw, p, n, 0u8)
+        let t1 = std.bytes.find_byte(raw, p, e, 9u8)
+        let t2 = std.bytes.find_byte(raw, std.num.min(t1 + 1u64, e), e, 9u8)
+        if t2 >= e { break }
+        let from = t2 + 1u64
+        let end = e
+        if from >= e {
+            // A renamed file: the old name, then the new one, each on its own.
+            from = std.bytes.find_byte(raw, std.num.min(e + 1u64, n), n, 0u8) + 1u64
+            if from >= n { break }
+            end = std.bytes.find_byte(raw, from, n, 0u8)
+        }
+        let tries: u64 = 0
+        while tries < files.len() {
+            if files[at].path.len() == end - from && raw[from..end] == files[at].path {
+                files[at].added = parse_i64_slice(raw, p, t1).to_u64()
+                files[at].removed = parse_i64_slice(raw, t1 + 1u64, t2).to_u64()
+                break
+            }
+            at = (at + 1u64) % files.len()
+            tries += 1u64
+        }
+        p = end + 1u64
+    }
+}
+
+/// Run several git commands side by side. The answers come in the same order, empty where one failed.
+fn run_git_all(sets: Vec<Vec<str>>) -> Vec<str> needs { std.sys.Process } {
+    let cmds: Vec<std.sys.Command> = []
+    for args in sets {
+        let cmd = std.sys.command("git")
+        for a in args { std.sys.arg(mut cmd, a) }
+        std.sys.timeout(mut cmd, 10000000000u64)
+        cmds.push(move cmd)
+    }
+    let out: Vec<str> = []
+    try {
+        let count = cmds.len()
+        let outs = std.sys.run_batch(cmds, count)?
+        for o in outs {
+            let fine = !o.timed_out && o.status is std.sys.Exit.Code { code } && code == 0u8
+            out.push(if fine { copy_str(o.stdout) } else { copy_str("") })
+        }
+    } catch {
+        std.sys.IoError { .. } => {}
+    }
+    while out.len() < sets.len() { out.push(copy_str("")) }
+    out
+}
+
+/// Ask git for everything the Changes tab shows. `print` is the last answer's: with the same one
+/// again nothing is read. The locks are left alone, so asking never touches the index.
+fn git_status_job(print: u64, mut out: GitDone) needs { std.sys.Process } {
+    let got = run_git_all([
+        ["--no-optional-locks", "status", "--porcelain=v2", "--branch", "-z"]
+        ["--no-optional-locks", "diff", "--numstat", "-z"]
+        ["--no-optional-locks", "diff", "--cached", "--numstat", "-z"]
+        ["stash", "list", "--format=%gd%x09%cr%x09%gs"]
+        ["config", "user.name"]
+    ])
+    if got[0u64].len() == 0u64 { return }
+    out.ok = true
+    let h: u64 = 14695981039346656037
+    for t in got { h = print_of(t, h) }
+    out.status.print = h
+    if h == print { return }
+    parse_status(got[0u64], mut out.status)
+    parse_numstat(got[1u64], mut out.status.loose)
+    parse_numstat(got[2u64], mut out.status.staged)
+    parse_stash_list(got[3u64], mut out.stashes)
+    out.status.me = copy_str(got[4u64].trim())
+    out.status.ready = true
+}
+
+/// The rows of the Changes tab.
+fn lay_changes(mut s: State) {
+    s.git_rows.clear()
+    if !s.git.staged.is_empty() { s.git_rows.push(.Head(0u64)) }
+    for k in 0..s.git.staged.len() { s.git_rows.push(.Staged(k)) }
+    if !s.git.loose.is_empty() { s.git_rows.push(.Head(1u64)) }
+    for k in 0..s.git.loose.len() { s.git_rows.push(.Loose(k)) }
+    if !s.stashes.is_empty() { s.git_rows.push(.Head(2u64)) }
+    for k in 0..s.stashes.len() { s.git_rows.push(.Kept(k)) }
+    s.change_top = std.f32.min(s.change_top, change_most(s))
+}
+
+/// Another folder is open: nothing known about the last one's repository holds.
+fn forget_git(mut s: State) {
+    s.git = GitStatus {}
+    s.stashes.clear()
+    s.git_rows.clear()
+    s.git_log.clear()
+    s.past = Past {}
+    s.change_top = 0.0
+    s.git_busy = copy_str("")
+    s.commit_on = false
+    clear_failure(mut s)
+    disarm_git(mut s)
+    // An answer still on its way is about the old folder.
+    s.git_status_gen += 1u64
+    s.git_status_wait = false
+    s.git_status_again = false
+    s.git_seen = [Stamp {}, Stamp {}]
+}
+
+/// Ask for a new status. While one is on its way the next waits for it: that one may have been
+/// taken before what just changed.
+fn ask_git_status(mut s: State) {
+    if s.branch.len() == 0u64 { return }
+    if s.git_status_wait { s.git_status_again = true; return }
+    s.git_status_wait = true
+    s.git_status_gen += 1u64
+    let gen = s.git_status_gen
+    queue_git_job(mut s, GitJob { kind: .Status, gen, print: s.git.print })
+}
+
+/// Whether git wrote its index or moved to another branch since the last look. Two stamps.
+fn git_moved(mut s: State) -> bool needs { std.sys.Fs } {
+    if s.branch.len() == 0u64 { return false }
+    let now = [stamp_of(".git/index"), stamp_of(".git/HEAD")]
+    // The first look at a repository has nothing to compare with.
+    let first = s.git_seen[1u64] == (Stamp {})
+    let moved = now[0u64] != s.git_seen[0u64] || now[1u64] != s.git_seen[1u64]
+    s.git_seen = now
+    moved && !first
+}
+
+/// The changed file at `path`, staged or not.
+fn is_staged(s: State, path: str) -> bool { holds(s.git.staged, path) }
+fn is_loose(s: State, path: str) -> bool { holds(s.git.loose, path) }
+
+fn holds(all: Vec<ChangedFile>, path: str) -> bool {
+    for f in all { if f.path == path { return true } }
+    false
+}
+
+/// The line of git's answer that says what went wrong, without its `error:`.
+fn git_reason(t: str) -> str {
+    let n = t.len()
+    let p: u64 = 0
+    while p < n {
+        let nl = std.bytes.find_byte(t, p, n, 10u8)
+        let line = t[p..nl].trim()
+        for lead in ["error: ", "fatal: "] {
+            if line.starts_with(lead) { return first_note_line(line[lead.len()..line.len()]) }
+        }
+        p = nl + 1u64
+    }
+    first_note_line(t)
+}

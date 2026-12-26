@@ -27,6 +27,14 @@ const DIFF_ADD: u8 = 1
 const DIFF_DEL: u8 = 2
 const DIFF_CHG: u8 = 3
 
+/// Lines `[a, b)` of the text stand where the last commit has lines `[oa, ob)`.
+@derive(Copy, Eq) pub struct GitHunk {
+    a: u64 = 0
+    b: u64 = 0
+    oa: u64 = 0
+    ob: u64 = 0
+}
+
 /// One aligned row in a diff view tab (`a` = left text, `b` = right text).
 @derive(Copy) pub struct DiffRow {
     kind: u8 = 0
@@ -133,6 +141,9 @@ pub struct Doc {
     git_head_text: str = ""
     git_head: Vec<u64> = []
     git_marks: Vec<u8> = []
+    git_hunks: Vec<GitHunk> = []
+    /// The marks were only moved along with the last edits: `refresh_marks` works them out again.
+    git_stale: bool = false
     /// Async inline blame (SHA-deduplicated commit table + per-line indices).
     blame_loaded: bool = false
     blame_for: u64 = 0
@@ -143,6 +154,8 @@ pub struct Doc {
     diff_right: str = ""
     diff_name_a: str = ""
     diff_name_b: str = ""
+    /// The file whose changes these are, when it is one file.
+    diff_path: str = ""
     diff_rows: Vec<DiffRow> = []
     diff_hunks: Vec<u64> = []
     diff_added: u64 = 0
@@ -481,7 +494,7 @@ fn apply(mut d: Doc, at: u64, old_len: u64, ins: str) {
     d.blank = false
     d.lsp_ver += 1u64
     d.lsp_dirty = true
-    if d.git_loaded && !d.git_head.is_empty() { compute_git_diff(mut d) }
+    if !d.git_head.is_empty() { shift_marks(mut d, l0, after - l0 - 1u64, added) }
 }
 
 /// An undoable replacement of `[a, b)` by `ins`.

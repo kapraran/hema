@@ -11,8 +11,12 @@ namespace hema
 
 const COMP_MAX: u64 = 64
 const COMP_SHOWN: u64 = 10
-const COMP_ROW_H: f32 = 24.0
-const COMP_W: f32 = 340.0
+const COMP_ROW_H: f32 = 26.0
+/// The list, and with what the chosen entry is beside it.
+const COMP_LIST_W: f32 = 290.0
+const COMP_W: f32 = 560.0
+/// Letters of a word after which the list opens by itself.
+const COMP_AUTO: u64 = 2
 
 fn comp_close(mut s: State) {
     if !s.comp_ui.open { return }
@@ -30,6 +34,7 @@ fn hover_close(mut s: State) {
     s.hover.open = false
     s.hover.title = copy_str("")
     s.hover.body = copy_str("")
+    s.hover.word = copy_str("")
 }
 
 /// Find the start of the identifier immediately before `at`.
@@ -73,6 +78,18 @@ fn comp_collect_local(d: Doc, from: u64, at: u64, mut out: Vec<CompItem>) {
     let bytes: [u8] = d.text
     let n = d.text.len()
     let k: u64 = 1
+    if at > from {
+        // Nearly every byte is turned away by the first letter alone.
+        let lo = lower(bytes[from])
+        let up = if lo >= 'a' && lo <= 'z' { lo - 32u8 } else { lo }
+        while k < WORD_REACH && out.len() < COMP_MAX {
+            if k <= from { let c = bytes[from - k]; if c == lo || c == up { comp_try_add(d.text, bytes, from - k, from, at, mut out) } }
+            if at + k < n && out.len() < COMP_MAX { let c = bytes[at + k]; if c == lo || c == up { comp_try_add(d.text, bytes, at + k, from, at, mut out) } }
+            if k > from && at + k >= n { return }
+            k += 1u64
+        }
+        return
+    }
     while k < WORD_REACH && out.len() < COMP_MAX {
         if k <= from { comp_try_add(d.text, bytes, from - k, from, at, mut out) }
         if at + k < n && out.len() < COMP_MAX { comp_try_add(d.text, bytes, at + k, from, at, mut out) }
@@ -80,8 +97,28 @@ fn comp_collect_local(d: Doc, from: u64, at: u64, mut out: Vec<CompItem>) {
     }
 }
 
-/// Extract `(identifier, CompKind)` from a declaration line matched by `scan_symbols`.
-fn symbol_ident_and_kind(label: str) -> Option<(str, CompKind)> {
+/// What a keyword declares, if it is one that a name follows.
+fn declared_by(tok: str) -> Option<CompKind> {
+    if tok == "fn" || tok == "func" || tok == "function" || tok == "def" || tok == "rpc" { return .Some(.Function) }
+    if tok == "struct" || tok == "enum" || tok == "type" || tok == "trait" || tok == "interface" || tok == "service" || tok == "message" { return .Some(.Type) }
+    if tok == "class" || tok == "impl" { return .Some(.Class) }
+    if tok == "module" || tok == "namespace" { return .Some(.Module) }
+    if tok == "const" || tok == "var" || tok == "let" { return .Some(.Variable) }
+    .None
+}
+
+/// A declaration as it is shown, without the brace that opens its body.
+fn decl_head(line: str) -> str {
+    let t = line.trim()
+    let n = t.len()
+    if t.ends_with("{") { copy_str(t[0u64..n - 1u64].trim()) } else { copy_str(t) }
+}
+
+/// Where the name in a declaration stands, and what it names.
+@derive(Copy) struct DeclName { from: u64 = 0, to: u64 = 0, kind: CompKind = .Function }
+
+/// The name in a declaration line matched by `decl_span`.
+fn decl_name(label: str) -> Option<DeclName> {
     let n = label.len()
     let bytes: [u8] = label
     let i: u64 = 0
@@ -96,24 +133,12 @@ fn symbol_ident_and_kind(label: str) -> Option<(str, CompKind)> {
             || tok == "protected" || tok == "export" || tok == "default" || tok == "async"
             || tok == "abstract" || tok == "static" || tok == "final" || tok == "local"
         { continue }
-        if tok == "fn" || tok == "func" || tok == "function" || tok == "def" || tok == "rpc" {
-            kind = .Function
-        } else if tok == "struct" || tok == "enum" || tok == "type" || tok == "trait" || tok == "interface" || tok == "service" || tok == "message" {
-            kind = .Type
-        } else if tok == "class" || tok == "impl" {
-            kind = .Class
-        } else if tok == "module" || tok == "namespace" {
-            kind = .Module
-        } else if tok == "const" || tok == "var" || tok == "let" {
-            kind = .Variable
-        } else {
-            return .None
-        }
+        match declared_by(tok) { .Some(what) => kind = what, .None => return .None }
         while i < n && (bytes[i] == 32u8 || bytes[i] == 9u8) { i += 1u64 }
         let name_start = i
         while i < n && is_word(bytes[i]) { i += 1u64 }
         if i == name_start { return .None }
-        return .Some((copy_str(label[name_start..i]), kind))
+        return .Some(DeclName { from: name_start, to: i, kind })
     }
     .None
 }
@@ -121,32 +146,25 @@ fn symbol_ident_and_kind(label: str) -> Option<(str, CompKind)> {
 /// Collect declaration symbols from `d` matching `prefix`, with kind badges and signature detail.
 fn comp_collect_symbols(d: Doc, prefix: str, mut out: Vec<CompItem>) {
     if d.text.len() > DIAG_MAX_BYTES { return }
-    let syms: Vec<Found> = []
-    scan_symbols(d, mut syms)
     let plen = prefix.len()
     let pb: [u8] = prefix
-    let k: u64 = 0
-    while k < syms.len() && out.len() < COMP_MAX {
-        let lbl = syms[k].label
-        k += 1u64
-        if symbol_ident_and_kind(lbl) is .Some(pair) {
-            let name = pair.0
-            let kind = pair.1
-            if plen > 0u64 {
-                if name.len() <= plen { continue }
-                let nb: [u8] = name
-                let ok = true
-                let j: u64 = 0
-                while j < plen {
-                    if lower(nb[j]) != lower(pb[j]) { ok = false; break }
-                    j += 1u64
-                }
-                if !ok { continue }
-            }
+    let tb: [u8] = d.text
+    let l: u64 = 0
+    while l < d.lines.len() && out.len() < COMP_MAX {
+        let span = decl_span(d, l)
+        let line = l
+        l += 1u64
+        if span[0u64] == span[1u64] { continue }
+        if decl_name(d.text[span[0u64]..span[1u64]]) is .Some(nm) {
+            // Only what is offered gets copied.
+            if nm.to - nm.from <= plen { continue }
+            let a = span[0u64] + nm.from
+            let j: u64 = 0
+            while j < plen && lower(tb[a + j]) == lower(pb[j]) { j += 1u64 }
+            if j < plen { continue }
+            let name = d.text[a..span[0u64] + nm.to]
             if !comp_has_label(out, name) {
-                let det = if lbl.len() > 28u64 { copy_str(lbl[0u64..28u64]) } else { copy_str(lbl) }
-                let ins = copy_str(name)
-                out.push(CompItem { label: move name, insert: move ins, detail: move det, kind, from_lsp: false })
+                out.push(CompItem { label: copy_str(name), insert: copy_str(name), detail: decl_head(d.text[span[0u64]..span[1u64]]), kind: nm.kind, from_lsp: false, line })
             }
         }
     }
@@ -180,7 +198,7 @@ fn comp_collect_open_tabs(s: State, cur: u64, prefix: str, mut out: Vec<CompItem
                     if b > i + plen {
                         let w = text[i..b]
                         if !comp_has_label(out, w) {
-                            out.push(CompItem { label: copy_str(w), insert: copy_str(w), detail: "tab", kind: .Text, from_lsp: false })
+                            out.push(CompItem { label: copy_str(w), insert: copy_str(w), detail: "", kind: .Text, from_lsp: false })
                         }
                     }
                     i = b
@@ -231,14 +249,27 @@ fn doc_comment_above(d: Doc, line: u64) -> str {
 /// Find a declaration matching `word` in `d`, returning `(signature, doc_comment)` if found.
 fn find_decl_info(d: Doc, word: str) -> Option<(str, str)> {
     if d.blank || d.term != 0u64 || d.text.len() > DIAG_MAX_BYTES { return .None }
-    let syms: Vec<Found> = []
-    scan_symbols(d, mut syms)
-    for sym in syms {
-        if symbol_ident_and_kind(sym.label) is .Some(pair) && pair.0 == word {
-            return .Some((copy_str(sym.label), doc_comment_above(d, sym.line)))
+    let tb: [u8] = d.text
+    let n = tb.len()
+    let at: u64 = 0
+    // Jump from one place the word stands to the next. Only after another word can it be declared.
+    loop {
+        at = std.bytes.find(d.text, at, n, word)
+        if at >= n { return .None }
+        let e = at + word.len()
+        let p = at
+        while p > 0u64 && (tb[p - 1u64] == 32u8 || tb[p - 1u64] == 9u8) { p -= 1u64 }
+        let w = p
+        if p < at && (e >= n || !is_word(tb[e])) { while w > 0u64 && p - w < 10u64 && is_word(tb[w - 1u64]) { w -= 1u64 } }
+        if w < p && declared_by(d.text[w..p]) is .Some(_) {
+            let l = line_of(d, at)
+            let span = decl_span(d, l)
+            if span[0u64] < span[1u64] && decl_name(d.text[span[0u64]..span[1u64]]) is .Some(nm) && span[0u64] + nm.from == at {
+                return .Some((decl_head(d.text[span[0u64]..span[1u64]]), doc_comment_above(d, l)))
+            }
         }
+        at = e
     }
-    .None
 }
 
 /// Refilter `s.comp_ui.hits` / `scores` using only integer indices (no string moves).
@@ -255,24 +286,11 @@ fn comp_refilter(mut s: State) {
             k += 1u64
         }
     } else {
-        let ql = lower_str(q)
-        let c0 = ql.byte(0u64)
-        let u0 = if c0 >= 'a' && c0 <= 'z' { c0 - 32u8 } else { c0 }
-        let pc = ql.byte(pivot(ql))
-        let pu = if pc >= 'a' && pc <= 'z' { pc - 32u8 } else { pc }
-        let lc = ql.byte(ql.len() - 1u64)
-        let lu = if lc >= 'a' && lc <= 'z' { lc - 32u8 } else { lc }
+        // Copied only when it has capitals to lower, which few have.
         let k: u64 = 0
-        while k < total {
-            let label = s.comp_ui.items[k].label
-            let sc = fuzzy_score(label, ql, c0, u0, pc, pu, lc, lu)
-            if sc >= 0i64 {
-                if s.comp_ui.items[k].from_lsp { sc += 64i64 }
-                if label.starts_with(q) { sc += 48i64 }
-                push_ranked(mut s.comp_ui.hits, mut s.comp_ui.scores, k, sc, COMP_MAX)
-            }
-            k += 1u64
-        }
+        while k < q.len() && !(q.byte(k) >= 'A' && q.byte(k) <= 'Z') { k += 1u64 }
+        if k == q.len() { comp_rank(s.comp_ui.items, q, q, mut s.comp_ui.hits, mut s.comp_ui.scores) }
+        else { comp_rank(s.comp_ui.items, q, lower_str(q), mut s.comp_ui.hits, mut s.comp_ui.scores) }
     }
     if s.comp_ui.hits.is_empty() {
         s.comp_ui.selected = 0u64
@@ -283,6 +301,25 @@ fn comp_refilter(mut s: State) {
     }
 }
 
+/// Rank the items that match `q`; `ql` is `q` in lower case.
+fn comp_rank(items: Vec<CompItem>, q: str, ql: str, mut hits: Vec<u64>, mut scores: Vec<i64>) {
+    if items.is_empty() { return }
+    let c0 = ql.byte(0u64)
+    let u0 = if c0 >= 'a' && c0 <= 'z' { c0 - 32u8 } else { c0 }
+    let pc = ql.byte(pivot(ql))
+    let pu = if pc >= 'a' && pc <= 'z' { pc - 32u8 } else { pc }
+    let lc = ql.byte(ql.len() - 1u64)
+    let lu = if lc >= 'a' && lc <= 'z' { lc - 32u8 } else { lc }
+    for k in 0..items.len() {
+        let sc = fuzzy_score(items[k].label, ql, c0, u0, pc, pu, lc, lu)
+        if sc >= 0i64 {
+            if items[k].from_lsp { sc += 64i64 }
+            if items[k].label.starts_with(q) { sc += 48i64 }
+            push_ranked(mut hits, mut scores, k, sc, COMP_MAX)
+        }
+    }
+}
+
 fn comp_clamp_scroll(mut s: State) {
     if s.comp_ui.selected < s.comp_ui.first { s.comp_ui.first = s.comp_ui.selected }
     if s.comp_ui.selected >= s.comp_ui.first + COMP_SHOWN {
@@ -290,11 +327,35 @@ fn comp_clamp_scroll(mut s: State) {
     }
 }
 
-/// Open the autocomplete popup at the caret (Ctrl+Space or command palette).
+/// Open the list at the caret (Ctrl+Space, the Go menu or the command palette).
 fn comp_open(mut s: State) {
+    comp_gather(mut s)
+    s.comp_ui.auto = false
+    if !s.comp_ui.open && can_edit(s.docs[s.cur]) { s.note = copy_str("There are no suggestions here") }
+}
+
+/// After typing: keep the open list in step, or open it once a word has its first letters. The
+/// words are gathered once per word, not at every key.
+fn comp_typed(mut s: State) {
+    if s.comp_ui.open { comp_sync_query(mut s); return }
+    let i = s.cur
+    if s.docs[i].lang == .Markdown || s.docs[i].lang == .Plain || !can_edit(s.docs[i]) || !s.docs[i].extra.is_empty() { return }
+    let at = s.docs[i].caret
+    if at != s.docs[i].anchor || at < COMP_AUTO { return }
+    let bytes: [u8] = s.docs[i].text
+    if at < bytes.len() && is_word(bytes[at]) { return }
+    let from = at
+    while from > 0u64 && at - from <= COMP_AUTO && is_word(bytes[from - 1u64]) { from -= 1u64 }
+    if at - from != COMP_AUTO || (bytes[from] >= '0' && bytes[from] <= '9') { return }
+    comp_gather(mut s)
+    s.comp_ui.auto = true
+}
+
+/// Gather what could stand at the caret and show it, if there is anything.
+fn comp_gather(mut s: State) {
     let i = s.cur
     if !can_edit(s.docs[i]) { return }
-    hover_close(mut s)
+    close_cards(mut s)
     let at = s.docs[i].caret
     if at != s.docs[i].anchor || !s.docs[i].extra.is_empty() {
         s.docs[i].anchor = at
@@ -308,11 +369,7 @@ fn comp_open(mut s: State) {
     comp_collect_local(s.docs[i], from, at, mut s.comp_ui.items)
     comp_collect_open_tabs(s, i, prefix, mut s.comp_ui.items)
     collect_keywords(s.docs[i].lang, prefix, mut s.comp_ui.items)
-    if s.comp_ui.items.is_empty() {
-        s.note = copy_str("no completions")
-        comp_close(mut s)
-        return
-    }
+    if s.comp_ui.items.is_empty() { s.comp_ui.open = false; return }
     s.comp_ui.open = true
     s.comp_ui.from = from
     s.comp_ui.end = at
@@ -322,10 +379,7 @@ fn comp_open(mut s: State) {
     s.comp_ui.from_lsp = false
     s.comp_ui.req_id += 1u64
     comp_refilter(mut s)
-    if s.comp_ui.hits.is_empty() {
-        s.note = copy_str("no completions")
-        comp_close(mut s)
-    }
+    if s.comp_ui.hits.is_empty() { comp_close(mut s) }
 }
 
 fn comp_clone_item(it: CompItem) -> CompItem {
@@ -335,6 +389,7 @@ fn comp_clone_item(it: CompItem) -> CompItem {
         detail: copy_str(it.detail)
         kind: it.kind
         from_lsp: it.from_lsp
+        line: it.line
     }
 }
 
@@ -394,7 +449,12 @@ fn comp_sync_query(mut s: State) {
     s.comp_ui.end = at
     s.comp_ui.query = copy_str(slice)
     comp_refilter(mut s)
-    if s.comp_ui.hits.is_empty() { comp_close(mut s) }
+    if !s.comp_ui.hits.is_empty() { return }
+    // A full list left some out: look again with the longer word.
+    let auto = s.comp_ui.auto
+    let full = s.comp_ui.items.len() >= COMP_MAX
+    comp_close(mut s)
+    if full { comp_gather(mut s); s.comp_ui.auto = auto }
 }
 
 /// Accept the highlighted (or clicked) completion item in one undoable edit.
@@ -420,10 +480,11 @@ fn comp_accept(mut s: State, idx: u64) -> bool {
 /// Returns `true` when the key was consumed.
 fn comp_key(mut s: State, key: ui.KeyIn, mods: ui.Mods) -> bool {
     if !s.comp_ui.open { return false }
-    if mods.cmd || mods.opt {
+    if mods.cmd || mods.opt || (key is .Enter && s.comp_ui.auto) {
         comp_close(mut s)
         return false
     }
+    if key is .Down || key is .Up || key is .PageDown || key is .PageUp { s.comp_ui.auto = false }
     match key {
         .Escape => { comp_close(mut s); true }
         .Down => {
@@ -458,63 +519,67 @@ fn comp_key(mut s: State, key: ui.KeyIn, mods: ui.Mods) -> bool {
     }
 }
 
-/// Open a lightweight hover card showing the diagnostic on the caret line (if any)
-/// or symbol info placeholder when no LSP server is attached.
+/// Tabs looked through for a name's declaration.
+const DESCRIBE_TABS: u64 = 8
+
+/// Describe the name at the caret, or put its card away (`Alt+H`).
 fn hover_toggle(mut s: State) {
     if s.hover.open { hover_close(mut s); return }
     let i = s.cur
-    let d = s.docs[i]
-    if d.blank || !can_edit(d) { return }
-    comp_close(mut s)
-    let line = line_of(d, d.caret)
-    let col = column(d.text, d.lines[line], d.caret, d.tab)
-    let diag_i = diag_on_line(d, line)
-    if diag_i != NONE && d.lsp_diags[diag_i].msg_idx < d.lsp_diag_msgs.len() {
-        let sp = d.lsp_diags[diag_i]
-        let txt = d.lsp_diag_msgs[sp.msg_idx]
-        let sev_name = match sp.sev {
-            .Error => "Error"
-            .Warning => "Warning"
-            .Info => "Info"
-            .Hint => "Hint"
+    if s.docs[i].blank || !can_edit(s.docs[i]) { return }
+    let at = s.docs[i].caret
+    if !describe(mut s, at, true) { s.note = copy_str("There is nothing known about this name in the open tabs") }
+}
+
+/// Open the card about the problem or the name at byte `at`. Asked for by hand, a problem anywhere
+/// on the line will do. False when there is nothing to say.
+fn describe(mut s: State, at: u64, by_hand: bool) -> bool {
+    let i = s.cur
+    let line = line_of(s.docs[i], at)
+    let from = s.docs[i].lines[line]
+    let k = diag_lower_bound(s.docs[i].lsp_diags, line)
+    while s.settings.diagnostics && k < s.docs[i].lsp_diags.len() && s.docs[i].lsp_diags[k].line == line {
+        let sp = s.docs[i].lsp_diags[k]
+        if (by_hand || (at >= from + sp.start && at <= from + sp.end)) && sp.msg_idx < s.docs[i].lsp_diag_msgs.len() {
+            let msg = copy_str(s.docs[i].lsp_diag_msgs[sp.msg_idx].msg)
+            open_hover(mut s, from + sp.start, move msg, copy_str(""), copy_str(""))
+            return true
         }
-        s.hover.open = true
-        s.hover.line = line
-        s.hover.col = col
-        s.hover.title = if txt.code.len() > 0u64 { "${sev_name} (${txt.code})" } else { copy_str(sev_name) }
-        s.hover.body = copy_str(txt.msg)
-        return
+        k += 1u64
     }
-    let word = word_at(d, d.caret)
-    if word.len() == 0u64 {
-        s.note = copy_str("no hover info here")
-        return
+    if !by_hand && !is_word(s.docs[i].text.byte(at)) { return false }
+    let word = word_at(s.docs[i], at)
+    if word.len() < 2u64 { return false }
+    let start = at
+    let bytes: [u8] = s.docs[i].text
+    while start > 0u64 && is_word(bytes[start - 1u64]) { start -= 1u64 }
+    // This file first, then the other tabs.
+    if find_decl_info(s.docs[i], word) is .Some(info) {
+        open_hover(mut s, start, copy_str(info.0.trim()), copy_str(info.1), move word)
+        return true
     }
-    // Check current file, then other open tabs for a matching declaration + doc comment.
-    if find_decl_info(d, word) is .Some(info) {
-        s.hover.open = true
-        s.hover.line = line
-        s.hover.col = col
-        s.hover.title = copy_str(info.0)
-        s.hover.body = if info.1.len() > 0u64 { copy_str(info.1) } else { copy_str("declared in this file") }
-        return
-    }
-    let t: u64 = 0
-    while t < s.docs.len() && t < 16u64 {
+    for t in 0..std.num.min(s.docs.len(), DESCRIBE_TABS) {
         if t != i && find_decl_info(s.docs[t], word) is .Some(info) {
-            s.hover.open = true
-            s.hover.line = line
-            s.hover.col = col
-            s.hover.title = copy_str(info.0)
-            let loc = if s.docs[t].path.len() > 0u64 { base_name(s.docs[t].path) } else { copy_str("open tab") }
-            s.hover.body = if info.1.len() > 0u64 { copy_str(info.1) } else { "declared in ${loc}" }
-            return
+            let where = if s.docs[t].path.len() > 0u64 { base_name(s.docs[t].path) } else { copy_str("untitled") }
+            let doc = if info.1.len() > 0u64 { "${info.1}\nIn ${where}" } else { "In ${where}" }
+            open_hover(mut s, start, copy_str(info.0.trim()), move doc, move word)
+            return true
         }
-        t += 1u64
     }
+    false
+}
+
+fn open_hover(mut s: State, at: u64, move title: str, move body: str, move word: str) {
+    let i = s.cur
+    close_cards(mut s)
+    comp_close(mut s)
+    let line = line_of(s.docs[i], at)
     s.hover.open = true
+    s.hover.by_pointer = false
+    s.hover.at = at
     s.hover.line = line
-    s.hover.col = col
-    s.hover.title = copy_str(word)
-    s.hover.body = if s.lsp_status == .Ready { copy_str("waiting for language server…") } else { copy_str("no declaration found in open tabs") }
+    s.hover.col = at - s.docs[i].lines[line]
+    s.hover.title = move title
+    s.hover.body = move body
+    s.hover.word = move word
 }

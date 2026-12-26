@@ -34,8 +34,9 @@ const SANS_PT: f32 = 12.5
 const NO_FOLDER: str = "No folder open"
 const LINE_H: f32 = 20.0
 const SIDE_ROW: f32 = 26.0
-/// Room above the first sidebar row.
+/// Room above the first sidebar row, and what the Files and Changes tabs add to it in a repository.
 const SIDE_HEAD: f32 = 6.0
+const SIDE_TABS: f32 = 34.0
 const GUTTER: f32 = 62.0
 const PAL_W: f32 = 580.0
 /// The find and replace box, which sits in the corner so the matches stay in view.
@@ -83,8 +84,8 @@ const ARMED_QUIT: u64 = 18446744073709551615
     Settings
     /// Vim clipboard registers (`+`, `*`).
     ClipWrite, ClipRead
-    /// List local git branches and switch to `State.open_next`.
-    ListBranches, SwitchBranch
+    /// List local git branches for the picker.
+    ListBranches
 }
 
 /// What the pointer is over: drives hover highlights and the cursor shape.
@@ -123,8 +124,25 @@ const ARMED_QUIT: u64 = 18446744073709551615
     Status(u64)
     /// The git branch button in the status bar.
     Branch
-    /// The LSP status / diagnostics chip in the status bar.
+    /// The problem count in the status bar.
     Lsp
+    /// The Files (0) and Changes (1) tabs of the sidebar.
+    SideTabs(u64)
+    /// A button of the Changes tab (`GIT_BOX` and so on).
+    Commit(u64)
+    /// A row of the Changes tab, and the word at its end that stages or unstages it.
+    Change(u64)
+    ChangeAct(u64)
+    /// A commit in the sidebar of a history tab.
+    Past(u64)
+    /// A button at the right of the status bar (`Bar`), or on the red bar.
+    Bar(u64)
+    /// Who last changed the line, after its text.
+    Ghost
+    /// A change mark beside the line numbers.
+    Mark
+    /// A button or row of the card over the code, `NONE` off them.
+    Card(u64)
 }
 
 /// The window buttons, which `app/frame` keeps up with.
@@ -228,14 +246,28 @@ pub enum Msg {
     BranchPick
     /// Click on a row in the floating autocomplete popup.
     CompPick(u64)
-    /// Click on the LSP status chip in the status bar.
+    /// Click on the problem count in the status bar.
     LspPick
+    /// Clicks on what the zones of the same names stand for.
+    SideTab(u64)
+    CommitPick(u64)
+    ChangePick(u64)
+    ChangeActPick(u64)
+    PastPick(u64)
+    BarPick(u64)
+    GhostPick
+    /// The visual row of the change mark.
+    MarkPick(u64)
+    /// A press on the open card (`Zone.Card`).
+    CardPick(u64)
+    /// The wheel over the problems list: true moves it down.
+    ProblemWheel(bool)
+    /// How wide a column of code is drawn now, and what the pointer is over. Sent once per text size.
+    Cell(f32, Zone)
     /// A language server pushed fresh diagnostics or completions.
     LspReady
     /// Background Git worker completed one or more jobs.
     GitReady
-    /// Click on an action pill inside the floating Commit Peek Card (0=Diff, 1=History, 2=Copy SHA).
-    BlameCardPick(u64)
     /// In a terminal: pane, row, column, shift held, click count
     TermDown(u64, u64, u64, bool, u32)
     /// row, column
@@ -325,7 +357,7 @@ pub struct State {
     /// The text being replaced, while the replacement is typed.
     needle: str = ""
     found: Vec<Found> = []
-    symbols: Vec<Found> = []
+    symbols: Vec<Symbol> = []
     /// Where the find box was opened, and whether its match is still only a preview.
     origin: u64 = 0
     fresh: bool = false
@@ -356,6 +388,8 @@ pub struct State {
     menu_hot: u64 = 18446744073709551615
     /// The path a right-click menu acts on; empty for the current tab's.
     target: str = ""
+    /// A git command from such a menu is running: it is about `target`, not the current tab.
+    on_target: bool = false
     /// Saving over a file that changed on disk takes a second press: the tab index + 1.
     overwrite: u64 = 0
     /// The click went to a panel; give the editor the keyboard back.
@@ -407,9 +441,35 @@ pub struct State {
     /// Cached stash list for Stash browser (`Choice.Stash` / `Choice.StashAction`).
     stashes: Vec<StashEntry> = []
     git_stash_ref: str = ""
-    /// Pending two-press destructive Git confirmation (`"discard"` or `"stash_drop"`).
-    git_armed_kind: str = ""
-    git_armed_arg: str = ""
+    /// What the red bar asks about, and the file or stash it is about.
+    git_ask: GitAsk = .Nothing
+    git_ask_arg: str = ""
+    /// What git last said about the folder, and the rows the Changes tab makes of it.
+    git: GitStatus = GitStatus {}
+    git_rows: Vec<ChangeRow> = []
+    git_status_gen: u64 = 0
+    /// A status was asked for and has not come back.
+    git_status_wait: bool = false
+    /// Something changed since, so another is due after it.
+    git_status_again: bool = false
+    /// `.git/index` and `.git/HEAD` when the status was last asked for.
+    git_seen: [Stamp; 2] = [Stamp {}, Stamp {}]
+    /// The command under way ("Pushing…"), and the last one that failed.
+    git_busy: str = ""
+    git_failed: str = ""
+    git_fix: GitFix = .Nothing
+    /// The sidebar shows the changes, how far down, and the commit message being typed.
+    side_changes: bool = false
+    change_top: f32 = 0.0
+    commit_text: str = ""
+    commit_on: bool = false
+    /// The history tab: the document that shows it, and its commits.
+    past: Past = Past {}
+    /// The change opened beside its mark.
+    peek: Peek = Peek {}
+    /// The problems list over the status bar, and its first row in view.
+    problems_open: bool = false
+    problems_first: u64 = 0
     /// Floating Commit Peek Card (`Alt+G`).
     blame_card_open: bool = false
     blame_card_commit: CommitInfo = CommitInfo {}
@@ -452,10 +512,10 @@ pub struct State {
     comp_ui: CompState = CompState {}
     /// Lightweight hover documentation card state.
     hover: HoverState = HoverState {}
-    /// Active language server status summary for the status bar.
+    /// How wide a column of code is, as the painter last measured it, 0 before the first time.
+    cell_w: f32 = 0.0
+    /// Set once a language server is attached: it then supplies the problems.
     lsp_status: LspStatus = .Off
-    lsp_name: str = ""
-    lsp_note: str = ""
 }
 
 pub fn new_state() -> State {

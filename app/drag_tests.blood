@@ -3,8 +3,30 @@ namespace hema
 /// The editor takes the keyboard after each message, as in the app: the drag has to survive that.
 fn drag_on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
     update(mut s, move msg)
-    if s.refocus { s.refocus = false; focus_editor(mut cmds) }
+    if s.refocus { s.refocus = false; focus_keys(s.menu, mut cmds) }
     move cmds
+}
+
+test "a menu opened with the mouse takes the keys, and gives them back" {
+    let s = new_state()
+    show_doc(mut s, "a.txt", "x\n")
+    update(mut s, .Window(1200.0, 760.0))
+    let w = ui.Scene.open<Msg>(4096, 1200.0, 760.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    w.input_with(mut s, .Down { x: 21.0, y: 19.0 }, draw, drag_on)
+    w.input_with(mut s, .Up { x: 21.0, y: 19.0 }, draw, drag_on)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    assert s.menu == .Bar(0u64)
+    w.input_with(mut s, .Key { key: .Down, mods: ui.Mods {} }, draw, drag_on)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    assert s.menu_hot == 0u64
+    w.input_with(mut s, .Key { key: .Escape, mods: ui.Mods {} }, draw, drag_on)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    assert s.menu == .Closed
+    w.input_with(mut s, .Key { key: .Backspace, mods: ui.Mods {} }, draw, drag_on)
+    w.input_with(mut s, .Key { key: .Enter, mods: ui.Mods {} }, draw, drag_on)
+    assert s.docs[0u64].text == "\nx\n"
 }
 
 fn four_tabs() -> State {

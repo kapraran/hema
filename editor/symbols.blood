@@ -55,9 +55,10 @@ fn declares(t: str, a: u64, end: u64) -> bool {
         if starts(t, i, end, "class ") { return true }
         // `const name = (args) => ...`
         if starts(t, i, end, "const ") {
-            let j = i + 6u64
-            while j + 1u64 < end {
-                if tb[j] == '=' && tb[j + 1u64] == '>' { return true }
+            let j = i + 7u64
+            while j < end {
+                j = std.bytes.find_byte(t, j, end, '>')
+                if j < end && tb[j - 1u64] == '=' { return true }
                 j += 1u64
             }
         }
@@ -74,32 +75,66 @@ fn declares(t: str, a: u64, end: u64) -> bool {
     false
 }
 
-fn scan_symbols(d: Doc, mut out: Vec<Found>) {
-    let tb: [u8] = d.text
-    let tlen = tb.len()
+/// A declaration in the current text: `[a, b)` of it is the name shown, so listing thousands copies none.
+@derive(Copy) pub struct Symbol {
+    line: u64 = 0
+    a: u64 = 0
+    b: u64 = 0
+}
+
+fn scan_symbols(d: Doc, mut out: Vec<Symbol>) {
     let nlines = d.lines.len()
-    let md = d.lang == .Markdown
     let l: u64 = 0
     while l < nlines && out.len() < 5000u64 {
-        let a = d.lines[l]
-        let raw_end = if l + 1u64 < nlines { d.lines[l + 1u64] - 1u64 } else { tlen }
-        let end = std.num.min(raw_end, a + LINE_CAP)
-        if end > a && tb[end - 1u64] == 13u8 { end -= 1u64 }
-        let i = a
-        while i < end && (tb[i] == 9u8 || tb[i] == 32u8) { i += 1u64 }
-        if i >= end { l += 1u64; continue }
-        let c = tb[i]
-        let hit = if md { i == a && c == '#' } else {
-            // Fast 1st-byte reject skips non-declaration lines without calling `declares`.
-            (c == 'f' || c == 'p' || c == 'c' || c == 't' || c == 's' || c == 'e' || c == 'i' || c == 'd' || c == 'm' || c == 'r' || c == 'n' || c == 'a' || c == 'l') && declares(d.text, i, end)
-        }
-        if hit {
-            let b = std.num.min(end, i + 80u64)
-            while b > i && b < end && is_cont(tb[b]) { b -= 1u64 }
-            out.push(Found { path: "", line: l, label: copy_str(d.text[i..b]) })
-        }
+        let span = decl_span(d, l)
+        if span[0u64] < span[1u64] { out.push(Symbol { line: l, a: span[0u64], b: span[1u64] }) }
         l += 1u64
     }
+}
+
+/// Where the name of `y` stands in `t`; empty when the file was read again since the scan and it no longer fits.
+@inline
+fn symbol_span(t: str, y: Symbol) -> [u64; 2] {
+    let n = t.len()
+    if y.b > n || is_cont(t.byte(y.a)) || (y.b < n && is_cont(t.byte(y.b))) { return [0u64, 0u64] }
+    [y.a, y.b]
+}
+
+/// For each first letter from 'a' to 't', the second letters of the words `declares` knows, as bits from 'a'.
+/// Turns away `return`, `if` and the like without comparing words. A new word there needs its bit here.
+const DECL_SECOND: [u32; 20] = [
+    0x40002, 0, 0x4800, 0x10          // a: b s    c: l o    d: e
+    0x802020, 0x102100, 0, 0          // e: f n x  f: i n u
+    0x3000, 0, 0, 0x4000              // i: m n    l: o
+    0x4010, 0x1, 0, 0x120000          // m: e o    n: a      p: r u
+    0, 0x8000, 0x80010, 0x1020010     // r: p      s: e t    t: e r y
+]
+
+/// The declaration on line `l` (in Markdown, the heading), as the span of its first 80 bytes; an empty
+/// one when there is none.
+@inline(always)
+fn decl_span(d: Doc, l: u64) -> [u64; 2] {
+    let tb: [u8] = d.text
+    let a = d.lines[l]
+    let i = a
+    let n = tb.len()
+    while i < n && (tb[i] == 9u8 || tb[i] == 32u8) { i += 1u64 }
+    if i >= n { return [a, a] }
+    let c = tb[i]
+    let md = d.lang == .Markdown
+    // Most lines are turned away by their first two letters, without looking for where they end.
+    if md { if i != a || c != '#' { return [a, a] } }
+    else {
+        if c < 'a' || c > 't' || i + 1u64 >= n { return [a, a] }
+        let c2 = tb[i + 1u64]
+        if c2 < 'a' || c2 > 'z' || (DECL_SECOND[(c - 'a').to_u64()] >> (c2 - 'a').to_u32()) & 1u32 == 0u32 { return [a, a] }
+    }
+    let end = std.num.min(line_end(d, l), a + LINE_CAP)
+    if end > a && tb[end - 1u64] == 13u8 { end -= 1u64 }
+    if i >= end || (!md && !declares(d.text, i, end)) { return [a, a] }
+    let b = std.num.min(end, i + 80u64)
+    while b > i && b < end && is_cont(tb[b]) { b -= 1u64 }
+    [i, b]
 }
 
 /// Bounded backward scan (max 200 lines) for the enclosing symbol name above `caret_line`.

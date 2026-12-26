@@ -1,6 +1,6 @@
 namespace hema
 
-pub fn test_lsp_utf16_ascii_and_multibyte() {
+test "columns count both bytes and UTF-16 units" {
     let line = "abé😀z"
     // byte offsets: a=0, b=1, é=2..4 (2 bytes, 1 u16), 😀=4..8 (4 bytes, 2 u16), z=8..9
     assert utf16_to_byte(line, 0u64) == 0u64
@@ -15,7 +15,7 @@ pub fn test_lsp_utf16_ascii_and_multibyte() {
     assert byte_to_utf16(line, 9u64) == 6u64
 }
 
-pub fn test_lsp_frame_encode_decode() {
+test "a language server's frames are written and read" {
     let buf = ""
     let body = "{\"jsonrpc\":\"2.0\"}"
     lsp_encode_frame(mut buf, body)
@@ -33,7 +33,7 @@ pub fn test_lsp_frame_encode_decode() {
     }
 }
 
-pub fn test_lsp_uri_roundtrip() {
+test "file paths become URIs and back" {
     let win = "C:\\Users\\test\\my file.go"
     let uri = path_to_uri(win)
     assert uri == "file:///c:/Users/test/my%20file.go"
@@ -43,7 +43,7 @@ pub fn test_lsp_uri_roundtrip() {
     assert uri_to_path("file:///tmp/hello%20world.rs") == posix
 }
 
-pub fn test_lsp_diags_sort_counts_and_nav() {
+test "problems stay in order, are counted and gone through" {
     let d = new_doc("a.go", "line0\nline1\nline2\nline3\n")
     let spans: Vec<DiagSpan> = []
     let msgs: Vec<DiagText> = []
@@ -63,7 +63,7 @@ pub fn test_lsp_diags_sort_counts_and_nav() {
     assert next_diag_index(d.lsp_diags, 0u64, true) == 2u64
 }
 
-pub fn test_autocomplete_local_merge_and_accept() {
+test "suggestions from the file and from a server are merged and accepted" {
     let s = new_state()
     s.docs[0u64] = new_doc("test.blood", "fn alpha_one() {}\nfn alpha_two() {}\nalp")
     s.docs[0u64].caret = s.docs[0u64].text.len()
@@ -92,7 +92,7 @@ pub fn test_autocomplete_local_merge_and_accept() {
     assert s.docs[0u64].lsp_dirty
 }
 
-pub fn test_hover_toggle_on_diag_and_word() {
+test "the card about a problem opens and closes from the keyboard" {
     let s = new_state()
     s.docs[0u64] = new_doc("main.go", "hello world\n")
     let spans: Vec<DiagSpan> = []
@@ -103,13 +103,13 @@ pub fn test_hover_toggle_on_diag_and_word() {
     s.docs[0u64].anchor = 2u64
     hover_toggle(mut s)
     assert s.hover.open
-    assert s.hover.title == "Error (E1)"
-    assert s.hover.body == "undefined: hello"
+    assert s.hover.title == "undefined: hello"
+    assert s.hover.body == ""
     hover_toggle(mut s)
     assert !s.hover.open
 }
 
-pub fn test_keywords_and_symbol_autocomplete() {
+test "declarations and keywords are suggested" {
     let s = new_state()
     s.docs[0u64] = new_doc("main.go", "package main\nfunc helperFunc() {}\nfunc main() { he }")
     s.docs[0u64].caret = s.docs[0u64].text.len() - 2u64
@@ -130,13 +130,58 @@ pub fn test_keywords_and_symbol_autocomplete() {
     assert kws[0u64].kind == .Keyword
 }
 
-pub fn test_open_tab_autocomplete_and_doc_hover() {
+test "every word that can start a declaration is found, and headings in Markdown" {
+    let words = ["fn", "func", "function", "class", "type", "trait", "test", "struct", "service", "enum", "effect", "interface", "impl", "def", "module", "message", "rpc", "namespace",
+        "pub fn", "priv fn", "pure fn", "public class", "private class", "protected class", "export type", "default class", "async function", "abstract class", "static class", "final class", "local function"]
+    let text = ""
+    for w in words { text.push("  ${w} x\n  y = 1\n\n") }
+    let found: Vec<Symbol> = []
+    scan_symbols(new_doc("a.ts", copy_str(text)), mut found)
+    assert found.len() == words.len()
+    for k in 0..words.len() { assert found[k].line == k * 3u64 && text[found[k].a..found[k].b] == "${words[k]} x" }
+    let md = "# One\r\ntext\n  # not one\n## Two\nfn x\n"
+    let heads: Vec<Symbol> = []
+    scan_symbols(new_doc("a.md", copy_str(md)), mut heads)
+    assert heads.len() == 2u64 && md[heads[0u64].a..heads[0u64].b] == "# One" && md[heads[1u64].a..heads[1u64].b] == "## Two" && heads[1u64].line == 3u64
+}
+
+test "arrow functions are declarations, comparisons and near words are not" {
+    let found: Vec<Symbol> = []
+    scan_symbols(new_doc("a.js", "const a = 1 > 0\nconst f = (x) => x > 1\nconst g = x > 1 ? 1 : () => 2\nreturn 1\nif x {}\nelse {}\nconst =>\nf"), mut found)
+    assert found.len() == 3u64
+    assert found[0u64].line == 1u64 && found[1u64].line == 2u64 && found[2u64].line == 6u64
+}
+
+test "Go to Symbol survives its file getting shorter under it" {
+    let s = new_state()
+    s.docs[0u64] = new_doc("a.js", "function alpha() {}\nfunction beta() {}\n")
+    open_palette(mut s, .Symbol)
+    assert s.symbols.len() == 2u64
+    s.docs[0u64] = new_doc("a.js", "fn é\n")
+    s.query = copy_str("be")
+    refilter(mut s)
+    assert s.hits.is_empty()
+}
+
+test "suggestions rank the same whatever the case of what is typed" {
+    let items: Vec<CompItem> = [CompItem { label: "renderRow" }, CompItem { label: "other" }, CompItem { label: "RenderAll" }]
+    let hits: Vec<u64> = []
+    let scores: Vec<i64> = []
+    comp_rank(items, "ren", "ren", mut hits, mut scores)
+    assert hits.len() == 2u64 && hits[0u64] == 0u64
+    hits.clear()
+    scores.clear()
+    comp_rank(items, "Ren", lower_str("Ren"), mut hits, mut scores)
+    assert hits.len() == 2u64 && hits[0u64] == 2u64
+}
+
+test "names from other tabs are suggested and described" {
     let s = new_state()
     s.docs[0u64] = new_doc("a.go", "// Greets a user nicely.\nfunc greetUser(name string) {}\n")
-    s.docs.push(new_doc("b.go", "func main() { gr }"))
+    s.docs.push(new_doc("b.go", "func main() { gr }\n// greetUser\n"))
     s.cur = 1u64
-    s.docs[1u64].caret = s.docs[1u64].text.len() - 2u64
-    s.docs[1u64].anchor = s.docs[1u64].caret
+    s.docs[1u64].caret = 16u64
+    s.docs[1u64].anchor = 16u64
     comp_open(mut s)
     assert s.comp_ui.open
     let found_tab = false
@@ -146,31 +191,49 @@ pub fn test_open_tab_autocomplete_and_doc_hover() {
     assert found_tab
     comp_close(mut s)
 
-    // Hover on symbol declared with doc comment in another open tab.
+    // Declared in the other tab, which the card says.
+    s.docs[1u64].caret = 24u64
+    s.docs[1u64].anchor = 24u64
+    hover_toggle(mut s)
+    assert s.hover.open
+    assert s.hover.title.starts_with("func greetUser")
+    assert s.hover.body == "Greets a user nicely.\nIn a.go"
+    hover_toggle(mut s)
+
+    // In the tab that declares it there is nothing to add.
     s.cur = 0u64
     s.docs[0u64].caret = 33u64
     s.docs[0u64].anchor = 33u64
     hover_toggle(mut s)
     assert s.hover.open
-    assert s.hover.title.starts_with("func greetUser")
     assert s.hover.body == "Greets a user nicely."
 }
 
-pub fn test_local_diagnostics_json_brackets_conflicts() {
-    // 1. JSON syntax error
+test "broken JSON, open brackets and merge conflicts are problems" {
     let dj = new_doc("cfg.json", "{\n  \"a\": 1,\n  \"b\": \n}")
     assert run_local_diagnostics(mut dj)
     assert dj.lsp_errs == 1u64
     assert dj.diag_ver == dj.lsp_ver
 
-    // 2. Unclosed bracket (comments & strings ignored)
+    // Brackets in comments and strings don't count.
     let db = new_doc("bad.go", "// (\nconst s = \"[\"\nfunc f(a int {\n}")
     assert run_local_diagnostics(mut db)
     assert db.lsp_errs == 1u64
     assert db.lsp_diag_msgs[db.lsp_diags[0u64].msg_idx].code == "bracket"
 
-    // 3. Git conflict markers
     let dc = new_doc("merge.rs", "<<<<<<< HEAD\nlet x = 1;\n=======\nlet x = 2;\n>>>>>>> main\n")
     assert run_local_diagnostics(mut dc)
     assert dc.lsp_errs == 3u64
+}
+
+test "comments are a problem only in JSON files that may not hold them" {
+    let text = "{\n  // spaces\n  \"a\": 1,\n}\n"
+    for name in [".hema.json", "x/settings.jsonc", "tsconfig.json"] {
+        let d = new_doc(name, copy_str(text))
+        let _ = run_local_diagnostics(mut d)
+        assert d.lsp_errs == 0u64
+    }
+    let strict = new_doc("package.json", copy_str(text))
+    assert run_local_diagnostics(mut strict)
+    assert strict.lsp_errs == 1u64
 }

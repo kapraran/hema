@@ -299,6 +299,7 @@ pub fn bench_open_commands(mut b: std.perf.Bencher) -> u64 { opens(mut b, .Comma
 pub fn bench_open_goto(mut b: std.perf.Bencher) -> u64 { opens(mut b, .Goto, "") }
 pub fn bench_open_goto_typed(mut b: std.perf.Bencher) -> u64 { opens(mut b, .Goto, "mod49") }
 pub fn bench_open_symbols(mut b: std.perf.Bencher) -> u64 { opens(mut b, .Symbol, "") }
+pub fn bench_open_symbols_typed(mut b: std.perf.Bencher) -> u64 { opens(mut b, .Symbol, "mod49") }
 pub fn bench_open_find(mut b: std.perf.Bencher) -> u64 { opens(mut b, .Find, "") }
 pub fn bench_open_find_common(mut b: std.perf.Bencher) -> u64 { opens(mut b, .Find, "return") }
 pub fn bench_open_find_rare(mut b: std.perf.Bencher) -> u64 { opens(mut b, .Find, "id = 59999") }
@@ -622,6 +623,24 @@ pub fn bench_comp_filter(mut b: std.perf.Bencher) -> u64 {
     acc
 }
 
+/// The same with a full list: `bench_comp_filter` opens on a place that suggests next to nothing.
+pub fn bench_comp_filter_full(mut b: std.perf.Bencher) -> u64 {
+    let s = loaded("big.js", big_js(100u64))
+    comp_open(mut s)
+    s.comp_ui.items.clear()
+    for k in 0..200u64 { s.comp_ui.items.push(CompItem { label: if k % 2u64 == 0u64 { "handleRequest${k}" } else { "renderShape${k}" } }) }
+    let acc: u64 = 0
+    while b.step() {
+        s.comp_ui.query = copy_str("ha")
+        comp_refilter(mut s)
+        acc += s.comp_ui.hits.len()
+        s.comp_ui.query = copy_str("re")
+        comp_refilter(mut s)
+        acc += s.comp_ui.hits.len()
+    }
+    acc
+}
+
 /// Built-in micro-diagnostics (conflict markers + bracket balance) on a 2,000-line JS file.
 pub fn bench_local_diagnose(mut b: std.perf.Bencher) -> u64 {
     let d = new_doc("app.js", big_js(2000u64))
@@ -629,6 +648,143 @@ pub fn bench_local_diagnose(mut b: std.perf.Bencher) -> u64 {
     while b.step() {
         let _ = run_local_diagnostics(mut d)
         acc += d.lsp_errs + d.lsp_warns + 1u64
+    }
+    acc
+}
+
+/// Code as people write it, a declaration every five lines: about 85 bytes each.
+fn code_js(blocks: u64) -> str {
+    let text = ""
+    for k in 0..blocks { text.push("function handler${k}(req, res) {\n  const id = ${k}\n  return res.send(\"ok\", id)\n}\n\n") }
+    text
+}
+
+/// The second letter of a word in the largest file whose declarations are looked through (512 KB).
+/// This is the keystroke that gathers the suggestions; the ones after it only filter.
+pub fn bench_comp_auto(mut b: std.perf.Bencher) -> u64 {
+    let s = loaded("app.js", code_js(5800u64))
+    let at = s.docs[0u64].lines[15004u64]
+    edit(mut s.docs[0u64], at, at, "h")
+    let acc: u64 = 0
+    while b.step() {
+        update(mut s, .Typed("a"))
+        acc += s.comp_ui.hits.len()
+        update(mut s, .Key(ui.KeyIn.Backspace, ui.Mods {}))
+        comp_close(mut s)
+    }
+    acc
+}
+
+/// A pointer at rest on a name that none of eight open tabs declares: the most there is to look through.
+pub fn bench_describe_miss(mut b: std.perf.Bencher) -> u64 {
+    let s = loaded("app0.js", code_js(2000u64))
+    for k in 1..8u64 { show_doc(mut s, "app${k}.js", code_js(2000u64)) }
+    s.cur = 0u64
+    let at = s.docs[0u64].lines[2u64] + 9u64
+    let acc: u64 = 0
+    while b.step() {
+        if !describe(mut s, at, false) { acc += 1u64 }
+    }
+    acc
+}
+
+/// A state in a repository: a 5,000-line file with its authors, its marks and a change at line 10.
+fn in_git() -> State {
+    let head = code_js(1000u64)
+    let s = loaded("app.js", copy_str(head))
+    s.branch = copy_str("main")
+    let at = s.docs[0u64].lines[10u64]
+    edit(mut s.docs[0u64], at, at, "// new\n")
+    set_git_head_text(mut s.docs[0u64], head, 1000000u64)
+    s.docs[0u64].blame_commits.push(CommitInfo { sha: "0123456789abcdef0123456789abcdef01234567", short_sha: "0123456", author: "Ada", author_time: 1700000000i64, summary: "feat: handlers" })
+    for _ in 0..s.docs[0u64].lines.len() { s.docs[0u64].blame_lines.push(0u32) }
+    s.docs[0u64].blame_loaded = true
+    s.docs[0u64].blame_for = text_id(s.docs[0u64])
+    s.git.ready = true
+    for k in 0..2000u64 { s.git.loose.push(ChangedFile { path: "src/module${k % 40u64}/file${k}.js", added: k, removed: 3u64 }) }
+    s.git.count = 2000u64
+    lay_changes(mut s)
+    s
+}
+
+fn frames(mut b: std.perf.Bencher, s: State) -> u64 {
+    let w = ui.Scene.open<Msg>(8192, 1200.0, 760.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let acc: u64 = 0
+    while b.step() {
+        w.invalidate()
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+        acc += 1u64
+    }
+    acc
+}
+
+/// The editor with the author after the line, change marks and the branch's counts.
+pub fn bench_frame_git(mut b: std.perf.Bencher) -> u64 { let s = in_git(); frames(mut b, s) }
+
+/// The Changes tab over 2,000 changed files.
+pub fn bench_frame_changes(mut b: std.perf.Bencher) -> u64 {
+    let s = in_git()
+    s.side_changes = true
+    frames(mut b, s)
+}
+
+/// A change opened beside its mark.
+pub fn bench_frame_peek(mut b: std.perf.Bencher) -> u64 {
+    let s = in_git()
+    open_peek(mut s, 10u64)
+    frames(mut b, s)
+}
+
+/// The list of suggestions over the code.
+pub fn bench_frame_comp(mut b: std.perf.Bencher) -> u64 {
+    let s = in_git()
+    let at = s.docs[0u64].lines[4u64]
+    edit(mut s.docs[0u64], at, at, "ha")
+    comp_open(mut s)
+    frames(mut b, s)
+}
+
+/// Typing in a file with change marks: they only shift.
+pub fn bench_type_marked(mut b: std.perf.Bencher) -> u64 {
+    let s = in_git()
+    let at = s.docs[0u64].lines[2500u64]
+    s.docs[0u64].caret = at
+    s.docs[0u64].anchor = at
+    let acc: u64 = 0
+    while b.step() {
+        update(mut s, .Typed(";"))
+        acc += s.docs[0u64].text.len()
+    }
+    acc
+}
+
+/// What the loop does once after typing: the marks of 5,000 lines, from the text.
+pub fn bench_refresh_marks(mut b: std.perf.Bencher) -> u64 {
+    let s = in_git()
+    let acc: u64 = 0
+    while b.step() {
+        s.docs[0u64].git_stale = true
+        if refresh_marks(mut s.docs[0u64]) { acc += 1u64 }
+    }
+    acc
+}
+
+/// Reading git's status of 2,000 changed files (on its own thread).
+pub fn bench_status_parse(mut b: std.perf.Bencher) -> u64 {
+    let raw = "# branch.oid 1234\u{0}# branch.ab +2 -1\u{0}"
+    let nums = ""
+    for k in 0..2000u64 {
+        raw.push("1 .M N... 100644 100644 100644 0123456789 0123456789 src/file${k}.js\u{0}")
+        nums.push("${k}\t3\tsrc/file${k}.js\u{0}")
+    }
+    let out = GitStatus {}
+    let acc: u64 = 0
+    while b.step() {
+        parse_status(raw, mut out)
+        parse_numstat(nums, mut out.loose)
+        acc += out.loose.len()
     }
     acc
 }

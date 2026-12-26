@@ -33,19 +33,20 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
     let branch_w = status_branch_w(mut v, s)
     let lsp_w = status_lsp_w(mut v, s)
     let lsp_x: f32 = if branch_w > 0.0 { branch_w + 10.0 } else { 8.0 }
+    let bar = bar_map(mut v, s, width)
     let comp_on = s.comp_ui.open && !s.comp_ui.hits.is_empty()
     let comp_box: [f32; 4] = if comp_on { comp_rect(s, cw) } else { [0.0, 0.0, 0.0, 0.0] }
     let comp_first = s.comp_ui.first
     let comp_len = s.comp_ui.hits.len()
-    let hover_on = s.hover.open
-    let hover_box: [f32; 4] = if hover_on { hover_rect(s, cw) } else { [0.0, 0.0, 0.0, 0.0] }
-    let blame_on = s.blame_card_open
-    let blame_box: [f32; 4] = if blame_on { blame_card_rect(s, cw) } else { [0.0, 0.0, 0.0, 0.0] }
+    let card = card_map(mut v, s, cw)
+    // Where the author after the caret's line and the change marks take a press.
+    let ghost = ghost_spot(s, cw)
+    let has_marks = s.settings.git_gutter && !s.docs[n].git_hunks.is_empty() && can_edit(s.docs[n])
+    let known_cw = s.cell_w
     let top = s.docs[n].top
     let left = s.docs[n].left
     let dragging = s.dragging
-    let side_top = s.side_top
-    let side_rows = s.tree.len()
+    let smap = side_map(s)
     let side_grab = s.side_grab
     let side_scroll = side_most(s) > 0.0
     let map_line = map_first(s, height)
@@ -122,14 +123,31 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
         }
         v.row("body", ui.Box { h: .Fixed(height) }) { mut v =>
             if s.side {
-                v.col("side", ui.Box { w: .Fixed(side_now), h: .Fill, style: chrome }) { mut v => paint_side(mut v, s, height) }
+                v.col("side", ui.Box { w: .Fixed(side_now), h: .Fill, style: chrome }) { mut v =>
+                    match smap.view {
+                        .Files => paint_side(mut v, s, height)
+                        .Changes => { paint_changes(mut v, s, height); paint_side_edge(mut v, s, height, side_now) }
+                        .Past => { paint_past(mut v, s, height); paint_side_edge(mut v, s, height, side_now) }
+                    }
+                }
                 v.on_input(|move ev| {
                     let y = ev.y
                     let on_edge = ev.x >= side_now - SIDE_GRIP
-                    let on_sbar = side_scroll && !on_edge && ev.x >= side_now - SIDE_GRIP - 10.0
-                    let row = (std.f32.max(y - SIDE_HEAD + side_top, 0.0) / SIDE_ROW).to_u64()
+                    let on_sbar = side_scroll && !on_edge && ev.x >= side_now - SIDE_GRIP - 10.0 && y >= smap.head
                     match ev.kind {
-                        .Down { clicks, .. } => if on_edge { .Send(.SideEdgeDown(side_now - ev.x, clicks)) } else if on_sbar { .Send(.SideBarDown(y)) } else if y < SIDE_HEAD { .Pass } else { .Send(.Side(row, clicks)) }
+                        .Down { clicks, .. } => {
+                            if on_edge { return .Send(.SideEdgeDown(side_now - ev.x, clicks)) }
+                            if on_sbar { return .Send(.SideBarDown(y)) }
+                            match side_zone(smap, ev.x, y) {
+                                .Side(row) => .Send(.Side(row, clicks))
+                                .SideTabs(k) => .Send(.SideTab(k))
+                                .Commit(k) => .Send(.CommitPick(k))
+                                .Change(k) => .Send(.ChangePick(k))
+                                .ChangeAct(k) => .Send(.ChangeActPick(k))
+                                .Past(k) => .Send(.PastPick(k))
+                                _ => .Pass
+                            }
+                        }
                         .Move => {
                             if side_sizing {
                                 // A frame only for a new width.
@@ -138,7 +156,8 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                             }
                             else if side_grab { .Send(.SideBarDrag(y)) }
                             else {
-                                let z: Zone = if on_edge { .SideEdge } else if on_sbar { .SideBar } else if y >= SIDE_HEAD && row < side_rows { .Side(row) } else { .Nowhere }
+                                let z: Zone = if on_edge { .SideEdge } else if on_sbar { .SideBar } else { side_zone(smap, ev.x, y) }
+                                if z is .Side(row) && row >= smap.rows { z = .Nowhere }
                                 if z != zone { .Send(.Over(z)) } else { .Pass }
                             }
                         }
@@ -213,9 +232,11 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                 let cy = comp_box[1u64] - body_top
                 let on_comp = comp_on && x >= cx && x < cx + comp_box[2u64] && y >= cy && y < cy + comp_box[3u64]
                 let comp_row = if on_comp && y >= cy + 4.0 { comp_first + ((y - cy - 4.0) / COMP_ROW_H).to_u64() } else { NONE }
-                let bx = blame_box[0u64] - side_now
-                let by = blame_box[1u64] - body_top
-                let on_blame = blame_on && x >= bx && x < bx + blame_box[2u64] && y >= by && y < by + blame_box[3u64]
+                let in_card = on_card(card, x + side_now, y + body_top)
+                let card_k = if in_card { card_at(card, x + side_now, y + body_top) } else { NONE }
+                let own = split_n <= 1u64 || hit_pane == active_pane
+                let on_ghost = own && ghost[2u64] > 0.0 && x >= ghost[0u64] && x < ghost[2u64] && y >= ghost[1u64] && y < ghost[1u64] + lh
+                let on_mark = own && has_marks && px >= 0.0 && px < 8.0
                 let down = y - PAL_Y - PAL_HEAD
                 let on_row = on_panel && down >= 0.0 && down < rows.to_f32() * PAL_ROW
                 let row = first_row + (std.f32.max(down, 0.0) / PAL_ROW).to_u64()
@@ -230,14 +251,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                     .Down { clicks, .. } => {
                         if on_comp && comp_row < comp_len { .Send(.CompPick(comp_row)) }
                         else if on_comp { .Take }
-                        else if on_blame {
-                            let rel_y = y - by
-                            let rel_x = x - bx
-                            if rel_y >= blame_box[3u64] - 36.0 && rel_x >= 12.0 && rel_x < 110.0 { .Send(.BlameCardPick(0u64)) }
-                            else if rel_y >= blame_box[3u64] - 36.0 && rel_x >= 118.0 && rel_x < 216.0 { .Send(.BlameCardPick(1u64)) }
-                            else if rel_y >= blame_box[3u64] - 36.0 && rel_x >= 224.0 && rel_x < 306.0 { .Send(.BlameCardPick(2u64)) }
-                            else { .Take }
-                        }
+                        else if in_card { if card_k == NONE { .Take } else { .Send(.CardPick(card_k)) } }
                         else if on_row { .Send(.Pick(row)) }
                         else if flag != NONE { .Send(.FindFlag(flag)) }
                         else if on_panel { .Take }
@@ -248,6 +262,8 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                         else if blank && split_n <= 1u64 && clicks == 2u32 { .Send(.Run(1u64)) }
                         else if unop_hit != NONE { .Send(.UnopenedAction(unop_hit)) }
                         else if readonly && (split_n <= 1u64 || hit_pane == active_pane) { .Take }
+                        else if on_mark { .Send(.MarkPick(line)) }
+                        else if on_ghost { .Send(.GhostPick) }
                         else if px < p_gut && !blank && !ev.mods.cmd && !ev.mods.shift && !ev.mods.opt { .Send(.FoldClick(hit_pane, line)) }
                         else if split_n > 1u64 && hit_pane != active_pane { .Send(.PaneClick(hit_pane, line, col, ev.mods.shift, clicks)) }
                         else if ev.mods.cmd && ev.mods.shift { .Send(.AddCursor(line, col)) }
@@ -263,11 +279,13 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                         else if bar_grab { .Send(.BarDrag(y)) }
                         else if dragging { .Send(if on_term { .TermDrag(t_row, t_col) } else { .Drag(line, col) }) }
                         else {
-                            let z: Zone = if on_row { .Row } else if flag != NONE { .Flag(flag) } else if on_panel { .Panel }
+                            let z: Zone = if in_card { .Card(card_k) } else if on_row { .Row } else if flag != NONE { .Flag(flag) } else if on_panel { .Panel }
                                 else if greet != NONE { .Hello(greet) } else if unop_hit != NONE { .Unopened(unop_hit) }
                                 else if in_term && !on_bar { .Code }
-                                else if on_bar || blank || readonly { .Nowhere } else if px < p_gut { .Gutter } else { .Code }
-                            if z != zone { .Send(.Over(z)) }
+                                else if on_bar || blank || readonly { .Nowhere } else if on_mark { .Mark } else if on_ghost { .Ghost } else if px < p_gut { .Gutter } else { .Code }
+                            // The columns are this wide from now on: `describe_at` needs to know.
+                            if known_cw != cw { .Send(.Cell(cw, z)) }
+                            else if z != zone { .Send(.Over(z)) }
                             else if on_row && row != hit { .Send(.Hover(row)) }
                             else { .Pass }
                         }
@@ -276,7 +294,8 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                     .Up { .. } => .Send(.Release)
                     .Cancel => .Send(if held { .DragOff } else { .Release })
                     .Wheel { dx, dy, precise, .. } => {
-                        if on_panel { if dy != 0.0 { .Send(.PalWheel(dy > 0.0)) } else { .Take } }
+                        if in_card && card.card == .Problems { if dy != 0.0 { .Send(.ProblemWheel(dy > 0.0)) } else { .Take } }
+                        else if on_panel { if dy != 0.0 { .Send(.PalWheel(dy > 0.0)) } else { .Take } }
                         else if in_term && !ev.mods.cmd { if dy != 0.0 { .Send(.TermWheel(hit_pane, wheel(dy, precise, scroll_speed), t_row, t_col)) } else { .Take } }
                         else if ev.mods.shift && !ev.mods.cmd { .Send(.HScroll(if dy != 0.0 { dy } else { dx })) }
                         else if std.f32.abs(dx) > std.f32.abs(dy) { .Send(.HScroll(dx)) }
@@ -310,8 +329,17 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                 })
             }
         }
-        v.col("status", ui.Box { h: .Fixed(STATUS_H), style: chrome }) { mut v => paint_status(mut v, s, width, marks, branch_w, lsp_w) }
+        v.col("status", ui.Box { h: .Fixed(STATUS_H), style: chrome }) { mut v => paint_status(mut v, s, width, marks, branch_w, lsp_w, bar) }
         v.on_input(|move ev| {
+            let on_btn = bar_at(bar, ev.x)
+            if on_btn != NONE {
+                return match ev.kind {
+                    .Down { .. } => .Send(.BarPick(on_btn))
+                    .Move => if zone != .Bar(on_btn) { .Send(.Over(.Bar(on_btn))) } else { .Pass }
+                    .Leave => .Send(.Over(.Nowhere))
+                    _ => .Pass
+                }
+            }
             let on_branch = branch_w > 0.0 && ev.x >= 6.0 && ev.x < 6.0 + branch_w
             let on_lsp = lsp_w > 0.0 && ev.x >= lsp_x && ev.x < lsp_x + lsp_w
             let k: u64 = if ev.x < marks[0u64] || ev.x >= marks[3u64] { NONE } else if ev.x < marks[1u64] { 0u64 } else if ev.x < marks[2u64] { 1u64 } else { 2u64 }
@@ -356,33 +384,17 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
             v.col("gap", ui.Box { w: .Fixed(cx) }) { mut _v => }
             v.col("drop", ui.Box { w: .Fixed(cw_box), h: .Fill }) { mut v =>
                 v.col("space", ui.Box { h: .Fixed(cy) }) { mut _v => }
-                v.col("panel", ui.Box { h: .Fixed(ch_box), style: over }) { mut v => paint_comp_popup(mut v, s) }
+                v.col("panel", ui.Box { h: .Fixed(ch_box), style: over }) { mut v => paint_comp_popup(mut v, s, cw_box, ch_box, cw) }
             }
         }
     }
-    if hover_on {
-        let hx = hover_box[0u64]
-        let hy = hover_box[1u64]
-        let hw = hover_box[2u64]
-        let hh = hover_box[3u64]
-        v.row("hover_ui", ui.Box { h: .Fixed(hy + hh) }) { mut v =>
-            v.col("gap", ui.Box { w: .Fixed(hx) }) { mut _v => }
-            v.col("drop", ui.Box { w: .Fixed(hw), h: .Fill }) { mut v =>
-                v.col("space", ui.Box { h: .Fixed(hy) }) { mut _v => }
-                v.col("panel", ui.Box { h: .Fixed(hh), style: over }) { mut v => paint_hover_card(mut v, s, hw, hh) }
-            }
-        }
-    }
-    if blame_on {
-        let bx = blame_box[0u64]
-        let by = blame_box[1u64]
-        let bw = blame_box[2u64]
-        let bh = blame_box[3u64]
-        v.row("blame_ui", ui.Box { h: .Fixed(by + bh) }) { mut v =>
-            v.col("gap", ui.Box { w: .Fixed(bx) }) { mut _v => }
-            v.col("drop", ui.Box { w: .Fixed(bw), h: .Fill }) { mut v =>
-                v.col("space", ui.Box { h: .Fixed(by) }) { mut _v => }
-                v.col("panel", ui.Box { h: .Fixed(bh), style: over }) { mut v => paint_blame_card(mut v, s, bw, bh) }
+    if card.card != .Nothing {
+        let at = card.at
+        v.row("card", ui.Box { h: .Fixed(at[1u64] + at[3u64]) }) { mut v =>
+            v.col("gap", ui.Box { w: .Fixed(at[0u64]) }) { mut _v => }
+            v.col("drop", ui.Box { w: .Fixed(at[2u64]), h: .Fill }) { mut v =>
+                v.col("space", ui.Box { h: .Fixed(at[1u64]) }) { mut _v => }
+                v.col("panel", ui.Box { h: .Fixed(at[3u64]), style: over }) { mut v => paint_card(mut v, s, card, cw) }
             }
         }
     }

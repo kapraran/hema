@@ -192,7 +192,12 @@ Every file is `namespace hema`; folders are only for people. `*_tests.blood` sit
 - Parameters are read borrows: copy a `u64` into a local before changing it, or declare `mut x` and pass `mut x`.
 - Folders inside the package keep the parent namespace with no manifest.
 - `v.on_input` on containers: call after the container closes. A `Down` reply `.Send/.Take` captures the pointer and
-  focuses the node. The editor's focus path is `ui.key("frame").child("root").child("body").child("code")`.
+  focuses the node. The editor's focus path is `ui.key("frame").child("root").child("body").child("code")`. A node under
+  an open menu gets no keys, so `focus_keys` gives them to the menu's `veil`.
+- Only `test "name" { }` blocks run. A `pub fn test_x()` compiles and never runs.
+- Git: everything runs on `git_thread` and answers through `apply_git_done`. Status is asked for on save, on a change in
+  the folder and after Hema's own commands, one question at a time. Change marks only shift while typing; `refresh_marks`
+  works them out again from the loop.
 - `ui.app.Runner` (not `ui.app.run`) is used so `.Init` can be sent once the window is open.
 - `blood bench --compare` reports `CHECKSUM_MISMATCH` for benches returning their iteration count; that is only the
   iteration count changing, not a failure.

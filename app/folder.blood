@@ -79,7 +79,7 @@ fn refresh_tree(mut s: State) -> bool needs { std.sys.Fs } {
 
 /// The open folder's Git branch, or empty.
 fn folder_branch(s: State) -> str needs { std.sys.Fs } {
-    if s.settings.git_gutter && !s.no_folder { read_git_branch() } else { copy_str("") }
+    if !s.no_folder { read_git_branch() } else { copy_str("") }
 }
 
 /// Point the sidebar, the watcher and relative paths at the current folder.
@@ -90,7 +90,9 @@ fn show_folder(mut s: State) needs { std.sys.Fs, Win32 } {
     s.tree.clear()
     s.index.clear()
     s.side_top = 0.0
+    forget_git(mut s)
     if s.no_folder { return }
+    ask_git_status(mut s)
     load_gitignore(mut s)
     list_dir(".", 0u64, s.ignores, mut s.tree)
     watch_folder(mut s)

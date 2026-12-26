@@ -18,11 +18,20 @@ fn offset_to_line_col(d: Doc, at: u64) -> [u64; 2] {
     [l, clamped - d.lines[l]]
 }
 
+/// JSON files that by custom hold comments and trailing commas.
+fn allows_comments(path: str) -> bool {
+    let name = lowered(base_name(path))
+    name.ends_with(".jsonc") || name == ".hema.json" || (name.starts_with("tsconfig") && name.ends_with(".json")) || name == "jsconfig.json" || lowered(path).contains(".vscode/")
+}
+
 /// Fast single-pass JSON syntax check using stdlib `std.json.Value.parse`.
 fn diagnose_json(d: Doc, mut spans: Vec<DiagSpan>, mut msgs: Vec<DiagText>) {
     if d.text.trim().len() == 0u64 { return }
     try {
-        let _ = std.json.Value.parse(d.text)?
+        // Hema's own settings, like other files that are read this way, may hold comments. The copy
+        // without them keeps every offset.
+        if allows_comments(d.path) { let _ = std.json.Value.parse(plain_json(d.text))? }
+        else { let _ = std.json.Value.parse(d.text)? }
     } catch {
         std.json.Bad { at, .. } => {
             let lc = offset_to_line_col(d, at)
@@ -110,7 +119,7 @@ fn diagnose_brackets(d: Doc, mut spans: Vec<DiagSpan>, mut msgs: Vec<DiagText>) 
             let expect: u8 = if c == ')' { '(' } else if c == ']' { '[' } else { '{' }
             if stack_ch.is_empty() {
                 let lc = offset_to_line_col(d, i)
-                let msg = if c == ')' { "unmatched ')'" } else if c == ']' { "unmatched ']'" } else { "unmatched '}'" }
+                let msg = if c == ')' { "Unmatched ')'" } else if c == ']' { "Unmatched ']'" } else { "Unmatched '}'" }
                 insert_diag_sorted(mut spans, mut msgs, DiagSpan { line: lc[0u64], start: lc[1u64], end: lc[1u64] + 1u64, sev: .Error }, DiagText { msg: copy_str(msg), code: "bracket", source: "hema" })
             } else {
                 let top = stack_ch[stack_ch.len() - 1u64]
@@ -119,7 +128,7 @@ fn diagnose_brackets(d: Doc, mut spans: Vec<DiagSpan>, mut msgs: Vec<DiagText>) 
                     stack_at.truncate(stack_at.len() - 1u64)
                 } else {
                     let lc = offset_to_line_col(d, i)
-                    let msg = if c == ')' { "unexpected ')'" } else if c == ']' { "unexpected ']'" } else { "unexpected '}'" }
+                    let msg = if c == ')' { "Unexpected ')'" } else if c == ']' { "Unexpected ']'" } else { "Unexpected '}'" }
                     insert_diag_sorted(mut spans, mut msgs, DiagSpan { line: lc[0u64], start: lc[1u64], end: lc[1u64] + 1u64, sev: .Error }, DiagText { msg: copy_str(msg), code: "bracket", source: "hema" })
                 }
             }
@@ -135,7 +144,7 @@ fn diagnose_brackets(d: Doc, mut spans: Vec<DiagSpan>, mut msgs: Vec<DiagText>) 
         stack_ch.truncate(last)
         stack_at.truncate(last)
         let lc = offset_to_line_col(d, at)
-        let msg = if op == '(' { "unclosed '('" } else if op == '[' { "unclosed '['" } else { "unclosed '{'" }
+        let msg = if op == '(' { "Unclosed '('" } else if op == '[' { "Unclosed '['" } else { "Unclosed '{'" }
         insert_diag_sorted(mut spans, mut msgs, DiagSpan { line: lc[0u64], start: lc[1u64], end: lc[1u64] + 1u64, sev: .Error }, DiagText { msg: copy_str(msg), code: "bracket", source: "hema" })
         reported += 1u64
     }

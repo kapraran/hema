@@ -227,6 +227,7 @@ fn write_doc(mut s: State, i: u64) needs { std.sys.Fs, std.sys.Env } {
         s.armed = 0u64
         s.overwrite = 0u64
         s.note = copy_str("saved")
+        ask_git_status(mut s)
         config_changed(mut s, i)
     } else {
         s.note = copy_str("save failed")
@@ -375,7 +376,7 @@ fn replace_files(mut s: State) needs { std.sys.Fs, std.sys.Clock } {
 /// Everything the first frame shows: settings, last time's folder and tabs, and the files or
 /// folder named on the command line. `main` runs it before the window opens, so no empty editor
 /// flashes up first.
-fn load_start(mut s: State) needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, Win32 } {
+fn load_start(mut s: State) needs { std.sys.Fs, std.sys.Env, std.sys.Clock, Win32 } {
     load_settings(mut s)
     load_recent(mut s)
     // Restoring the tabs clears the note, and a mistake in the settings has to be seen.
@@ -444,8 +445,13 @@ fn is_folder(path: str) -> bool needs { std.sys.Fs } {
 
 fn focus_editor(mut cmds: ui.Cmds<Msg>) { cmds.focus(ui.key("frame").child("root").child("body").child("code")) }
 
+/// Hand the keyboard to what takes the keys now. An open menu covers the editor, which gets none then.
+fn focus_keys(menu: Menu, mut cmds: ui.Cmds<Msg>) {
+    if menu == .Closed { focus_editor(mut cmds) } else { cmds.focus(ui.key("frame").child("veil")) }
+}
+
 /// Carry out whatever `update` asked of the outside world.
-fn perform(mut s: State, mut cmds: ui.Cmds<Msg>, host: u64) needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, ui.WindowHost, Dwm, Win32, Shell } {
+fn perform(mut s: State, mut cmds: ui.Cmds<Msg>, host: u64) needs { std.sys.Fs, std.sys.Env, std.sys.Clock, ui.WindowHost, Dwm, Win32, Shell } {
     let want = s.request
     s.request = .Nothing
     let i = s.cur
@@ -480,7 +486,7 @@ fn perform(mut s: State, mut cmds: ui.Cmds<Msg>, host: u64) needs { std.sys.Fs, 
             record_recent_folder(mut s, s.root)
         }
         .Reload => { reload(mut s); s.docs[s.cur].git_loaded = false }
-        .Sync => { sync_disk(mut s); sync_pics(mut s); s.branch = folder_branch(s) }
+        .Sync => { sync_disk(mut s); sync_pics(mut s); s.branch = folder_branch(s); ask_git_status(mut s) }
         .Reveal => {
             let c = s.cur
             let path = copy_str(if s.target.len() > 0u64 { s.target } else { s.docs[c].path })
@@ -565,14 +571,10 @@ fn perform(mut s: State, mut cmds: ui.Cmds<Msg>, host: u64) needs { std.sys.Fs, 
         .ListBranches => {
             list_git_branches(mut s.branches)
             if s.branches.is_empty() {
-                s.note = copy_str("no local git branches found")
+                s.note = copy_str("There are no branches yet")
             } else {
                 open_choice(mut s, .Branch)
             }
-        }
-        .SwitchBranch => {
-            let name = copy_str(s.open_next)
-            switch_git_branch(mut s, name)
         }
         .Copy | .Cut => {
             let t = term_at(s, i)
@@ -587,7 +589,8 @@ fn perform(mut s: State, mut cmds: ui.Cmds<Msg>, host: u64) needs { std.sys.Fs, 
         }
         .Paste => {
             if ui.engine.host_clipboard_read(host) is .Some(t) {
-                if s.mode == .Edit {
+                if typing_commit(s) { type_commit(mut s, t) }
+                else if s.mode == .Edit {
                     let k = term_at(s, i)
                     if k != NONE { s.terms[k].sel = .None; s.terms[k].ops.push(.Paste(copy_str(t))) }
                     else if can_edit(s.docs[i]) { paste(mut s.docs[i], t); reveal(mut s) }
@@ -606,7 +609,7 @@ fn perform(mut s: State, mut cmds: ui.Cmds<Msg>, host: u64) needs { std.sys.Fs, 
     flush_images(mut s, host)
     flush_mark(mut s, host)
     // A click on a panel or menu takes the keyboard with it; hand it back to the editor.
-    if s.refocus { s.refocus = false; focus_editor(mut cmds) }
+    if s.refocus { s.refocus = false; focus_keys(s.menu, mut cmds) }
     let c = s.cur
     let lh = line_h(s)
     if !is_readonly_doc(s.docs[c]) {

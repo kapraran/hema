@@ -447,7 +447,7 @@ test "the menu bar opens, slides, runs an entry and closes" {
     let w = ui.Scene.open<Msg>(4096, 1200.0, 760.0)
     let sh = ui.FakeShell {}
     let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
-    let view = title_x(block_w(s), 4u64)
+    let view = title_x(block_w(s), MENU_VIEW)
     // The button on the left opens "File".
     w.input_with(mut s, .Down { x: 16.0, y: 12.0 }, draw, test_on)
     assert s.menu == .Bar(0u64)
@@ -455,7 +455,7 @@ test "the menu bar opens, slides, runs an entry and closes" {
     let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
     // Sliding to "View" switches menus.
     w.input_with(mut s, .Move { x: view + 10.0, y: 12.0 }, draw, test_on)
-    assert s.menu == .Bar(4u64)
+    assert s.menu == .Bar(MENU_VIEW)
     let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
     // Its fourth entry, under a separator, toggles the side bar.
     let shown = s.side

@@ -27,11 +27,11 @@ test "parse_blame_porcelain deduplicates commits and marks uncommitted lines" {
 
 test "format_relative_age handles seconds through years" {
     assert(format_relative_age(1000i64, 1020i64) == "just now")
-    assert(format_relative_age(1000i64, 1300i64) == "5m ago")
-    assert(format_relative_age(1000i64, 11800i64) == "3h ago")
-    assert(format_relative_age(1000i64, 173800i64) == "2d ago")
-    assert(format_relative_age(1000i64, 10369000i64) == "4mo ago")
-    assert(format_relative_age(1000i64, 31537000i64) == "1y ago")
+    assert(format_relative_age(1000i64, 1300i64) == "5 minutes ago")
+    assert(format_relative_age(1000i64, 11800i64) == "3 hours ago")
+    assert(format_relative_age(1000i64, 173800i64) == "2 days ago")
+    assert(format_relative_age(1000i64, 10369000i64) == "4 months ago")
+    assert(format_relative_age(1000i64, 31537000i64) == "1 year ago")
 }
 
 test "parse_git_log and parse_stash_list parse tab-delimited output" {
@@ -57,7 +57,7 @@ test "git_box coalesces stale HEAD and blame generations" {
     let batch: Vec<GitJob> = [
         GitJob { id: 1u64, gen: 1u64, kind: .Blame, path: copy_str("a.blood") }
         GitJob { id: 2u64, gen: 2u64, kind: .Blame, path: copy_str("b.blood") }
-        GitJob { id: 3u64, gen: 1u64, kind: .StashList }
+        GitJob { id: 3u64, gen: 1u64, kind: .Action, arg1: copy_str("fetch") }
     ]
     let start = give_git_jobs(mut box, mut batch)
     assert(start)

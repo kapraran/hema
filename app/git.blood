@@ -1,7 +1,7 @@
 namespace hema
 
-// Git integration: branch name from `.git/HEAD`, one-shot `git show HEAD:<path>` on file open,
-// fast pure-Blood line diff for gutter bars, hunk jumping (`Alt+F5`), and hunk revert.
+// Git integration: branch names from `.git`, the fast pure-Blood line diff behind the change marks,
+// and going from change to change (`Alt+F5`).
 
 const GIT_CLEAN: u8 = 0
 const GIT_ADDED: u8 = 1
@@ -53,6 +53,7 @@ fn set_git_head_text(mut d: Doc, head_text: str, max_bytes: u64) {
     if n == 0u64 || n > max_bytes {
         d.git_head_text = copy_str("")
         d.git_marks.clear()
+        d.git_hunks.clear()
         return
     }
     d.git_head_text = copy_str(head_text)
@@ -66,35 +67,38 @@ fn set_git_head_text(mut d: Doc, head_text: str, max_bytes: u64) {
     compute_git_diff(mut d)
 }
 
-/// Load `HEAD:<d.path>` once via `git show` (zero console flash on Windows, 300 ms timeout).
-fn load_git_head(mut d: Doc, max_bytes: u64) needs { std.sys.Process } {
-    d.git_loaded = true
-    if d.blank || d.path.len() == 0u64 || is_absolute(d.path) || d.text.len() > max_bytes { return }
-    let spec = "HEAD:${d.path}"
-    let cmd = std.sys.command("git")
-    std.sys.arg(mut cmd, "show")
-    std.sys.arg(mut cmd, spec)
-    std.sys.timeout(mut cmd, 300000000u64)
-    let cmds: Vec<std.sys.Command> = []
-    cmds.push(move cmd)
-    try {
-        let outs = std.sys.run_batch(cmds, 1u64)?
-        if !outs.is_empty() && !outs[0u64].timed_out {
-            if outs[0u64].status is std.sys.Exit.Code { code } && code == 0u8 {
-                set_git_head_text(mut d, outs[0u64].stdout, max_bytes)
-            }
-        }
-    } catch {
-        std.sys.IoError { .. } => {}
-    }
+/// Keep the marks beside their lines after an edit at line `l0` that replaced `gone` line breaks by
+/// `added`. The diff reads the whole file, which no keystroke should wait for: the loop does it on
+/// its next look (`refresh_marks`).
+fn shift_marks(mut d: Doc, l0: u64, gone: u64, added: u64) {
+    d.git_stale = true
+    let n = d.git_marks.len()
+    if l0 >= n { return }
+    if d.git_marks[l0] != GIT_ADDED { d.git_marks[l0] = GIT_MODIFIED }
+    if gone == added { return }
+    let next: Vec<u8> = []
+    next.reserve(n + added)
+    for k in 0..l0 + 1u64 { next.push(d.git_marks[k]) }
+    for _k in 0..added { next.push(GIT_ADDED) }
+    for k in std.num.min(l0 + 1u64 + gone, n)..n { next.push(d.git_marks[k]) }
+    d.git_marks = move next
 }
 
-/// Fast line-level diff between `d.git_head` and `d.lines` -> `d.git_marks`.
+/// Work out the marks again if edits have only moved them. True when it had to.
+fn refresh_marks(mut d: Doc) -> bool {
+    if !d.git_stale { return false }
+    compute_git_diff(mut d)
+    true
+}
+
+/// Fast line-level diff between `d.git_head` and `d.lines` -> `d.git_marks` and `d.git_hunks`.
 /// Common prefix and suffix are stripped in O(N), and the middle changed window uses exact LCS
 /// when small (<= 300 lines) or linear fallback when huge.
 fn compute_git_diff(mut d: Doc) {
     let n_cur = d.lines.len()
     let n_old = d.git_head.len()
+    d.git_stale = false
+    d.git_hunks.clear()
     d.git_marks.clear()
     if n_old == 0u64 || n_cur == 0u64 { return }
     // Hash current lines.
@@ -124,6 +128,9 @@ fn compute_git_diff(mut d: Doc) {
     let c_len = n_cur - pref - suf
     let o_len = n_old - pref - suf
 
+    if c_len == 0u64 || o_len == 0u64 || c_len > 300u64 || o_len > 300u64 {
+        d.git_hunks.push(GitHunk { a: pref, b: pref + c_len, oa: pref, ob: pref + o_len })
+    }
     if c_len == 0u64 && o_len > 0u64 {
         // Pure deletion at `pref`.
         let mark_at = if pref > 0u64 { pref - 1u64 } else { 0u64 }
@@ -189,6 +196,7 @@ fn compute_git_diff(mut d: Doc) {
             }
             let dc = ci - run_c0
             let do_n = oi - run_o0
+            d.git_hunks.push(GitHunk { a: pref + run_c0, b: pref + ci, oa: pref + run_o0, ob: pref + oi })
             if dc == 0u64 && do_n > 0u64 {
                 let at = if pref + run_c0 > 0u64 { pref + run_c0 - 1u64 } else { 0u64 }
                 if d.git_marks[at] == GIT_CLEAN { d.git_marks[at] = GIT_DELETED }
@@ -209,37 +217,35 @@ fn compute_git_diff(mut d: Doc) {
 fn next_git_hunk(mut s: State, back: bool) {
     let i = s.cur
     if s.docs[i].view_mode == .Diff { next_diff_hunk(mut s, back); return }
-    let marks = s.docs[i].git_marks
-    let n = marks.len()
-    if n == 0u64 { s.note = copy_str("no git changes"); return }
-    let cur_l = line_of(s.docs[i], s.docs[i].caret)
-    // Collect hunk start lines (transition from CLEAN to non-CLEAN, or line 0 if non-CLEAN).
-    let starts: Vec<u64> = []
-    let l: u64 = 0
-    while l < n {
-        if marks[l] != GIT_CLEAN && (l == 0u64 || marks[l - 1u64] == GIT_CLEAN) {
-            starts.push(l)
-        }
-        l += 1u64
-    }
-    if starts.is_empty() { s.note = copy_str("no git changes"); return }
-    let target = starts[0u64]
-    if !back {
-        let found = false
-        for st in starts {
-            if st > cur_l { target = st; found = true; break }
-        }
-        if !found { target = starts[0u64] }
-    } else {
-        target = starts[starts.len() - 1u64]
-        let k = starts.len()
-        while k > 0u64 {
-            k -= 1u64
-            if starts[k] < cur_l { target = starts[k]; break }
-        }
-    }
+    let _ = refresh_marks(mut s.docs[i])
+    if s.docs[i].git_hunks.is_empty() { s.note = copy_str("Nothing has changed since the last commit"); return }
+    let k = next_hunk(s.docs[i], line_of(s.docs[i], s.docs[i].caret), back)
     push_nav(mut s)
-    jump(mut s, target)
+    jump(mut s, hunk_line(s.docs[i].git_hunks[k]))
+}
+
+/// The line that shows the mark of `h`: removed lines are marked on the one before them.
+fn hunk_line(h: GitHunk) -> u64 { if h.a == h.b && h.a > 0u64 { h.a - 1u64 } else { h.a } }
+
+/// The change after line `l`, or before it, starting over at the ends. There is at least one.
+fn next_hunk(d: Doc, l: u64, back: bool) -> u64 {
+    let n = d.git_hunks.len()
+    if back {
+        let k = n
+        while k > 0u64 { k -= 1u64; if hunk_line(d.git_hunks[k]) < l { return k } }
+        return n - 1u64
+    }
+    for k in 0..n { if hunk_line(d.git_hunks[k]) > l { return k } }
+    0u64
+}
+
+/// The change marked on line `l`, or `NONE`.
+fn hunk_at(d: Doc, l: u64) -> u64 {
+    for k in 0..d.git_hunks.len() {
+        let h = d.git_hunks[k]
+        if hunk_line(h) == l || (l >= h.a && l < h.b) { return k }
+    }
+    NONE
 }
 
 // ---- branch listing and switching -------------------------------------------
@@ -292,9 +298,8 @@ fn parse_packed_refs(text: str, mut out: Vec<str>) {
     }
 }
 
-/// Collect local branch names: pure Blood `.git/refs/heads` + `.git/packed-refs` first
-/// (sub-millisecond), falling back to `git for-each-ref` for worktrees or submodules.
-fn list_git_branches(mut out: Vec<str>) needs { std.sys.Fs, std.sys.Process } {
+/// Collect local branch names from `.git/refs/heads` and `.git/packed-refs`, without running git.
+fn list_git_branches(mut out: Vec<str>) needs { std.sys.Fs } {
     out.clear()
     walk_ref_heads(".git/refs/heads", "", 0u64, mut out)
     try {
@@ -303,34 +308,6 @@ fn list_git_branches(mut out: Vec<str>) needs { std.sys.Fs, std.sys.Process } {
     } catch {
         std.sys.IoError { .. } => {}
         std.Malformed { .. } => {}
-    }
-    if out.is_empty() {
-        let cmd = std.sys.command("git")
-        std.sys.arg(mut cmd, "for-each-ref")
-        std.sys.arg(mut cmd, "--format=%(refname:short)")
-        std.sys.arg(mut cmd, "refs/heads")
-        std.sys.timeout(mut cmd, 500000000u64)
-        let cmds: Vec<std.sys.Command> = []
-        cmds.push(move cmd)
-        try {
-            let outs = std.sys.run_batch(cmds, 1u64)?
-            if !outs.is_empty() && !outs[0u64].timed_out {
-                if outs[0u64].status is std.sys.Exit.Code { code } && code == 0u8 {
-                    let raw = outs[0u64].stdout
-                    let n = raw.len()
-                    let pos: u64 = 0
-                    while pos < n {
-                        let nl = std.bytes.find_byte(raw, pos, n, 10u8)
-                        let e = if nl > pos && raw.byte(nl - 1u64) == 13u8 { nl - 1u64 } else { nl }
-                        if e > pos { push_unique_branch(mut out, copy_str(raw[pos..e])) }
-                        if nl >= n { break }
-                        pos = nl + 1u64
-                    }
-                }
-            }
-        } catch {
-            std.sys.IoError { .. } => {}
-        }
     }
     // Insertion sort (branch lists are small).
     let i: u64 = 1
@@ -359,40 +336,5 @@ fn first_note_line(t: str) -> str {
         if nl >= n { break }
         pos = nl + 1u64
     }
-    copy_str("branch switch failed")
-}
-
-/// Run `git checkout <branch>` and refresh the workspace state on success.
-fn switch_git_branch(mut s: State, name: str) needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
-    if name.len() == 0u64 || name == s.branch { return }
-    let cmd = std.sys.command("git")
-    std.sys.arg(mut cmd, "checkout")
-    std.sys.arg(mut cmd, name)
-    std.sys.timeout(mut cmd, 5000000000u64)
-    let cmds: Vec<std.sys.Command> = []
-    cmds.push(move cmd)
-    try {
-        let outs = std.sys.run_batch(cmds, 1u64)?
-        if !outs.is_empty() && !outs[0u64].timed_out {
-            if outs[0u64].status is std.sys.Exit.Code { code } && code == 0u8 {
-                s.branch = read_git_branch()
-                s.index.clear()
-                let _ = refresh_tree(mut s)
-                sync_disk(mut s)
-                let k: u64 = 0
-                while k < s.docs.len() {
-                    s.docs[k].git_loaded = false
-                    k += 1u64
-                }
-                s.note = "switched to ${s.branch}"
-                return
-            }
-            let err = if outs[0u64].stderr.len() > 0u64 { outs[0u64].stderr } else { outs[0u64].stdout }
-            s.note = first_note_line(err)
-            return
-        }
-        s.note = copy_str("git checkout timed out")
-    } catch {
-        std.sys.IoError { .. } => s.note = copy_str("git not found")
-    }
+    copy_str("Git failed")
 }

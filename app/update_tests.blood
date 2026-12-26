@@ -160,7 +160,7 @@ test "closing every file keeps the unsaved ones" {
 
 test "every palette command and menu entry has a name" {
     for k in 0..ACTION_COUNT { assert command_name(k).len() > 0u64 }
-    for m in [Menu.Bar(0u64), Menu.Bar(1u64), Menu.Bar(2u64), Menu.Bar(3u64), Menu.Bar(4u64), Menu.Text, Menu.TabTitle, Menu.SideFile, Menu.SideFileMd, Menu.SideFolder] {
+    for m in [Menu.Bar(0u64), Menu.Bar(1u64), Menu.Bar(2u64), Menu.Bar(3u64), Menu.Bar(4u64), Menu.Bar(5u64), Menu.Bar(6u64), Menu.Text, Menu.TextGit, Menu.Change, Menu.Term, Menu.TabTitle, Menu.SideFile, Menu.SideFileMd, Menu.SideFolder, Menu.SideRoot] {
         for id in menu_items(m) {
             if id != SEP { let text = menu_text(id); assert text[0u64].len() > 0u64 }
         }

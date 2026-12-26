@@ -84,7 +84,12 @@ fn right_press(mut s: State, window: u64) -> Option<[f32; 2]> needs { Win32 } {
     // The low bit catches a click that came and went between two wakes.
     let pressed = (state & 1i16) != 0i16 || (down && !s.right_down)
     s.right_down = down
-    if !pressed || Win32.foreground() != window { return .None }
+    if pressed { pointer_at(s, window) } else { .None }
+}
+
+/// The pointer over this window, in its points; nothing while another one is in front.
+fn pointer_at(s: State, window: u64) -> Option<[f32; 2]> needs { Win32 } {
+    if Win32.foreground() != window { return .None }
     let point: [i32; 2] = [0i32; 2]
     let rect: [i32; 4] = [0i32; 4]
     let _ = Win32.cursor_pos(mut point[..])

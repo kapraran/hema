@@ -203,6 +203,14 @@ fn icon_color(k: FileIcon, th: Theme) -> u32 {
     }
 }
 
+/// The line that resizes the sidebar, wider under the pointer.
+fn paint_side_edge(mut v: ui.View<Msg>, s: State, height: f32, side: f32) {
+    let th = theme(s.theme)
+    let grip = s.side_sizing || s.zone == .SideEdge
+    let wide: f32 = if grip { 2.0 } else { 1.0 }
+    fill(mut v, side - wide, 0.0, wide, height, ink(if grip { faint(th) } else { seam(th) }))
+}
+
 fn paint_side(mut v: ui.View<Msg>, s: State, height: f32) {
     let th = theme(s.theme)
     let bright = ink(th.fg)
@@ -210,8 +218,8 @@ fn paint_side(mut v: ui.View<Msg>, s: State, height: f32) {
     let quiet = ink(faint(th))
     let guide = ink(seam(th))
     let side = side_w(s)
-    let grip = s.side_sizing || s.zone == .SideEdge
-    fill(mut v, side - (if grip { 2.0 } else { 1.0 }), 0.0, if grip { 2.0 } else { 1.0 }, height, if grip { ink(faint(th)) } else { guide })
+    paint_side_edge(mut v, s, height, side)
+    let head = side_head(s)
     let dirty_any = false
     let dcheck: u64 = 0
     while dcheck < s.docs.len() {
@@ -221,7 +229,7 @@ fn paint_side(mut v: ui.View<Msg>, s: State, height: f32) {
     let k = (s.side_top / SIDE_ROW).to_u64()
     let i = s.cur
     while k < s.tree.len() {
-        let y = SIDE_HEAD + k.to_f32() * SIDE_ROW - s.side_top
+        let y = head + k.to_f32() * SIDE_ROW - s.side_top
         if y > height { break }
         let x = 12.0 + s.tree[k].depth.to_f32() * 14.0
         let on = s.tree[k].path == s.docs[i].path
@@ -262,10 +270,16 @@ fn paint_side(mut v: ui.View<Msg>, s: State, height: f32) {
         }
         k += 1u64
     }
+    paint_side_scroll(mut v, s, height, side)
+    if s.branch.len() > 0u64 { paint_side_tabs(mut v, s, th, side) }
+}
+
+/// The scroll bar of whichever view the sidebar shows.
+fn paint_side_scroll(mut v: ui.View<Msg>, s: State, height: f32, side: f32) {
     let most = side_most(s)
-    if most > 0.0 {
-        let tall = std.f32.max(height * height / (most + height), 28.0)
-        let lit = s.side_grab || s.zone == .SideBar
-        round_fill(mut v, side - SIDE_GRIP - (if lit { 6.0 } else { 4.0 }), (height - tall) * std.f32.min(s.side_top / most, 1.0), if lit { 5.0 } else { 3.0 }, tall, 2.0, ink(if lit { faint(th) } else { edge(th) }))
-    }
+    if most <= 0.0 { return }
+    let th = theme(s.theme)
+    let tall = std.f32.max(height * height / (most + height), 28.0)
+    let lit = s.side_grab || s.zone == .SideBar
+    round_fill(mut v, side - SIDE_GRIP - (if lit { 6.0 } else { 4.0 }), (height - tall) * std.f32.min(side_at(s) / most, 1.0), if lit { 5.0 } else { 3.0 }, tall, 2.0, ink(if lit { faint(th) } else { edge(th) }))
 }

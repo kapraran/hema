@@ -62,7 +62,7 @@ fn command(mut s: State, key: ui.KeyIn, shift: bool) {
             else if c == 112u32 && shift { open_palette(mut s, .Command) }
             else if c == 112u32 { open_palette(mut s, .Goto) }
             else if c == 111u32 { close_palette(mut s); s.request = if shift { .PickFolder } else { .PickFile } }
-            else if c == 103u32 && shift { open_git_hub(mut s) }
+            else if c == 103u32 && shift { toggle_changes(mut s) }
             else if c == 103u32 { open_palette(mut s, .Goto); s.query = copy_str(":") }
             else if c == 110u32 { new_tab(mut s) }
             else if c == 119u32 {
@@ -209,8 +209,21 @@ fn viewer_key(mut s: State, key: ui.KeyIn) -> bool {
     true
 }
 
+/// Escape puts away the question on the bar or the open card before it reaches the text. The card
+/// of a name came by itself, so it does not use up the key.
+fn put_away(mut s: State) -> bool {
+    clear_failure(mut s)
+    if s.git_ask != .Nothing { disarm_git(mut s); return true }
+    let was = card_open(s)
+    close_cards(mut s)
+    was != .Nothing && was != .Name
+}
+
 fn key_press(mut s: State, key: ui.KeyIn, mods: ui.Mods) {
     if s.menu != .Closed && menu_key(mut s, key) { return }
+    if typing_commit(s) && commit_key(mut s, key, mods) { return }
+    if s.mode == .Edit && key is .Escape && !s.comp_ui.open && put_away(mut s) { return }
+    if mods.cmd && mods.opt && !mods.shift && key is .Char { ch } && (ch == 103u32 || ch == 71u32) { open_git_hub(mut s); return }
     if s.mode == .Edit && !editor_chord(key, mods) {
         let t = term_at(s, s.cur)
         if t != NONE { term_key(mut s, t, key, mods); return }
@@ -263,11 +276,12 @@ fn key_press(mut s: State, key: ui.KeyIn, mods: ui.Mods) {
     s.armed = 0u64
     let i = s.cur
     if !can_edit(s.docs[i]) { return }
-    hover_close(mut s)
+    disarm_git(mut s)
+    close_cards(mut s)
     let at = s.docs[i].caret
     let shift = mods.shift
     match key {
-        .Escape => { comp_close(mut s); s.blame_card_open = false; disarm_git(mut s); s.docs[i].anchor = at; s.docs[i].extra.clear() }
+        .Escape => { comp_close(mut s); s.docs[i].anchor = at; s.docs[i].extra.clear() }
         .Left => { comp_close(mut s); move_all(mut s, .Left, shift) }
         .Right => { comp_close(mut s); move_all(mut s, .Right, shift) }
         .Up => move_all(mut s, .Up(1u64), shift)

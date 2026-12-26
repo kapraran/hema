@@ -342,9 +342,6 @@ fn unopened_at(x: f32, y: f32) -> u64 {
     else { (down / UNOPENED_ROW).to_u64() }
 }
 
-/// How far the sidebar scrolls.
-fn side_most(s: State) -> f32 { std.f32.max(s.tree.len().to_f32() * SIDE_ROW + SIDE_HEAD * 2.0 - body_h(s), 0.0) }
-
 // ---- word wrap --------------------------------------------------------------
 
 /// One painted row: the bytes `[start, end)` of line `line`.

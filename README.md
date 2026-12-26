@@ -21,12 +21,13 @@ Zero Electron, zero LSPs, ~54 MB RAM. Named after Greek *αίμα* (*aíma*, blo
 - **Sidebar**: resizable folder tree, live watch, recent folders, new file/folder, rename, delete to Recycle Bin, copy path.
 - **Editing**: multiple cursors, box selection, code folding, indent guides, join lines, auto-pairs, bracket matching, optional Vim mode (`editor.vim`). The same file can open in several tabs, kept in sync, so Markdown source and preview update each other live. Language, indentation and line ending from the status bar.
 - **Search**: regex, whole word, case and in-selection; find and replace in files, with counts before writing.
-- **Git**: clickable branch switcher in the status bar, diff gutter markers (added / modified / deleted) and hunk navigation.
+- **Code help, no LSP**: suggestions while you type, a description when the pointer rests on a name, and problems (brackets, JSON, merge conflicts) listed from the status bar.
+- **Git**: a Changes tab in the sidebar to stage, commit, push, pull and stash; change marks that open the old lines beside the text, with revert; who changed the line, at its end; line and file history. The branch in the status bar opens everything else. Git runs on its own thread, so typing never waits for it.
 - **Languages**: 30+, no LSP. Blood, Rust, Go, JS/TS/JSX/TSX, Python, C/C++, Java, C#, Swift, Kotlin, Zig, Dart, PHP, Ruby, Lua, Shell, PowerShell, Batch, SQL, GraphQL, Protobuf, HTML/XML/SVG/Vue/Svelte/Astro, CSS/SCSS/Less, JSON/JSONC, YAML/TOML/INI, Markdown, Diff, Dockerfile, Makefile, CMake, Terraform/HCL.
 - **Terminal**: `` Ctrl+` `` opens your shell in the open folder as a tab, on its own thread. `terminal.shell` picks pwsh, Windows PowerShell, cmd or a command line.
 - **Viewers**: Markdown preview with images from the project (no web fetch, width via `ui.markdownWidth`), side-by-side tab diff (with inline highlights and hunk jumping), CSV/TSV table, images with zoom and optional upscale, hex view.
 - **Files**: atomic saves, crash recovery, live reload on disk changes, placeholders for binary or oversized files (`files.maxSizeMb`).
-- **Config**: 28 colour schemes, minimap, `.editorconfig`, JSONC settings in `%USERPROFILE%\.hema.json`.
+- **Config**: 30 colour schemes, minimap, `.editorconfig`, JSONC settings in `%USERPROFILE%\.hema.json`.
 
 ## Agent CLI (`hema`)
 
@@ -153,7 +154,13 @@ cd hema
 | `F3` / `Shift+F3` | Next / previous match |
 | `Enter` / `Ctrl+Enter` | While replacing: this match / all matches |
 | `Ctrl+Shift+F` / `Ctrl+Shift+H` | Find in files / replace in files |
-| `Alt+F5` / `Shift+Alt+F5` | Next / previous Git hunk |
+| `Ctrl+Space` | Suggest (`Tab` takes it, `Enter` starts a new line until you pick with the arrows) |
+| `Alt+H` | Describe the name at the caret |
+| `F8` / `Shift+F8` | Next / previous problem |
+| `Ctrl+Shift+G` / `Ctrl+Alt+G` | Changes in the sidebar / all Git commands |
+| `Alt+F5` / `Shift+Alt+F5` | Next / previous change |
+| `Alt+G` / `Alt+Shift+H` | Who changed this line / line history |
+| `Alt+B` | Show or hide who changed the line |
 | `Ctrl+=` / `Ctrl+-` / `Ctrl+0` | Zoom in / out / reset (text & images) |
 | `Ctrl+O` / `Ctrl+Shift+O` | Open file / folder |
 | `Ctrl+B` / `F11` | Toggle sidebar / fullscreen |
@@ -188,10 +195,15 @@ Run **Preferences: Settings** from the command palette to edit `%USERPROFILE%\.h
   "editor.trimWhitespace": false,
   "editor.finalNewline": false,
   "editor.scrollSpeed": 3,
+  "editor.diagnostics": true,     // problems
+  "editor.highlightWord": true,
+  "editor.gitBlame": true,        // who changed the line
 
   "files.maxSizeMb": 64,
   "files.maxIndexedFiles": 4000,
   "git.maxFileSizeKb": 512,
+  "git.historyLimit": 100,
+  "git.timeoutMs": 3000,
 
   "search.caseSensitive": false,
   "search.wholeWord": false,

@@ -4,7 +4,7 @@ namespace hema
 // A pick wins over the file name, `.editorconfig` and the settings, and is kept in the session.
 
 /// What the prompt box offers in `.Choose` mode.
-@derive(Copy, Eq) pub enum Choice { Indent, Ending, Lang, Branch, DiffTab, Lsp, GitHub, GitHistory, Stash, StashAction }
+@derive(Copy, Eq) pub enum Choice { Indent, Ending, Lang, Branch, DiffTab, GitHub, GitHistory, Stash, StashAction }
 
 const LANG_COUNT: u64 = 35
 const LANGS: [Lang; 35] = [
@@ -14,7 +14,8 @@ const LANGS: [Lang; 35] = [
 ]
 
 const INDENT_COUNT: u64 = 8
-const LSP_CHOICE_COUNT: u64 = 5
+/// Rows of the Git list from here on are the heads of its groups.
+const GIT_HEAD: u64 = 1000
 
 /// Indentation `k` of the list: spaces a step (0 for tabs), and columns a tab spans (0 keeps it).
 fn indent_choice(k: u64) -> [u64; 2] {
@@ -36,8 +37,7 @@ fn choice_count(s: State, c: Choice) -> u64 {
         .Lang => LANG_COUNT
         .Branch => s.branches.len()
         .DiffTab => s.diff_cands.len()
-        .Lsp => LSP_CHOICE_COUNT
-        .GitHub => GIT_HUB_COUNT
+        .GitHub => GIT_CMD_COUNT
         .GitHistory => s.git_log.len()
         .Stash => s.stashes.len()
         .StashAction => STASH_ACT_COUNT
@@ -61,21 +61,23 @@ fn choice_label(s: State, c: Choice, k: u64) -> str {
             let d = s.docs[idx]
             if d.path.len() == 0u64 { copy_str("untitled") } else { status_path(s.root, d.path) }
         }
-        .Lsp => {
-            match k {
-                0u64 => copy_str("Next Diagnostic (F8)")
-                1u64 => copy_str("Previous Diagnostic (Shift+F8)")
-                2u64 => copy_str("Autocomplete (Ctrl+Space)")
-                3u64 => copy_str("Hover Info (Alt+H)")
-                _ => "LSP Status: ${lsp_status_label(s.lsp_status)}"
-            }
-        }
-        .GitHub => git_hub_label(k)
-        .GitHistory => if k < s.git_log.len() { commit_log_label(s.git_log[k], s.now_sec) } else { copy_str("") }
-        .Stash => if k < s.stashes.len() { stash_label(s.stashes[k]) } else { copy_str("") }
+        .GitHub => if k >= GIT_HEAD { git_group_name(s, k - GIT_HEAD) } else { git_cmd_name(s, GIT_CMDS[k]) }
+        .GitHistory => if k < s.git_log.len() { copy_str(s.git_log[k].summary) } else { copy_str("") }
+        .Stash => if k < s.stashes.len() { stash_name(s.stashes[k]) } else { copy_str("") }
         .StashAction => stash_act_label(k)
     }
 }
+
+/// What stands at the end of a choice's row.
+fn choice_detail(s: State, c: Choice, k: u64) -> str {
+    if c == .GitHub && k < GIT_HEAD { return git_cmd_detail(s, GIT_CMDS[k]) }
+    if c == .GitHistory && k < s.git_log.len() { return commit_byline(s.git_log[k], s.git.me, s.now_sec) }
+    if c == .Stash && k < s.stashes.len() { return copy_str(s.stashes[k].age) }
+    copy_str("")
+}
+
+/// A row that only names the group under it.
+fn is_choice_head(s: State, id: u64) -> bool { s.mode == .Choose && s.choosing == .GitHub && id >= GIT_HEAD }
 
 /// The entry that holds now, or the first.
 fn choice_now(s: State) -> u64 {
@@ -90,7 +92,7 @@ fn choice_now(s: State) -> u64 {
                 k + 1u64 < INDENT_COUNT && to[0u64] == d.unit && (d.unit > 0u64 || to[1u64] == d.tab)
             }
             .Branch => k < s.branches.len() && s.branches[k] == s.branch
-            .DiffTab | .Lsp | .GitHub | .GitHistory | .Stash | .StashAction => false
+            .DiffTab | .GitHub | .GitHistory | .Stash | .StashAction => false
         }
         if same { return k }
         k += 1u64
@@ -100,22 +102,46 @@ fn choice_now(s: State) -> u64 {
 
 /// Offer the choices, with the present one highlighted.
 fn open_choice(mut s: State, c: Choice) {
-    if c != .Branch && c != .DiffTab && c != .Lsp && c != .GitHub && c != .GitHistory && c != .Stash && c != .StashAction && (s.docs[s.cur].blank || !can_edit(s.docs[s.cur])) {
+    if (c == .Lang || c == .Indent || c == .Ending) && (s.docs[s.cur].blank || !can_edit(s.docs[s.cur])) {
         s.note = copy_str("nothing to set for this view")
         return
     }
     s.choosing = c
     open_palette(mut s, .Choose)
-    s.hit = choice_now(s)
+    // The first row of the Git list is a head.
+    s.hit = if c == .GitHub { 1u64 } else { choice_now(s) }
+}
+
+/// The Git list with nothing typed: each group under its head, less what has nothing to act on.
+fn lay_git_list(mut s: State) {
+    let last = NONE
+    for k in 0..GIT_CMD_COUNT {
+        if !git_can(s, GIT_CMDS[k]) { continue }
+        let g = git_group(k)
+        if g != last { s.hits.push(GIT_HEAD + g); last = g }
+        s.hits.push(k)
+    }
+}
+
+/// Fresh counts came in while the Git list is open: keep the highlighted command under the eye.
+fn relay_git_list(mut s: State) {
+    if s.mode != .Choose || s.choosing != .GitHub || s.query.len() > 0u64 { return }
+    let id = if s.hit < s.hits.len() { s.hits[s.hit] } else { NONE }
+    s.hits.clear()
+    lay_git_list(mut s)
+    s.hit = 1u64
+    for k in 0..s.hits.len() { if s.hits[k] == id { s.hit = k } }
 }
 
 /// List what the query leaves of the choices: names holding it as typed, then looser matches.
 fn choice_filter(mut s: State) {
     let c = s.choosing
     let total = choice_count(s, c)
+    if c == .GitHub && s.query.len() == 0u64 { lay_git_list(mut s); s.hit = 1u64; return }
     let passes: u64 = if s.query.len() == 0u64 { 1u64 } else { 2u64 }
     for pass in 0..passes {
         for k in 0..total {
+            if c == .GitHub && !git_can(s, GIT_CMDS[k]) { continue }
             if ranked(choice_label(s, c, k), s.query, pass) { s.hits.push(k) }
         }
     }
@@ -149,11 +175,13 @@ fn choose(mut s: State, k: u64) {
                 let target = copy_str(s.branches[k])
                 if s.git_branch_for_diff {
                     s.git_branch_for_diff = false
-                    s.note = "loading diff vs ${target}…"
-                    queue_git_job(mut s, GitJob { kind: .BranchDiff, path: copy_str(s.docs[i].path), arg1: move target })
+                    let path = git_path(s)
+                    let t = tab_of_file(s, path)
+                    let vid = if t == NONE { 0u64 } else { name_doc(mut s, t) }
+                    s.git_busy = copy_str("Loading…")
+                    queue_git_job(mut s, GitJob { kind: .BranchDiff, path: move path, arg1: move target, doc_vid: vid })
                 } else if target != s.branch {
-                    s.open_next = move target
-                    s.request = .SwitchBranch
+                    queue_action(mut s, "switch_branch", "", target, "Switching…")
                 }
             }
         }
@@ -163,25 +191,12 @@ fn choose(mut s: State, k: u64) {
                 open_diff_tabs(mut s, i, other)
             }
         }
-        .Lsp => {
-            match k {
-                0u64 => jump_diag(mut s, false)
-                1u64 => jump_diag(mut s, true)
-                2u64 => comp_open(mut s)
-                3u64 => hover_toggle(mut s)
-                _ => {
-                    let msg = if s.lsp_note.len() > 0u64 { s.lsp_note } else { lsp_status_label(s.lsp_status) }
-                    s.note = "LSP: ${msg}"
-                }
-            }
-        }
-        .GitHub => run_git_hub(mut s, k)
+        .GitHub => if k < GIT_CMD_COUNT { git_do(mut s, GIT_CMDS[k]) }
         .GitHistory => {
             if k < s.git_log.len() {
-                let c = s.git_log[k]
-                let path = if s.git_log_path.len() > 0u64 { copy_str(s.git_log_path) } else { copy_str(s.docs[i].path) }
-                s.note = "loading ${c.short_sha} diff…"
-                queue_git_job(mut s, GitJob { kind: .CommitDiff, path, arg1: copy_str(c.sha), arg2: copy_str(c.short_sha) })
+                let path = copy_str(s.git_log_path)
+                let sha = copy_str(s.git_log[k].sha)
+                show_commit(mut s, path, sha)
             }
         }
         .Stash => {

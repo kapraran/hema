@@ -6,7 +6,10 @@ namespace hema
 fn cursor_for(z: Zone) -> ui.PointerCursor {
     match z {
         .Code => ui.PointerCursor.Text
-        .Gutter | .Tab(_, _) | .TabClose(_, _) | .More(_) | .Side(_) | .Row | .Title(_) | .Folder | .SideToggle | .Flag(_) | .Hello(_) | .Unopened(_) | .Status(_) | .Branch | .Lsp => ui.PointerCursor.Pointer
+        .Gutter | .Tab(_, _) | .TabClose(_, _) | .More(_) | .Side(_) | .Row | .Title(_) | .Folder | .SideToggle | .Flag(_) | .Hello(_) | .Unopened(_) | .Status(_) | .Branch | .Lsp
+            | .Ghost | .Mark | .Bar(_) | .SideTabs(_) | .Change(_) | .ChangeAct(_) | .Past(_) => ui.PointerCursor.Pointer
+        .Commit(k) => if k == GIT_BOX { ui.PointerCursor.Text } else { ui.PointerCursor.Pointer }
+        .Card(k) => if k == NONE { ui.PointerCursor.Default } else { ui.PointerCursor.Pointer }
         .SideEdge => ui.PointerCursor.ResizeEW
         .Nowhere | .Map | .Panel | .SideBar => ui.PointerCursor.Default
     }
@@ -39,9 +42,19 @@ fn right_click(mut s: State, x: f32, y: f32) {
             _ => close_menu(mut s)
         }
     } else if x < side_w(s) {
-        let inside = y - top - SIDE_HEAD
-        let row = (std.f32.max(inside + s.side_top, 0.0) / SIDE_ROW).to_u64()
-        if inside >= 0.0 && row < s.tree.len() {
+        let map = side_map(s)
+        let zone = side_zone(map, x, y - top)
+        if map.view != .Files {
+            // Only the changed files have a menu: a head or a stash has its own buttons.
+            let k = match zone { .Change(k) | .ChangeAct(k) => k, _ => NONE }
+            let path = change_path(s, k)
+            if path.len() == 0u64 { close_menu(mut s); return }
+            open_menu(mut s, .Change, x, y)
+            s.target = move path
+            return
+        }
+        let row = if zone is .Side(r) { r } else { NONE }
+        if row < s.tree.len() {
             let m = if s.tree[row].dir { Menu.SideFolder }
                 else if Lang.from_name(s.tree[row].path) == .Markdown { Menu.SideFileMd }
                 else { Menu.SideFile }
@@ -64,7 +77,7 @@ fn right_click(mut s: State, x: f32, y: f32) {
             focus_pane(mut s, p)
         }
         let i = s.cur
-        open_menu(mut s, if s.docs[i].term != 0u64 { .Term } else { .Text }, x, y)
+        open_menu(mut s, if s.docs[i].term != 0u64 { .Term } else if s.branch.len() > 0u64 && in_repo(s.docs[i]) && can_edit(s.docs[i]) { .TextGit } else { .Text }, x, y)
         if s.docs[i].view_mode != .Source { return }
         // Outside the selection, the click also moves the caret there. The column is
         // estimated from the mono face's width: only drawing can measure it.
@@ -89,6 +102,17 @@ fn pick_tab(mut s: State, t: u64) {
     s.cur = t
 }
 
+/// Fold or unfold the block that starts on a visual row.
+fn fold_row(mut s: State, vrow: u64) {
+    let c = s.cur
+    if !can_edit(s.docs[c]) { return }
+    let dl = line_of(s.docs[c], point(s, vrow, 0u64))
+    let _ = toggle_fold(mut s.docs[c], dl)
+    // What is left may be shorter than how far down it was scrolled.
+    let top = s.docs[c].top
+    if !s.wrap { scroll_to(mut s, top) }
+}
+
 pub fn update(mut s: State, move msg: Msg) {
     let i = s.cur
     match move msg {
@@ -97,9 +121,18 @@ pub fn update(mut s: State, move msg: Msg) {
         .Typed(t) => {
             close_menu(mut s)
             if s.mode != .Edit { type_query(mut s, t) }
+            else if typing_commit(s) { type_commit(mut s, t) }
             else if s.docs[i].term != 0u64 { let k = term_at(s, i); if k != NONE { term_text(mut s, k, t) } }
             else if vim_typed(mut s, t) {}
-            else if can_edit(s.docs[i]) { s.armed = 0u64; hover_close(mut s); type_text_paired(mut s.docs[i], t, s.settings.auto_pairs); comp_sync_query(mut s); reveal(mut s) }
+            else if can_edit(s.docs[i]) {
+                s.armed = 0u64
+                disarm_git(mut s)
+                clear_failure(mut s)
+                close_cards(mut s)
+                type_text_paired(mut s.docs[i], t, s.settings.auto_pairs)
+                comp_typed(mut s)
+                reveal(mut s)
+            }
         }
         .Key(k, m) => {
             // Any key lets go of a dragged tab; Escape does nothing more than that.
@@ -115,8 +148,6 @@ pub fn update(mut s: State, move msg: Msg) {
         .HScroll(dx) => scroll_sideways(mut s, dx)
         .Click(l, col, shift, clicks) => {
             close_palette(mut s)
-            comp_close(mut s)
-            hover_close(mut s)
             s.armed = 0u64
             s.dragging = true
             s.refocus = true
@@ -171,14 +202,7 @@ pub fn update(mut s: State, move msg: Msg) {
             focus_pane(mut s, p)
             close_palette(mut s)
             s.refocus = true
-            let c = s.cur
-            if can_edit(s.docs[c]) {
-                let dl = line_of(s.docs[c], point(s, vrow, 0u64))
-                let _ = toggle_fold(mut s.docs[c], dl)
-                // What is left may be shorter than how far down it was scrolled.
-                let top = s.docs[c].top
-                if !s.wrap { scroll_to(mut s, top) }
-            }
+            fold_row(mut s, vrow)
         }
         .PaneClick(p, l, col, shift, clicks) => {
             focus_pane(mut s, p)
@@ -268,24 +292,17 @@ pub fn update(mut s: State, move msg: Msg) {
                 }
             }
         }
-        .SideWheel(dy) => {
-            let most = side_most(s)
-            let y = std.f32.min(std.f32.max(s.side_top + dy, 0.0), most)
-            s.side_top = y
-        }
+        .SideWheel(dy) => { let y = side_at(s) + dy; side_to(mut s, y) }
         .SideBarDown(y) => {
             let most = side_most(s)
             if most > 0.0 {
                 let h = body_h(s)
                 let tall = std.f32.max(h * h / (most + h), 28.0)
-                let thumb_y = (h - tall) * std.f32.min(s.side_top / most, 1.0)
-                if y < thumb_y || y >= thumb_y + tall {
-                    let to = (y - tall / 2.0) * most / std.f32.max(h - tall, 1.0)
-                    s.side_top = std.f32.min(std.f32.max(to, 0.0), most)
-                }
+                let thumb_y = (h - tall) * std.f32.min(side_at(s) / most, 1.0)
+                if y < thumb_y || y >= thumb_y + tall { side_to(mut s, (y - tall / 2.0) * most / std.f32.max(h - tall, 1.0)) }
                 s.side_grab = true
                 s.grab_y = y
-                let top = s.side_top
+                let top = side_at(s)
                 s.grab_top = top
             }
         }
@@ -295,7 +312,7 @@ pub fn update(mut s: State, move msg: Msg) {
                 let h = body_h(s)
                 let tall = std.f32.max(h * h / (most + h), 28.0)
                 let to = s.grab_top + (y - s.grab_y) * most / std.f32.max(h - tall, 1.0)
-                s.side_top = std.f32.min(std.f32.max(to, 0.0), most)
+                side_to(mut s, to)
             }
         }
         .SideEdgeDown(off, clicks) => {
@@ -329,8 +346,8 @@ pub fn update(mut s: State, move msg: Msg) {
         .BarDrag(y) => drag_bar(mut s, y)
         .FindFlag(k) => { s.refocus = true; toggle_flag(mut s, k) }
         .Run(id) => { s.refocus = true; run_command(mut s, id) }
-        .Pick(row) => { if row < s.hits.len() { s.hit = row; submit(mut s) } }
-        .Hover(row) => { if row < s.hits.len() { s.hit = row; preview(mut s) } }
+        .Pick(row) => { if row < s.hits.len() && !is_choice_head(s, s.hits[row]) { s.hit = row; submit(mut s) } }
+        .Hover(row) => { if row < s.hits.len() && !is_choice_head(s, s.hits[row]) { s.hit = row; preview(mut s) } }
         .PalWheel(down) => { let k: ui.KeyIn = if down { .Down } else { .Up }; prompt_key(mut s, k) }
         .Over(zone) => { s.zone = zone; s.pointer = cursor_for(zone) }
         .CloseWindow => request_quit(mut s)
@@ -365,12 +382,35 @@ pub fn update(mut s: State, move msg: Msg) {
             else { open_git_hub(mut s) }
         }
         .CompPick(idx) => { s.refocus = true; let _ = comp_accept(mut s, idx) }
-        .LspPick => {
+        .LspPick => { s.refocus = true; s.mode = .Edit; toggle_problems(mut s) }
+        .LspReady => if s.docs[i].lsp_diags.is_empty() { s.problems_open = false }
+        .GitReady => {}
+        .SideTab(k) => {
             s.refocus = true
-            if s.mode == .Choose && s.choosing == .Lsp { close_palette(mut s) } else { open_choice(mut s, .Lsp) }
+            close_palette(mut s)
+            if (k == 1u64) != s.side_changes { toggle_changes(mut s) }
         }
-        .LspReady | .GitReady => {}
-        .BlameCardPick(k) => { s.refocus = true; blame_card_action(mut s, k) }
+        .CommitPick(k) => { s.refocus = true; close_palette(mut s); press_commit(mut s, k) }
+        .ChangePick(k) => { s.refocus = true; close_palette(mut s); press_change(mut s, k) }
+        .ChangeActPick(k) => { s.refocus = true; close_palette(mut s); press_act(mut s, k) }
+        .PastPick(k) => { s.refocus = true; close_palette(mut s); pick_past(mut s, k) }
+        .BarPick(k) => { s.refocus = true; press_bar(mut s, k) }
+        .GhostPick => { s.refocus = true; s.mode = .Edit; toggle_blame_card(mut s) }
+        .MarkPick(vrow) => {
+            s.refocus = true
+            let was = s.peek.open
+            let old = s.peek.hunk
+            let l = if s.wrap { unwrap(s, vrow, 0u64).anchor } else { visual_to_doc_line(s.docs[i], vrow) }
+            close_palette(mut s)
+            open_peek(mut s, l)
+            // A second press on the same mark puts the change away.
+            if was && s.peek.open && s.peek.hunk == old { s.peek.open = false }
+            // A row without a mark is plain gutter.
+            else if !s.peek.open { fold_row(mut s, vrow) }
+        }
+        .CardPick(k) => { s.refocus = true; press_card(mut s, k) }
+        .ProblemWheel(down) => scroll_problems(mut s, down)
+        .Cell(w, zone) => { s.cell_w = w; s.zone = zone; s.pointer = cursor_for(zone) }
         .TermDown(p, row, col, shift, clicks) => { focus_pane(mut s, p); term_down(mut s, row, col, shift, clicks) }
         .TermDrag(row, col) => term_drag(mut s, row, col)
         .TermWheel(p, dy, row, col) => term_wheel(mut s, p, dy, row, col)

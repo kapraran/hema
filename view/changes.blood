@@ -1,0 +1,143 @@
+namespace hema
+
+// Paints the sidebar's tabs, the changes and a file's commits. Only rows in view are drawn.
+
+/// The strip over the rows, painted after them: they scroll away under it.
+fn paint_side_tabs(mut v: ui.View<Msg>, s: State, th: Theme, side: f32) {
+    fill(mut v, 0.0, 0.0, side - 1.0, SIDE_HEAD + SIDE_TABS, ink(th.side))
+    let half = (side - 16.0) / 2.0
+    let count = if s.git.count > 0u64 { "Changes  ${s.git.count}" } else { copy_str("Changes") }
+    let names = [copy_str("Files"), count]
+    for k in 0..2u64 {
+        let x = 8.0 + k.to_f32() * half
+        let on = (k == 1u64) == s.side_changes
+        let hover = s.zone == .SideTabs(k)
+        if on || hover { round_fill(mut v, x, SIDE_HEAD, half, SIDE_ROW, 6.0, ink(if on { raised(th) } else { hovered(th) })) }
+        label_mid(mut v, names[k], x, SIDE_HEAD, half, SIDE_ROW, ink(if on || hover { th.fg } else { soft(th) }), sans())
+    }
+}
+
+/// A button on the sidebar: raised, and brighter under the pointer.
+fn side_button(mut v: ui.View<Msg>, th: Theme, name: str, x: f32, y: f32, w: f32, h: f32, hover: bool, on: bool) {
+    round_fill(mut v, x, y, w, h, 6.0, ink(if hover && on { mix(th.side, th.fg, 40u32) } else { raised(th) }))
+    label_mid(mut v, name, x, y, w, h, ink(if on { th.fg } else { faint(th) }), sans())
+}
+
+/// The name of a changed file; a new folder keeps its slash.
+fn change_name(path: str) -> str {
+    if path.ends_with("/") { "${base_name(path[0u64..path.len() - 1u64])}/" } else { base_name(path) }
+}
+
+fn paint_changes(mut v: ui.View<Msg>, s: State, height: f32) {
+    let th = theme(s.theme)
+    let side = side_w(s)
+    let right = side - 16.0
+    let shown = copy_str(s.docs[s.cur].diff_path)
+    let k = (s.change_top / SIDE_ROW).to_u64()
+    while k < s.git_rows.len() {
+        let y = CHANGE_HEAD + k.to_f32() * SIDE_ROW - s.change_top
+        if y > height - CHANGE_FOOT { break }
+        let over = s.zone == .Change(k) || s.zone == .ChangeAct(k)
+        match s.git_rows[k] {
+            .Head(g) => {
+                let name: str = if g == 0u64 { "Staged" } else if g == 1u64 { "Not staged" } else { "Stashes" }
+                label(mut v, name, 16.0, y, right - 90.0, SIDE_ROW, ink(dimmed(th)), sans())
+                if g == 1u64 { label_end(mut v, "Stage all", right - 80.0, y, 80.0, SIDE_ROW, ink(if s.zone == .ChangeAct(k) { th.fg } else { soft(th) }), sans()) }
+            }
+            .Staged(f) => paint_changed(mut v, s, th, s.git.staged[f], k, y, side, over, s.git.staged[f].path == shown)
+            .Loose(f) => paint_changed(mut v, s, th, s.git.loose[f], k, y, side, over, s.git.loose[f].path == shown)
+            .Kept(f) => {
+                if over { round_fill(mut v, 8.0, y + 1.0, side - 16.0, SIDE_ROW - 2.0, 6.0, ink(hovered(th))) }
+                label(mut v, stash_name(s.stashes[f]), 16.0, y, right - 24.0, SIDE_ROW, ink(if over { th.fg } else { soft(th) }), sans())
+            }
+        }
+        k += 1u64
+    }
+    if s.git.ready && s.git_rows.is_empty() { label(mut v, "No changes", 16.0, CHANGE_HEAD, right - 16.0, SIDE_ROW, ink(faint(th)), sans()) }
+    paint_side_scroll(mut v, s, height, side)
+    // The rows scroll away under these.
+    fill(mut v, 0.0, 0.0, side - 1.0, CHANGE_HEAD - 6.0, ink(th.side))
+    paint_side_tabs(mut v, s, th, side)
+    let wide = side - 16.0
+    let at = ui.Rect.new(8.0, COMMIT_Y, wide, COMMIT_H)
+    let _ = v.paint_rect(ui.PaintRect { at, fill: ink(th.bg), radius: 6.0, border_w: 1.0, border_color: ink(if s.commit_on { faint(th) } else { edge(th) }) })
+    let room = wide - 22.0
+    // The end of a long message is what is being typed.
+    let from: u64 = 0
+    while from < s.commit_text.len() && v.measure_text(s.commit_text[from..s.commit_text.len()], sans()) > room {
+        from = std.num.min(from + 8u64, s.commit_text.len())
+        while from < s.commit_text.len() && is_cont(s.commit_text.byte(from)) { from += 1u64 }
+    }
+    let typed = s.commit_text[from..s.commit_text.len()]
+    if s.commit_text.len() == 0u64 { label(mut v, "Commit message", if s.commit_on { 22.0 } else { 18.0 }, COMMIT_Y, room, COMMIT_H, ink(faint(th)), sans()) }
+    else { label(mut v, typed, 18.0, COMMIT_Y, room + 8.0, COMMIT_H, ink(th.fg), sans()) }
+    if s.commit_on { fill(mut v, 18.0 + v.measure_text(typed, sans()), COMMIT_Y + 8.0, 2.0, COMMIT_H - 16.0, ink(th.accent)) }
+    let can = s.git.count > 0u64
+    let lit = s.zone == .Commit(GIT_GO)
+    round_fill(mut v, 8.0, COMMIT_GO_Y, wide, COMMIT_H, 6.0, ink(if !can { raised(th) } else if lit { mix(th.fg, th.bg, 30u32) } else { th.fg }))
+    label_mid(mut v, commit_label(s), 8.0, COMMIT_GO_Y, wide, COMMIT_H, ink(if can { th.bg } else { faint(th) }), sans())
+    // What there is to send and fetch.
+    let y = height - CHANGE_FOOT
+    fill(mut v, 0.0, y, side - 1.0, CHANGE_FOOT, ink(th.side))
+    let names = [
+        if s.git.ahead > 0u64 { "Push ${s.git.ahead}" } else { copy_str("Push") }
+        if s.git.behind > 0u64 { "Pull ${s.git.behind}" } else { copy_str("Pull") }
+        copy_str("Fetch")
+    ]
+    let w = foot_w(side)
+    for b in 0..3u64 {
+        side_button(mut v, th, names[b], 8.0 + b.to_f32() * (w + 8.0), y + 8.0, w, 30.0, s.zone == .Commit(GIT_PUSH + b), true)
+    }
+}
+
+fn paint_changed(mut v: ui.View<Msg>, s: State, th: Theme, f: ChangedFile, k: u64, y: f32, side: f32, over: bool, on: bool) {
+    let right = side - 16.0
+    if on || over { round_fill(mut v, 8.0, y + 1.0, side - 16.0, SIDE_ROW - 2.0, 6.0, ink(if on { raised(th) } else { hovered(th) })) }
+    let end = right
+    if over {
+        let act = change_act(s, k)
+        label_end(mut v, act, right - 70.0, y, 70.0, SIDE_ROW, ink(if s.zone == .ChangeAct(k) { th.fg } else { soft(th) }), sans())
+        end = right - v.measure_text(act, sans())
+    } else if f.kind == '?' {
+        end = right - v.measure_text("New", sans())
+        label(mut v, "New", end, y, 40.0, SIDE_ROW, ink(th.added), sans())
+    } else if f.kind == 'D' {
+        end = right - v.measure_text("Deleted", sans())
+        label(mut v, "Deleted", end, y, 60.0, SIDE_ROW, ink(th.removed), sans())
+    } else {
+        if f.removed > 0u64 {
+            let t = "−${f.removed}"
+            end -= v.measure_text(t, sans())
+            label(mut v, t, end, y, right - end + 4.0, SIDE_ROW, ink(th.removed), sans())
+            end -= 6.0
+        }
+        if f.added > 0u64 {
+            let t = "+${f.added}"
+            let w = v.measure_text(t, sans())
+            end -= w
+            label(mut v, t, end, y, w + 4.0, SIDE_ROW, ink(th.added), sans())
+        }
+    }
+    label(mut v, change_name(f.path), 16.0, y, std.f32.max(end - 24.0, 20.0), SIDE_ROW, ink(if on || over { th.fg } else { soft(th) }), sans())
+}
+
+/// The commits of a history tab.
+fn paint_past(mut v: ui.View<Msg>, s: State, height: f32) {
+    let th = theme(s.theme)
+    let side = side_w(s)
+    let k = (s.past.top / PAST_ROW).to_u64()
+    while k < s.past.commits.len() {
+        let y = PAST_HEAD + k.to_f32() * PAST_ROW - s.past.top
+        if y > height { break }
+        let on = k == s.past.at
+        let hover = s.zone == .Past(k)
+        if on || hover { round_fill(mut v, 8.0, y + 1.0, side - 16.0, PAST_ROW - 2.0, 6.0, ink(if on { raised(th) } else { hovered(th) })) }
+        let c = s.past.commits[k]
+        label(mut v, c.summary, 16.0, y + 6.0, side - 32.0, 20.0, ink(if on || hover { th.fg } else { soft(th) }), sans())
+        label(mut v, commit_byline(c, s.git.me, s.now_sec), 16.0, y + 26.0, side - 32.0, 20.0, ink(dimmed(th)), sans())
+        k += 1u64
+    }
+    paint_side_scroll(mut v, s, height, side)
+    fill(mut v, 0.0, 0.0, side - 1.0, PAST_HEAD, ink(th.side))
+    label(mut v, "History of ${base_name(s.past.path)}", 16.0, SIDE_HEAD, side - 32.0, SIDE_ROW, ink(dimmed(th)), sans())
+}

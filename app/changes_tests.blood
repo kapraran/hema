@@ -1,0 +1,243 @@
+namespace hema
+
+/// `a.go` open in a repository, compared with `head`.
+fn repo_with(head: str, now: str) -> State {
+    let s = new_state()
+    show_doc(mut s, "a.go", copy_str(now))
+    s.branch = copy_str("main")
+    set_git_head_text(mut s.docs[0u64], head, 1000000u64)
+    s.docs[0u64].blame_loaded = true
+    update(mut s, .Window(1200.0, 760.0))
+    s
+}
+
+fn some_status() -> GitStatus {
+    let out = GitStatus {}
+    // An entry is a line of fields; the zero byte ends it.
+    let raw = "# branch.oid 1234\u{0}# branch.head main\u{0}# branch.ab +2 -1\u{0}1 M. N... 100644 100644 100644 aa bb src/one file.go\u{0}1 MM N... 100644 100644 100644 aa bb two.go\u{0}2 R. N... 100644 100644 100644 aa bb R100 new.go\u{0}old.go\u{0}? notes/\u{0}"
+    parse_status(raw, mut out)
+    out.ready = true
+    out
+}
+
+test "git's status is read, names with spaces and renames too" {
+    let g = some_status()
+    assert g.upstream && g.ahead == 2u64 && g.behind == 1u64 && g.count == 4u64 && g.tip != 0u64
+    assert g.staged.len() == 3u64 && g.loose.len() == 2u64
+    assert g.staged[0u64].path == "src/one file.go" && g.staged[1u64].path == "two.go" && g.staged[2u64].path == "new.go"
+    assert g.loose[0u64].path == "two.go" && g.loose[1u64].path == "notes/" && g.loose[1u64].kind == '?'
+    parse_numstat("3\t1\tsrc/one file.go\u{0}10\t0\ttwo.go\u{0}1\t2\t\u{0}old.go\u{0}new.go\u{0}", mut g.staged)
+    assert g.staged[0u64].added == 3u64 && g.staged[0u64].removed == 1u64
+    assert g.staged[1u64].added == 10u64
+    assert g.staged[2u64].added == 1u64 && g.staged[2u64].removed == 2u64
+}
+
+test "the changes tab lists what is staged and what is not, and a click acts on it" {
+    let s = repo_with("one\n", "one\n")
+    s.git = some_status()
+    lay_changes(mut s)
+    assert s.git_rows.len() == 7u64 && s.git_rows[0u64] == .Head(0u64) && s.git_rows[4u64] == .Head(1u64)
+    assert commit_label(s) == "Commit 3 files"
+    assert branch_state(s) == "4 changed, 2 to push, 1 to pull"
+    s.side_changes = true
+    let m = side_map(s)
+    assert m.view == .Changes
+    let y = CHANGE_HEAD + SIDE_ROW * 5.5
+    assert side_zone(m, 40.0, y) == .Change(5u64)
+    assert side_zone(m, m.wide - 20.0, y) == .ChangeAct(5u64)
+    assert side_zone(m, 40.0, COMMIT_Y + 4.0) == .Commit(GIT_BOX)
+    assert side_zone(m, m.wide - 20.0, SIDE_HEAD + 4.0) == .SideTabs(1u64)
+    assert side_zone(m, 40.0, CHANGE_HEAD + SIDE_ROW * 9.5) == .Nowhere
+    // Staging what is not staged yet.
+    update(mut s, .ChangeActPick(5u64))
+    assert s.git_jobs.len() == 1u64 && s.git_jobs[0u64].arg1 == "stage" && s.git_jobs[0u64].path == "two.go"
+    // Its right-click menu knows the file as well.
+    update(mut s, .RightClick(40.0, TAB_H + y))
+    assert s.menu == .Change && s.target == "two.go"
+}
+
+test "typing goes to the commit message until it is left" {
+    let s = repo_with("one\n", "one\n")
+    s.git = some_status()
+    lay_changes(mut s)
+    update(mut s, .Run(90u64))
+    assert s.side_changes && typing_commit(s)
+    for t in ["fix", ": a", "b"] { update(mut s, .Typed(copy_str(t))) }
+    update(mut s, .Key(ui.KeyIn.Space, ui.Mods {}))
+    update(mut s, .Typed("x\ny"))
+    update(mut s, .Key(ui.KeyIn.Backspace, ui.Mods {}))
+    assert s.commit_text == "fix: ab " && s.docs[0u64].text == "one\n"
+    update(mut s, .Key(ui.KeyIn.Enter, ui.Mods {}))
+    let n = s.git_jobs.len()
+    assert s.git_jobs[n - 1u64].arg1 == "commit" && s.git_jobs[n - 1u64].arg2 == "fix: ab"
+    // A click in the text goes back to it.
+    update(mut s, .Click(0u64, 0u64, false, 1u32))
+    update(mut s, .Release)
+    update(mut s, .Typed("!"))
+    assert s.docs[0u64].text == "!one\n"
+}
+
+test "the git list has heads that cannot be picked" {
+    let s = repo_with("one\n", "one\ntwo\n")
+    s.git = some_status()
+    update(mut s, .BranchPick)
+    assert s.mode == .Choose && s.choosing == .GitHub
+    assert is_choice_head(s, s.hits[0u64]) && !is_choice_head(s, s.hits[s.hit])
+    let at = s.hit
+    update(mut s, .Hover(0u64))
+    assert s.hit == at
+    update(mut s, .Pick(0u64))
+    assert s.mode == .Choose
+    // The arrows step over them, all the way round.
+    for _ in 0..40u64 {
+        update(mut s, .Key(ui.KeyIn.Down, ui.Mods {}))
+        assert !is_choice_head(s, s.hits[s.hit])
+    }
+    // Typing leaves only commands.
+    update(mut s, .Typed("push"))
+    assert git_cmd_name(s, GIT_CMDS[s.hits[0u64]]) == "Push"
+    for h in s.hits { assert !is_choice_head(s, h) }
+}
+
+test "discarding asks first, and Keep changes nothing" {
+    let s = repo_with("one\n", "two\n")
+    s.git = some_status()
+    update(mut s, .Run(88u64))
+    assert s.git_ask == .Discard && s.git_ask_arg == "a.go" && s.git_jobs.is_empty()
+    update(mut s, .BarPick(1u64))
+    assert s.git_ask == .Nothing && s.git_jobs.is_empty() && s.docs[0u64].text == "two\n"
+    update(mut s, .Run(88u64))
+    // Typing takes the question away as well.
+    update(mut s, .Typed("x"))
+    assert s.git_ask == .Nothing && s.git_jobs.is_empty()
+    update(mut s, .Run(88u64))
+    update(mut s, .BarPick(0u64))
+    assert s.git_jobs.len() == 1u64 && s.git_jobs[0u64].arg1 == "discard"
+}
+
+test "an answer from before the last question is dropped" {
+    let s = repo_with("one\n", "one\n")
+    ask_git_status(mut s)
+    assert s.git_status_wait && s.git_jobs.len() == 1u64
+    // Something changed while the first one is under way: one more is due, not two.
+    ask_git_status(mut s)
+    ask_git_status(mut s)
+    assert s.git_jobs.len() == 1u64 && s.git_status_again
+    let stale = s.git_status_gen
+    forget_git(mut s)
+    ask_git_status(mut s)
+    assert s.git_status_gen > stale && s.git_status_wait && !s.git_status_again
+}
+
+// ---- a change beside its mark -----------------------------------------------
+
+/// Open the change on `line` and revert it: the file must be what was committed.
+fn back_to(head: str, now: str, line: u64) {
+    let s = repo_with(head, now)
+    update(mut s, .MarkPick(line))
+    assert s.peek.open
+    update(mut s, .CardPick(0u64))
+    assert s.docs[0u64].text == head
+    assert s.docs[0u64].git_hunks.is_empty() && !s.peek.open
+    // One step to undo.
+    update(mut s, .Key(ui.KeyIn.Char { ch: 122u32 }, ui.Mods { cmd: true }))
+    assert s.docs[0u64].text == now
+}
+
+test "reverting a change puts back what was committed" {
+    // Changed, added and removed lines; in the middle, at the start and at the end.
+    back_to("a\nb\nc\n", "a\nX\nc\n", 1u64)
+    back_to("a\nb\nc\n", "a\nb\nnew\nnewer\nc\n", 2u64)
+    back_to("a\nb\nc\nd\n", "a\nd\n", 0u64)
+    back_to("a\nb\nc\n", "X\nb\nc\n", 0u64)
+    back_to("a\nb\nc\n", "b\nc\n", 0u64)
+    back_to("a\nb\nc\n", "a\nb\n", 1u64)
+    back_to("a\nb\nc\n", "a\nb\nc\nd\n", 3u64)
+    back_to("a\nb", "a\nb\nc", 2u64)
+    back_to("a\nb\nc", "a\nb", 1u64)
+    back_to("a\nb\nc", "a\nb\nX", 2u64)
+    back_to("a", "b", 0u64)
+}
+
+test "a second press on a mark closes the change, and a plain row still folds" {
+    let s = repo_with("func a() {\n  x\n}\nb\n", "func a() {\n  x\n}\nB\n")
+    update(mut s, .MarkPick(3u64))
+    assert s.peek.open && card_open(s) == .Change
+    update(mut s, .MarkPick(3u64))
+    assert !s.peek.open
+    update(mut s, .MarkPick(0u64))
+    assert !s.peek.open && s.docs[0u64].folds.len() == 1u64
+}
+
+test "marks follow the lines while typing, and are worked out again after" {
+    let s = repo_with("a\nb\nc\nd\n", "a\nb\nC\nd\n")
+    s.docs[0u64].caret = 1u64
+    s.docs[0u64].anchor = 1u64
+    update(mut s, .Key(ui.KeyIn.Enter, ui.Mods {}))
+    assert s.docs[0u64].git_stale && s.docs[0u64].git_marks.len() == s.docs[0u64].lines.len()
+    assert s.docs[0u64].git_marks[3u64] == GIT_MODIFIED
+    assert refresh_marks(mut s.docs[0u64]) && !refresh_marks(mut s.docs[0u64])
+    assert s.docs[0u64].git_marks[0u64] == GIT_CLEAN && s.docs[0u64].git_marks[1u64] == GIT_ADDED
+    assert s.docs[0u64].git_marks[3u64] == GIT_MODIFIED && s.docs[0u64].git_marks[4u64] == GIT_CLEAN
+}
+
+// ---- suggestions and names --------------------------------------------------
+
+test "suggestions come up after two letters and Enter still starts a new line" {
+    let s = new_state()
+    show_doc(mut s, "a.go", "func helper() {}\n\n")
+    update(mut s, .Window(1200.0, 760.0))
+    s.docs[0u64].caret = 17u64
+    s.docs[0u64].anchor = 17u64
+    update(mut s, .Typed("h"))
+    assert !s.comp_ui.open
+    update(mut s, .Typed("e"))
+    assert s.comp_ui.open && s.comp_ui.items[s.comp_ui.hits[0u64]].label == "helper"
+    update(mut s, .Key(ui.KeyIn.Enter, ui.Mods {}))
+    assert !s.comp_ui.open && s.docs[0u64].text == "func helper() {}\nhe\n\n"
+    // Tab takes the suggestion.
+    update(mut s, .Typed("h"))
+    update(mut s, .Typed("e"))
+    update(mut s, .Key(ui.KeyIn.Tab, ui.Mods {}))
+    assert s.docs[0u64].text == "func helper() {}\nhe\nhelper\n"
+    // Prose is left alone.
+    show_doc(mut s, "a.md", "hello\n\n")
+    update(mut s, .Click(1u64, 0u64, false, 1u32))
+    update(mut s, .Release)
+    update(mut s, .Typed("h"))
+    update(mut s, .Typed("e"))
+    assert !s.comp_ui.open
+}
+
+test "a resting pointer describes the name under it and leaving puts that away" {
+    let s = new_state()
+    show_doc(mut s, "a.go", "// Helps.\nfunc helper() {\nhelper()\n}\n")
+    update(mut s, .Window(1200.0, 760.0))
+    update(mut s, .Cell(8.0, .Code))
+    let x = side_w(s) + gutter(s) + 20.0
+    let y = TAB_H + LINE_H * 2.5
+    assert describe_at(mut s, x, y)
+    // Without the brace that opens the body.
+    assert s.hover.title == "func helper()" && s.hover.body == "Helps."
+    // Still on the name.
+    assert !leave_name(mut s, x + 8.0, y) && s.hover.open
+    assert leave_name(mut s, x + 400.0, y + 300.0) && !s.hover.open
+    // One asked for with the keyboard stays.
+    s.docs[0u64].caret = 30u64
+    s.docs[0u64].anchor = 30u64
+    hover_toggle(mut s)
+    assert s.hover.open && !leave_name(mut s, x + 400.0, y + 300.0) && s.hover.open
+}
+
+test "the list of problems goes to one and stays open" {
+    let s = new_state()
+    show_doc(mut s, "a.go", "func a(b int {\n}\n<<<<<<< x\n")
+    let _ = run_local_diagnostics(mut s.docs[0u64])
+    assert s.docs[0u64].lsp_diags.len() >= 2u64
+    update(mut s, .LspPick)
+    assert card_open(s) == .Problems
+    update(mut s, .CardPick(1u64))
+    assert s.problems_open && line_of(s.docs[0u64], s.docs[0u64].caret) == s.docs[0u64].lsp_diags[1u64].line
+    update(mut s, .Typed("x"))
+    assert !s.problems_open
+}
