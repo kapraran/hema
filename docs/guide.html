@@ -1,0 +1,243 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hema guide: shortcuts, Git, settings and the agent CLI</title>
+<meta name="description" content="Every shortcut, setting and command of Hema, the native text editor and agent CLI for Windows.">
+<meta name="theme-color" content="#090909">
+<meta property="og:title" content="Hema guide">
+<meta property="og:description" content="Every shortcut, setting and command of Hema.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://kapraran.github.io/hema/guide.html">
+<meta property="og:image" content="https://kapraran.github.io/hema/hema.png">
+<link rel="canonical" href="https://kapraran.github.io/hema/guide.html">
+<link rel="icon" href="hema.ico">
+<link rel="preload" href="fonts/openmono-kinky-400.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+  <header>
+    <h1><a href="./">Hema</a></h1>
+    <p>every shortcut, setting and command.</p>
+    <p class="links"><a href="#install">Install</a><a href="#shortcuts">Shortcuts</a><a href="#code-help">Code help</a><a href="#git">Git</a><a href="#settings">Settings</a><a href="#cli">Agent CLI</a><a href="#build">Build</a></p>
+  </header>
+
+  <section id="install" style="padding-top:0">
+    <h2>Install</h2>
+    <div>
+      <p class="dim">get the installer from <a href="https://github.com/kapraran/hema/releases/latest">the latest release</a>. Windows x64 only.</p>
+      <ul>
+        <li>installs for your user into <code>%LOCALAPPDATA%\Programs\Hema</code>, with no administrator rights</li>
+        <li>adds <code>hema</code> to your PATH, a Start Menu shortcut, "Open with Hema" for files and folders, and an entry in Windows' "Open with" list</li>
+        <li>comes with an uninstaller, which leaves your settings and recovery data alone</li>
+      </ul>
+    </div>
+  </section>
+
+  <section id="shortcuts">
+    <h2>Shortcuts</h2>
+    <div>
+      <p class="subhead">Go somewhere</p>
+      <dl class="wide">
+        <dt>Ctrl+P</dt><dd>any file</dd>
+        <dt>Ctrl+R</dt><dd>a symbol in this file</dd>
+        <dt>Ctrl+G</dt><dd>a line</dd>
+        <dt>F12, Ctrl+click</dt><dd>the definition</dd>
+        <dt>Alt+Left, Alt+Right</dt><dd>back and forward</dd>
+        <dt>Ctrl+Shift+R</dt><dd>recent files and folders</dd>
+        <dt>Ctrl+Shift+P</dt><dd>every command</dd>
+      </dl>
+      <p class="subhead">Edit</p>
+      <dl class="wide">
+        <dt>Ctrl+D</dt><dd>add the next occurrence</dd>
+        <dt>Alt+F3</dt><dd>select all occurrences</dd>
+        <dt>Ctrl+Shift+click</dt><dd>add a cursor</dd>
+        <dt>Ctrl+Alt+Up, Ctrl+Alt+Down</dt><dd>add a cursor above or below</dd>
+        <dt>Alt+drag</dt><dd>select a box</dd>
+        <dt>Ctrl+J</dt><dd>join lines</dd>
+        <dt>Ctrl+/</dt><dd>comment or uncomment</dd>
+        <dt>Ctrl+L</dt><dd>select the line</dd>
+        <dt>Ctrl+Shift+D</dt><dd>duplicate</dd>
+        <dt>Ctrl+Shift+Up, Ctrl+Shift+Down</dt><dd>move lines up or down</dd>
+        <dt>Ctrl+Shift+[, Ctrl+Shift+]</dt><dd>fold and unfold, or click beside the line number</dd>
+      </dl>
+      <p class="subhead">Find</p>
+      <dl class="wide">
+        <dt>Ctrl+F, Ctrl+H</dt><dd>find, replace</dd>
+        <dt>Ctrl+Shift+F, Ctrl+Shift+H</dt><dd>find in files, replace in files</dd>
+        <dt>F3, Shift+F3</dt><dd>next and previous match</dd>
+        <dt>Alt+C, Alt+W, Alt+R, Alt+L</dt><dd>in the find box: match case, whole word, regex, in selection</dd>
+        <dt>Enter, Ctrl+Enter</dt><dd>while replacing: this match, all matches</dd>
+      </dl>
+      <p class="subhead">Tabs and panes</p>
+      <dl class="wide">
+        <dt>Ctrl+N</dt><dd>new tab, or double-click the empty tab bar</dd>
+        <dt>Ctrl+Shift+T</dt><dd>reopen the closed tab</dd>
+        <dt>Ctrl+`</dt><dd>new terminal tab</dd>
+        <dt>Ctrl+\, Ctrl+Shift+\</dt><dd>split right (up to 3 panes), close the pane</dd>
+        <dt>Ctrl+1, Ctrl+2, Ctrl+3</dt><dd>go to that pane</dd>
+        <dt>Ctrl+Shift+M</dt><dd>Markdown preview</dd>
+      </dl>
+      <p class="subhead">Window</p>
+      <dl class="wide">
+        <dt>Ctrl+O, Ctrl+Shift+O</dt><dd>open a file, open a folder</dd>
+        <dt>Ctrl+B</dt><dd>show or hide the sidebar</dd>
+        <dt>F11</dt><dd>full screen</dd>
+        <dt>Ctrl+=, Ctrl+-, Ctrl+0</dt><dd>zoom in, out and back, for text and images</dd>
+      </dl>
+    </div>
+  </section>
+
+  <section id="code-help">
+    <h2>Code help</h2>
+    <div>
+      <p class="dim">built in, with no language server. it works from the open file, your other tabs and the language's keywords.</p>
+      <dl class="wide">
+        <dt>Ctrl+Space</dt><dd>suggest. suggestions also open as you type. Tab takes one; Enter starts a new line until you pick with the arrows</dd>
+        <dt>Alt+H</dt><dd>describe the name at the caret, or rest the pointer on it</dd>
+        <dt>F8, Shift+F8</dt><dd>next and previous problem: brackets that do not pair, mistakes in JSON, merge conflicts left behind. the status bar lists them all</dd>
+      </dl>
+    </div>
+  </section>
+
+  <section id="git">
+    <h2>Git</h2>
+    <div>
+      <p class="dim">Git runs on its own thread, so typing never waits for it. discarding asks first, on the status bar.</p>
+      <dl class="wide">
+        <dt>Ctrl+Shift+G</dt><dd>the Changes tab in the sidebar: stage, commit, push, pull and stash</dd>
+        <dt>Ctrl+Alt+G</dt><dd>all Git commands, also behind the branch name in the status bar</dd>
+        <dt>Alt+F5, Shift+Alt+F5</dt><dd>next and previous change. click a change mark to see the old lines beside the text and revert them</dd>
+        <dt>Alt+G</dt><dd>who changed this line</dd>
+        <dt>Alt+Shift+H</dt><dd>history of this line</dd>
+        <dt>Alt+B</dt><dd>show or hide who changed the line, at its end</dd>
+      </dl>
+    </div>
+  </section>
+
+  <section id="settings">
+    <h2>Settings</h2>
+    <div>
+      <p class="dim">run "Preferences: Settings" from the command palette. it opens <code>%USERPROFILE%\.hema.json</code>, where comments and trailing commas are fine. saving applies what changed. what you toggle in the editor is written back one key at a time.</p>
+<pre><code>{
+  "ui.theme": "Blood",            // 30 to pick from
+  "ui.sidebar": true,
+  "ui.sidebarWidth": 230,         // 160 to 480
+  "ui.minimap": true,
+  "ui.lineNumbers": true,
+  "ui.indentGuides": true,
+  "ui.highlightLine": true,
+  "ui.gitGutter": true,           // change marks
+  "ui.previewTabs": true,
+  "ui.restoreSession": true,
+  "ui.restoreWindow": true,
+  "ui.markdownWidth": 860,        // 0 fills the pane
+  "ui.imageUpscale": false,
+
+  "editor.fontSize": 13,
+  "editor.lineHeight": 1.54,
+  "editor.indent": "auto",        // "auto", "spaces" or "tabs"
+  "editor.indentSize": 4,
+  "editor.wordWrap": false,
+  "editor.autoPairs": true,
+  "editor.matchBrackets": true,
+  "editor.diagnostics": true,     // problems
+  "editor.highlightWord": true,   // mark the same word elsewhere
+  "editor.vim": false,
+  "editor.trimWhitespace": false,
+  "editor.finalNewline": false,
+  "editor.scrollSpeed": 3,
+
+  "files.maxSizeMb": 64,
+  "files.maxIndexedFiles": 4000,
+
+  "git.maxFileSizeKb": 512,
+  "git.historyLimit": 100,
+  "git.timeoutMs": 3000,
+  "editor.gitBlame": true,        // who changed the line, at its end
+  "editor.gitBlameMaxLength": 64,
+  "editor.gitBlameWhitespace": true,
+
+  "search.caseSensitive": false,
+  "search.wholeWord": false,
+  "search.regex": false,
+
+  "terminal.shell": "auto",       // or any command line, such as "cmd"
+  "terminal.scrollback": 10000
+}</code></pre>
+      <ul>
+        <li><strong>indentation</strong> follows what you picked in the status bar, then <code>.editorconfig</code>, then <code>editor.indent</code>. "auto" looks at the file and falls back to <code>editor.indentSize</code> spaces</li>
+        <li><strong>.editorconfig</strong> keys: <code>indent_style</code>, <code>indent_size</code>, <code>tab_width</code>, <code>end_of_line</code>, <code>trim_trailing_whitespace</code>, <code>insert_final_newline</code></li>
+        <li><strong>search</strong> settings are where the find box starts. changing them in the box does not change the file</li>
+        <li><strong>terminal</strong> settings apply to new terminal tabs</li>
+      </ul>
+    </div>
+  </section>
+
+  <section id="cli">
+    <h2>Agent CLI</h2>
+    <div>
+      <p class="dim"><code>hema</code> in a terminal opens the editor or runs a command. commands start no window and no GPU. the usual loop is orient, locate, slice, patch:</p>
+<pre><code>hema map --budget 800                    # symbol map in ~800 tokens
+hema find "scan_from" --code --limit 20  # skips comments and strings
+hema read editor/doc.blood@new_doc       # one symbol
+hema edit editor/doc.blood --replace 42:k0..45:8r --text "    return 0"</code></pre>
+      <p class="subhead">Look around</p>
+      <dl class="wide">
+        <dt>hema files [dir]</dt><dd>files in a fixed order, minding <code>.gitignore</code>. <code>--ext a,b</code> <code>--limit N</code> <code>--no-ignore</code></dd>
+        <dt>hema stats [dir]</dt><dd>files, lines and bytes by extension. <code>--ext a,b</code> <code>--no-ignore</code></dd>
+        <dt>hema map [dir]</dt><dd>symbols of the whole repo within a token budget. <code>--budget N</code> <code>--ext a,b</code> <code>--files</code> <code>--no-ignore</code></dd>
+        <dt>hema outline &lt;file&gt;...</dt><dd>signatures with <code>[Lstart-Lend]</code> ranges</dd>
+      </dl>
+      <p class="subhead">Search</p>
+      <dl class="wide">
+        <dt>hema find &lt;query&gt; [path...]</dt><dd>matches grouped by file and the symbol around them. <code>--code</code> <code>--defs</code> <code>--no-comments</code> <code>--no-strings</code> <code>--exact</code> <code>-r</code> regex, <code>-w</code> whole word, <code>-l</code> files only, <code>-c</code> count, <code>-C N</code> context, <code>--ext a,b</code> <code>--limit N</code> <code>--no-ignore</code></dd>
+        <dt>hema refs &lt;symbol&gt; [path...]</dt><dd>uses of a name in code, tagged <code>[def]</code> or <code>[ref]</code>. <code>--ext a,b</code> <code>--limit N</code> <code>--no-ignore</code></dd>
+      </dl>
+      <p class="subhead">Read and edit</p>
+      <dl class="wide">
+        <dt>hema read &lt;spec&gt;...</dt><dd><code>file</code>, <code>file:lo-hi</code>, <code>file@symbol</code> or <code>file#heading</code>, any number at once. <code>--raw</code> <code>--no-comments</code> <code>-C N</code> <code>--max-line N</code> (400)</dd>
+        <dt>hema edit &lt;file&gt; ...</dt><dd>one edit: <code>--replace</code>, <code>--after</code>, <code>--before</code>, <code>--delete</code> or <code>--sym NAME</code>, with <code>--text STR</code> or <code>--stdin</code>. <code>--dry-run</code> <code>--diff</code></dd>
+        <dt>hema edit --batch</dt><dd>many edits in many files from stdin, all or none. <code>--dry-run</code> <code>--diff</code></dd>
+      </dl>
+      <p class="subhead">The rest</p>
+      <dl class="wide">
+        <dt>hema open &lt;file[:line[:col]]&gt;...</dt><dd>open in the editor, the first one at its line and column</dd>
+        <dt>hema --version</dt><dd>print the version</dd>
+      </dl>
+      <p class="subhead">Edits that cannot go stale</p>
+      <p class="dim"><code>hema read</code> puts a 2-character hash on every line, such as <code>42:k0|</code>. an edit names lines by number and hash, and every hash is checked in memory before anything is written. line endings are kept and <code>.editorconfig</code> applies.</p>
+<pre><code>=== path/to/file.blood
+@replace 42:k0..45:8r
+    return 0
+@end
+@after 10:a1
+    let ready = true
+@end
+@delete 20:b2..22:c3</code></pre>
+      <p class="dim">a batch can use <code>@replace</code>, <code>@after</code>, <code>@before</code> and <code>@sym NAME</code>, each closed by <code>@end</code>, and <code>@delete</code>.</p>
+    </div>
+  </section>
+
+  <section id="build">
+    <h2>Build</h2>
+    <div>
+<pre><code>git clone https://github.com/kapraran/hema
+cd hema
+.\build.ps1             # hema.exe + hema.com
+.\build.ps1 -Installer  # also the installer, in dist
+.\hema [file...]</code></pre>
+      <ul>
+        <li><strong>needs</strong> Windows x64, <a href="https://github.com/anomalyco/blood">Blood</a> 0.0.23, LLVM, and the Visual Studio Build Tools with a Windows SDK, with <code>blood</code> and LLVM's <code>bin</code> on PATH. the installer also needs NSIS 3</li>
+        <li><strong>two files</strong>: <code>hema.exe</code> opens the window without a console, and <code>hema.com</code> is the same program for terminals. Windows prefers <code>.com</code>, so typing <code>hema</code> does both jobs</li>
+        <li><strong>signing</strong>: <code>-Sign</code> uses <code>HEMA_CERT_FILE</code> (a PFX) and <code>HEMA_CERT_PASS</code></li>
+        <li><strong>checks</strong>: <code>blood check</code>, <code>blood lint</code>, <code>blood test</code> and <code>blood bench</code>. <a href="https://github.com/kapraran/hema/blob/master/AGENTS.md">AGENTS.md</a> explains how the code is laid out</li>
+      </ul>
+    </div>
+  </section>
+</main>
+<footer><a href="./">back to Hema</a></footer>
+</body>
+</html>

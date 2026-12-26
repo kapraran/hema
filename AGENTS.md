@@ -63,7 +63,7 @@ Every file is `namespace hema`; folders are only for people. `*_tests.blood` sit
 | `view/` | `draw` (layout and input), `paint` (primitives), `code` (editor and welcome), `tabs` (the top bar), `term` (a terminal's screen), `menu`, `sidebar`, `minimap`, `status`, `prompt`, `rich` (table and hex views), `markdown` (the wrapped preview), `wordmark` (the "hema" lettering, a tinted picture), `theme` (schemes and derived tones) |
 | `installer/` | `hema.nsi` (per-user NSIS installer), `path.ps1` (safe long-PATH add/remove helper) |
 | `.github/` | CI and release workflows; `actions/setup` installs Blood 0.0.23, LLVM and NSIS |
-| `docs/` | `index.html` — public project website (keep updated when user-facing features, CLI commands, or benchmarks change) |
+| `docs/` | the public website: `index.html` (features, benchmarks), `guide.html` (shortcuts, settings, CLI, build), `style.css` for both |
 | `assets/` | `hema.ico`, and `make-icon.ps1` which draws it (a Greek alpha) and copies it to `docs/`; `build.ps1` puts it in the exe |
 | `bench/` | `bench_tests` |
 
@@ -210,8 +210,14 @@ for example `feat: add split view` or `fix(find): keep the caret in place`.
 
 ## Website & README
 
-Keep [docs/index.html](docs/index.html) and [README.md](README.md) in sync whenever user-facing features, CLI commands, or benchmark numbers change meaningfully. Match the site's minimal, lowercase, no-fluff style.
+The README stays short: what Hema is, the main features, how to build. The detail lives on the site, once each:
+
+- [docs/index.html](docs/index.html): features and benchmark numbers.
+- [docs/guide.html](docs/guide.html): shortcuts, settings, Git, every CLI command, install and build.
+
+Update them when user-facing features, CLI commands, settings or benchmark numbers change. Never name a specific release in
+the README or on the site: link to `releases/latest`. Match the site's minimal, lowercase, no-fluff style.
 
 ## Finish gate
 
-`blood check` + `blood lint` + `blood test` + `blood bench` + `.\build.ps1` (and update `docs/index.html` + `README.md` when user-facing features or benchmarks change).
+`blood check` + `blood lint` + `blood test` + `blood bench` + `.\build.ps1` (and update the site when user-facing features or benchmarks change).

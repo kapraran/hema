@@ -1,0 +1,52 @@
+@font-face { font-family: "OpenMono"; src: url(fonts/openmono-kinky-400.woff2) format("woff2"); font-weight: 400; font-display: swap }
+@font-face { font-family: "OpenMono"; src: url(fonts/openmono-brand-700.woff2) format("woff2"); font-weight: 700; font-display: swap }
+@font-face { font-family: "OpenMono Cond"; src: url(fonts/openmono-cond-500.woff2) format("woff2"); font-weight: 500; font-display: swap }
+@font-face { font-family: "Anton"; src: url(fonts/anton.woff2) format("woff2"); font-display: swap }
+
+:root { color-scheme: dark; --red: #dc1f3a; --red-text: #ff4258; --dim: #a2a2a2; --line: #343230 }
+* { box-sizing: border-box }
+body {
+  margin: 0; background: #090909; color: #fff;
+  font: 15px/1.65 "OpenMono", ui-monospace, Consolas, Menlo, monospace;
+}
+main, footer { max-width: 1080px; margin: 0 auto; padding: 0 40px }
+p { margin: 0; text-wrap: pretty }
+a { color: var(--red-text); text-underline-offset: .28em; text-decoration-thickness: 1px }
+a:hover { color: #fff }
+a:focus-visible { outline: 2px solid var(--red-text); outline-offset: 3px }
+
+header { padding: 88px 0 56px }
+h1 { margin: 0 0 28px; font: 400 64px/1 "Anton", Impact, sans-serif; color: var(--red); text-transform: uppercase }
+h1 a { color: inherit; text-decoration: none }
+.stamp { position: relative; z-index: 0; padding: 0 .5ch; color: #0a0a0a; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; white-space: nowrap }
+.stamp::before { content: ""; position: absolute; z-index: -1; inset: -1px 0; border-radius: 2px; background: var(--red); filter: url(#ink) }
+.note { margin-top: 20px; color: var(--dim) }
+.links { display: flex; flex-wrap: wrap; gap: .4em 1.6em; margin-top: 24px }
+
+.shot { display: block; width: 100%; height: auto; border: 1px solid var(--line); border-radius: 8px }
+
+section { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 16px 32px; padding-top: 72px }
+h2 { margin: 0; font: 500 20px/1.25 "OpenMono Cond", "OpenMono", monospace; text-transform: uppercase; letter-spacing: .04em; color: #f2f2f2 }
+dl { margin: 0; display: grid; grid-template-columns: 11ch minmax(0, 1fr); gap: 8px 16px }
+dt { font-weight: 700; white-space: nowrap; font-variant-numeric: tabular-nums; color: #fff }
+dd { margin: 0; color: var(--dim) }
+.wide { grid-template-columns: 27ch minmax(0, 1fr) }
+.wide dt { font-weight: 400; white-space: normal }
+.subhead { margin: 24px 0 10px; font: 500 13px/1.2 "OpenMono Cond", "OpenMono", monospace; text-transform: uppercase; letter-spacing: .08em; color: var(--red-text) }
+.subhead:first-child { margin-top: 0 }
+ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 8px; color: var(--dim) }
+li strong { color: #fff; font-weight: 700 }
+pre { margin: 0 0 16px; padding: 18px 21px; overflow-x: auto; background: #131211; border: 1px solid var(--line); font: inherit }
+code { font: inherit; font-variant-ligatures: none }
+dd code, .dim code { white-space: nowrap }
+.small { margin-top: 16px; color: var(--dim) }
+.dim { margin-bottom: 16px; color: var(--dim) }
+footer { padding-top: 88px; padding-bottom: 48px; color: var(--dim) }
+
+@media (max-width: 720px) {
+  main, footer { padding-left: 20px; padding-right: 20px }
+  header { padding: 48px 0 40px }
+  section { grid-template-columns: minmax(0, 1fr); padding-top: 56px }
+  .wide { grid-template-columns: minmax(0, 1fr); gap: 0 }
+  .wide dd { margin-bottom: 10px }
+}

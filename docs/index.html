@@ -15,53 +15,7 @@
 <link rel="canonical" href="https://kapraran.github.io/hema/">
 <link rel="icon" href="hema.ico">
 <link rel="preload" href="fonts/openmono-kinky-400.woff2" as="font" type="font/woff2" crossorigin>
-<style>
-@font-face { font-family: "OpenMono"; src: url(fonts/openmono-kinky-400.woff2) format("woff2"); font-weight: 400; font-display: swap }
-@font-face { font-family: "OpenMono"; src: url(fonts/openmono-brand-700.woff2) format("woff2"); font-weight: 700; font-display: swap }
-@font-face { font-family: "OpenMono Cond"; src: url(fonts/openmono-cond-500.woff2) format("woff2"); font-weight: 500; font-display: swap }
-@font-face { font-family: "Anton"; src: url(fonts/anton.woff2) format("woff2"); font-display: swap }
-
-:root { color-scheme: dark; --red: #dc1f3a; --red-text: #ff4258; --dim: #a2a2a2; --line: #343230 }
-* { box-sizing: border-box }
-body {
-  margin: 0; background: #090909; color: #fff;
-  font: 15px/1.65 "OpenMono", ui-monospace, Consolas, Menlo, monospace;
-}
-main, footer { max-width: 1080px; margin: 0 auto; padding: 0 40px }
-p { margin: 0; text-wrap: pretty }
-a { color: var(--red-text); text-underline-offset: .28em; text-decoration-thickness: 1px }
-a:hover { color: #fff }
-a:focus-visible { outline: 2px solid var(--red-text); outline-offset: 3px }
-
-header { padding: 88px 0 56px }
-h1 { margin: 0 0 28px; font: 400 64px/1 "Anton", Impact, sans-serif; color: var(--red); text-transform: uppercase }
-.stamp { position: relative; z-index: 0; padding: 0 .5ch; color: #0a0a0a; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; white-space: nowrap }
-.stamp::before { content: ""; position: absolute; z-index: -1; inset: -1px 0; border-radius: 2px; background: var(--red); filter: url(#ink) }
-.note { margin-top: 20px; color: var(--dim) }
-.links { display: flex; gap: 1.6em; margin-top: 24px }
-
-.shot { display: block; width: 100%; height: auto; border: 1px solid var(--line); border-radius: 8px }
-
-section { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 16px 32px; padding-top: 72px }
-h2 { margin: 0; font: 500 20px/1.25 "OpenMono Cond", "OpenMono", monospace; text-transform: uppercase; letter-spacing: .04em; color: #f2f2f2 }
-dl { margin: 0; display: grid; grid-template-columns: 11ch minmax(0, 1fr); gap: 8px 16px }
-dt { font-weight: 700; white-space: nowrap; font-variant-numeric: tabular-nums; color: #fff }
-dd { margin: 0; color: var(--dim) }
-.subhead { margin: 24px 0 10px; font: 500 13px/1.2 "OpenMono Cond", "OpenMono", monospace; text-transform: uppercase; letter-spacing: .08em; color: var(--red-text) }
-.subhead:first-child { margin-top: 0 }
-ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 8px; color: var(--dim) }
-li strong { color: #fff; font-weight: 700 }
-pre { margin: 0 0 16px; padding: 18px 21px; overflow-x: auto; background: #131211; border: 1px solid var(--line); font: inherit }
-code { font: inherit }
-.small { margin-top: 16px; color: var(--dim) }
-footer { padding-top: 88px; padding-bottom: 48px; color: var(--dim) }
-
-@media (max-width: 720px) {
-  main, footer { padding-left: 20px; padding-right: 20px }
-  header { padding: 48px 0 40px }
-  section { grid-template-columns: minmax(0, 1fr); padding-top: 56px }
-}
-</style>
+<link rel="stylesheet" href="style.css">
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -76,7 +30,7 @@ footer { padding-top: 88px; padding-bottom: 48px; color: var(--dim) }
     <p>a <span class="stamp">stupidly fast</span> native text editor and agent CLI for Windows.<br>
     written entirely in <a href="https://blood-lang.org">Blood</a>. zero Electron, zero LSPs, ~54 MB RAM.</p>
     <p class="note">early version. keep backups of anything you care about.</p>
-    <p class="links"><a href="https://github.com/kapraran/hema">GitHub</a><a href="#speed">Speed</a><a href="#cli">Agent CLI</a><a href="#build">Build it</a></p>
+    <p class="links"><a href="https://github.com/kapraran/hema/releases/latest">Download</a><a href="guide.html">Guide</a><a href="https://github.com/kapraran/hema">GitHub</a><a href="#speed">Speed</a><a href="#cli">Agent CLI</a></p>
   </header>
 
   <img class="shot" src="hema.png" width="1486" height="933" alt="Hema in split panes: the folder tree, Blood source with a folded function, and a Markdown preview">
@@ -84,81 +38,77 @@ footer { padding-top: 88px; padding-bottom: 48px; color: var(--dim) }
   <section id="speed">
     <h2>Really fast</h2>
     <div>
-      <p class="subhead">Editor — 5 MB (60,000-line) JS file</p>
+      <p class="subhead">Editor, on a 5 MB (60,000-line) JS file</p>
       <dl>
-        <dt>57 µs</dt><dd>SIMD search across all 5 MB (miss)</dd>
-        <dt>49 µs</dt><dd>scroll frame in the wrapped Markdown preview</dd>
-        <dt>63 µs</dt><dd>full frame with Markdown, tabs and 60-row sidebar</dd>
-        <dt>0.17 ms</dt><dd>scroll frame — 40× under a 144 Hz budget (6.9 ms)</dd>
-        <dt>0.18 ms</dt><dd>open command palette, find, goto, menu or switch tab</dd>
-        <dt>0.26 ms</dt><dd>fuzzy-filter 5,000 paths in goto anything + draw</dd>
-        <dt>0.41 ms</dt><dd>frame on a minified JS bundle (3,600-byte lines)</dd>
-        <dt>0.63 ms</dt><dd>scan and open goto symbol on 60,000 lines</dd>
-        <dt>1.20 ms</dt><dd>type and backspace in the middle of a 5 MB file</dd>
-        <dt>2.33 ms</dt><dd>open and line-index all 60,000 lines</dd>
+        <dt>62 µs</dt><dd>SIMD search across all 5 MB (miss)</dd>
+        <dt>56 µs</dt><dd>scroll frame in the wrapped Markdown preview</dd>
+        <dt>71 µs</dt><dd>full frame with Markdown, tabs and 60-row sidebar</dd>
+        <dt>80 µs</dt><dd>full frame of a terminal of coloured text</dd>
+        <dt>94 µs</dt><dd>full frame with 2,000 changed files in the Changes tab</dd>
+        <dt>0.16 ms</dt><dd>open suggestions</dd>
+        <dt>0.20 ms</dt><dd>scroll frame, 35× under a 144 Hz budget (6.9 ms)</dd>
+        <dt>0.21 ms</dt><dd>open command palette, find, goto, menu or switch tab</dd>
+        <dt>0.28 ms</dt><dd>fuzzy-filter 5,000 paths in goto anything + draw</dd>
+        <dt>0.31 ms</dt><dd>scan and open goto symbol on 60,000 lines</dd>
+        <dt>0.46 ms</dt><dd>frame on a minified JS bundle (3,600-byte lines)</dd>
+        <dt>1.13 ms</dt><dd>type and backspace in the middle of a 5 MB file</dd>
+        <dt>2.18 ms</dt><dd>open and line-index all 60,000 lines</dd>
       </dl>
-      <p class="subhead">Headless CLI — zero GPU init</p>
+      <p class="subhead">Agent CLI, with no window or GPU</p>
       <dl>
         <dt>17 µs</dt><dd>emit 200 hash-anchored lines (<code>hema read</code>)</dd>
-        <dt>57 µs</dt><dd>SIMD scan across 5 MB with no match (<code>hema find</code>)</dd>
-        <dt>0.61 ms</dt><dd>lexer-filtered <code>--code</code> hit on line 59,999 + enclosing symbol</dd>
-        <dt>1.78 ms</dt><dd>outline 60,000 lines with symbol ranges (<code>hema outline</code>)</dd>
+        <dt>59 µs</dt><dd>SIMD scan across 5 MB with no match (<code>hema find</code>)</dd>
+        <dt>0.59 ms</dt><dd>lexer-filtered <code>--code</code> hit on line 59,999 + enclosing symbol</dd>
+        <dt>1.60 ms</dt><dd>outline 60,000 lines with symbol ranges (<code>hema outline</code>)</dd>
       </dl>
-      <p class="small">O(visible) rendering, checkpointed lazy lexing, SIMD byte scans, and no drawing while idle. medians from <code>blood bench</code> (-O3) on one desktop PC; process start, disk and GPU time not included.</p>
+      <p class="small">it draws only what you see, colours only what it draws, and does nothing while idle. medians from <code>blood bench</code> (-O3) on one desktop PC; process start, disk and GPU time not included.</p>
     </div>
   </section>
 
   <section>
     <h2>What's in it</h2>
     <ul>
-      <li><strong>split panes</strong> — up to 3 columns. Tabs sit in the shared top bar, which is the title bar. Preview tabs, drag to reorder or split, and reopen closed tabs</li>
-      <li><strong>navigation</strong> — goto anything, goto symbol, open recent, breadcrumbs, <code>hema open file:line:col</code>, jump to definition, nav history and command palette</li>
-      <li><strong>one window</strong> — CLI, Explorer and dropped files go to the running window; a dropped folder becomes the open folder</li>
-      <li><strong>session</strong> — reopens your last folder, tabs (untitled included), panes and window. Each folder keeps its own tabs</li>
-      <li><strong>sidebar</strong> — resizable folder tree, live watch, recent folders, new file/folder, rename, delete to Recycle Bin, copy path</li>
-      <li><strong>editing</strong> — multiple cursors, box selection, code folding, indent guides, join lines, minimap match markers. Open the same file in more than one tab and they stay in sync, so Markdown source and preview change live. Language, indentation and line ending from the status bar</li>
-      <li><strong>terminal</strong> — <code>Ctrl+`</code> opens your shell (pwsh, powershell, cmd or your own command line) in the open folder as a tab, on its own thread</li>
-      <li><strong>viewers</strong> — Markdown preview with images from the project (no web fetch, configurable width), side-by-side tab diff (with inline highlights and hunk jumping), CSV/TSV table, images with zoom and optional upscale, hex view</li>
-      <li><strong>search</strong> — find &amp; replace (regex, whole word, case, selection) and replace in files, with counts before writing</li>
-      <li><strong>code help, no LSP</strong> — suggestions while you type, a description when the pointer rests on a name, and problems (brackets, JSON, merge conflicts) listed from the status bar</li>
-      <li><strong>git</strong> — a Changes tab in the sidebar to stage, commit, push, pull and stash; change marks that open the old lines beside the text, with revert; who changed the line, at its end; line and file history. Git runs on its own thread, so typing never waits for it</li>
-      <li><strong>30+ languages</strong> — Blood, Rust, Go, JS/TS/JSX/TSX, Python, C/C++, Java, C#, Swift, Kotlin, Zig, Dart, PHP, Ruby, Lua, Shell, PowerShell, Batch, SQL, GraphQL, Protobuf, HTML/XML/SVG/Vue/Svelte/Astro, CSS/SCSS/Less, JSON/JSONC, YAML/TOML/INI, Markdown, Diff, Dockerfile, Makefile, CMake and Terraform/HCL</li>
-      <li><strong>files &amp; config</strong> — 30 schemes, <code>.editorconfig</code>, atomic saves, crash recovery, live disk reload, placeholders for binaries and oversized files, JSONC settings for shell, layout, search defaults and limits</li>
+      <li><strong>split panes</strong>: up to 3 side by side. tabs sit in the title bar. preview tabs, drag to reorder or split, reopen closed tabs</li>
+      <li><strong>navigation</strong>: goto anything, goto symbol, open recent, breadcrumbs, jump to definition, back and forward, command palette</li>
+      <li><strong>one window</strong>: files from the terminal, Explorer or a drop go to the running window; a dropped folder becomes the open folder</li>
+      <li><strong>session</strong>: reopens your last folder, tabs (untitled included), panes and window. each folder keeps its own tabs</li>
+      <li><strong>sidebar</strong>: folder tree that follows the disk, recent folders, new file or folder, rename, delete to Recycle Bin, copy path</li>
+      <li><strong>editing</strong>: multiple cursors, box selection, folding, indent guides, join lines, auto-pairs, optional Vim mode. the same file can be open in several tabs, kept in sync, so Markdown source and preview change together</li>
+      <li><strong>search</strong>: find and replace with regex, whole word, case and in selection; replace in files, with counts before writing</li>
+      <li><strong>code help, no LSP</strong>: suggestions while you type, a description when the pointer rests on a name, and problems (brackets, JSON, merge conflicts) listed from the status bar</li>
+      <li><strong>git</strong>: a Changes tab in the sidebar to stage, commit, push, pull and stash; change marks that open the old lines beside the text, with revert; who changed the line, at its end; line and file history</li>
+      <li><strong>terminal</strong>: your shell in the open folder, as a tab, on its own thread</li>
+      <li><strong>viewers</strong>: Markdown preview with images from the project (nothing fetched from the web), side-by-side diff of two tabs, CSV/TSV table, images with zoom, hex</li>
+      <li><strong>files &amp; config</strong>: 30 schemes, minimap, <code>.editorconfig</code>, atomic saves, crash recovery, live reload from disk, placeholders for binary or oversized files</li>
+      <li><strong>30+ languages</strong>: Blood, Rust, Go, JS/TS/JSX/TSX, Python, C/C++, Java, C#, Swift, Kotlin, Zig, Dart, PHP, Ruby, Lua, Shell, PowerShell, Batch, SQL, GraphQL, Protobuf, HTML/XML/SVG/Vue/Svelte/Astro, CSS/SCSS/Less, JSON/JSONC, YAML/TOML/INI, Markdown, Diff, Dockerfile, Makefile, CMake and Terraform/HCL</li>
     </ul>
   </section>
 
   <section id="cli">
     <h2>CLI for agents</h2>
     <div>
-      <p style="color:var(--dim);margin-bottom:16px">the same native engine runs headless with no GPU startup — built to cut token burn and reject stale edits before touching disk.</p>
+      <p class="dim">the same native engine without a window, built to cut token burn and reject stale edits before touching disk.</p>
 <pre><code>hema map --budget 800
 hema find "scan_from" --code --limit 20
-hema read editor/doc.blood@new_doc README.md#Benchmarks --no-comments
+hema read editor/doc.blood@new_doc --no-comments
 hema edit editor/doc.blood --replace 42:k0..45:8r --text "    return 0"</code></pre>
       <ul>
-        <li><strong>files &amp; stats</strong> — deterministic <code>.gitignore</code>-aware file listing and SIMD line/byte totals by extension (<code>--ext a,b</code>)</li>
-        <li><strong>map &amp; outline</strong> — symbol signatures with <code>[Lstart-Lend]</code> ranges; <code>map --budget N</code> caps repo overview (<code>--ext</code>, <code>--files</code>)</li>
-        <li><strong>read</strong> — batch <code>file:lo-hi</code>, <code>file@sym</code> and <code>file#heading</code> slices with 2-char FNV-1a <code>L:HH|</code> hashlines, <code>-C N</code> context, <code>--no-comments</code> and <code>--max-line</code> clamping</li>
-        <li><strong>find &amp; refs</strong> — lexer-aware SIMD/regex search (<code>--code</code>, <code>--defs</code>, <code>-r</code>, <code>-w</code>, <code>-l</code>, <code>-c</code>, <code>-C N</code>, <code>--ext</code>) and whole-word <code>refs</code> tagged <code>[def]</code> / <code>[ref]</code></li>
-        <li><strong>edit</strong> — hash-anchored <code>--replace</code>, <code>--after</code>, <code>--before</code>, <code>--delete</code>, <code>--sym</code>, <code>--dry-run</code>, <code>--diff</code>, or atomic multi-file <code>--batch</code> from stdin; validates every hash in memory first and respects <code>.editorconfig</code></li>
+        <li><strong>small answers</strong>: <code>map</code> fits a repo into a token budget, and <code>read</code> returns one symbol or one section</li>
+        <li><strong>search without noise</strong>: <code>find --code</code> skips comments and strings, and names the symbol around each match</li>
+        <li><strong>no stale or partial edits</strong>: every line read carries a short hash, and <code>edit</code> checks them all, in every file, before it writes</li>
       </ul>
+      <p class="small"><a href="guide.html#cli">every command</a></p>
     </div>
   </section>
 
-  <section id="build">
-    <h2>Build it</h2>
+  <section id="get">
+    <h2>Get it</h2>
     <div>
-<pre><code>git clone https://github.com/kapraran/hema
-cd hema
-.\build.ps1             # hema.exe + hema.com
-.\build.ps1 -Installer  # also dist\hema-&lt;version&gt;-setup.exe
-.\hema [file...]        # GUI editor (hema.exe)
-.\hema help             # headless CLI (hema.com)
-.\hema --version</code></pre>
-      <p class="note" style="margin:0">no release to download yet. Windows x64 only. needs <a href="https://github.com/anomalyco/blood">Blood</a> 0.0.22, LLVM and the Visual Studio Build Tools with a Windows SDK, plus NSIS 3 for the installer. the per-user installer adds <code>hema</code> to PATH, context menus and "open with" entries, and ships an uninstaller.</p>
+      <p class="dim">the installer is in <a href="https://github.com/kapraran/hema/releases/latest">the latest release</a>. Windows x64, no administrator rights needed.</p>
+      <p class="dim">shortcuts, settings and how to build it yourself are in <a href="guide.html">the guide</a>.</p>
     </div>
   </section>
 </main>
-<footer>hema comes from Greek αίμα (aíma) — blood.</footer>
+<footer>hema comes from Greek αίμα (aíma), blood.</footer>
 </body>
 </html>
