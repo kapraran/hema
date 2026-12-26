@@ -47,8 +47,11 @@ pub struct Settings {
     pub find_regex: bool = false
     pub terminal_shell: str = "auto"
     pub terminal_scrollback: u64 = 10000
-    pub lsp_enabled: bool = false
+    pub lsp_enabled: bool = true
     pub lsp_max_file_kb: u64 = 2048
+    pub inline_diagnostics: bool = true
+    /// Optional per-language LSP commands from `lsp.servers` (`"lang=cmd arg1 arg2"`).
+    pub lsp_servers: Vec<str> = []
 }
 
 const DIRTY_THEME: u64 = 1
@@ -208,8 +211,17 @@ fn read_settings(text: str, mut out: Settings) -> str {
         set.find_regex = c.bool_or("search.regex", false)?
         set.terminal_shell = c.str_or("terminal.shell", "auto")?
         set.terminal_scrollback = std.num.clamp(c.u64_or("terminal.scrollback", 10000u64)?, 100u64, 1000000u64)
-        set.lsp_enabled = c.bool_or("lsp.enabled", false)?
+        set.lsp_enabled = c.bool_or("lsp.enabled", true)?
         set.lsp_max_file_kb = std.num.clamp(c.u64_or("lsp.maxFileKb", 2048u64)?, 64u64, 65536u64)
+        set.inline_diagnostics = c.bool_or("editor.inlineDiagnostics", true)?
+        if c.get_field("lsp.servers")? is .Some(srv) {
+            let from = srv.offset()
+            while from < json.len() && std.json.is_ws(json.byte(from)) { from += 1u64 }
+            let len = srv.raw()?.len
+            let body = json[from..from + len]
+            let _ = std.json.Value.parse(body)?
+            parse_lsp_servers(body, mut set.lsp_servers)
+        }
         out = move set
         copy_str("")
     } catch {
@@ -218,6 +230,39 @@ fn read_settings(text: str, mut out: Settings) -> str {
             let i: u64 = 0
             while i < at && i < json.len() { if json.byte(i) == 10u8 { line += 1u64 }; i += 1u64 }
             "settings not used: something is wrong on line ${line} of .hema.json"
+        }
+    }
+}
+
+/// Parse a validated JSON object `{ "lang": "cmd args" }` into `"lang=cmd args"` entries.
+fn parse_lsp_servers(body: str, mut out: Vec<str>) {
+    let n = body.len()
+    let i: u64 = 0
+    while i < n && body.byte(i) != '{' { i += 1u64 }
+    if i >= n { return }
+    i += 1u64
+    while i < n {
+        while i < n && (std.json.is_ws(body.byte(i)) || body.byte(i) == ',') { i += 1u64 }
+        if i >= n || body.byte(i) == '}' { break }
+        if body.byte(i) != '"' { break }
+        let k_start = i
+        i += 1u64
+        while i < n && body.byte(i) != '"' { if body.byte(i) == '\\' { i += 1u64 }; i += 1u64 }
+        if i >= n { break }
+        let k_end = i + 1u64
+        i = k_end
+        while i < n && (std.json.is_ws(body.byte(i)) || body.byte(i) == ':') { i += 1u64 }
+        if i >= n || body.byte(i) != '"' { break }
+        let v_start = i
+        i += 1u64
+        while i < n && body.byte(i) != '"' { if body.byte(i) == '\\' { i += 1u64 }; i += 1u64 }
+        if i >= n { break }
+        let v_end = i + 1u64
+        i = v_end
+        let key_s = try { std.json.Value.parse(body[k_start..k_end])?.as_str() ?? copy_str("") } catch { std.json.Bad { .. } => copy_str("") }
+        let val_s = try { std.json.Value.parse(body[v_start..v_end])?.as_str() ?? copy_str("") } catch { std.json.Bad { .. } => copy_str("") }
+        if key_s.len() > 0u64 && val_s.trim().len() > 0u64 {
+            out.push("${key_s}=${val_s.trim()}")
         }
     }
 }
@@ -480,9 +525,10 @@ fn settings_text(s: State) -> str {
   \"terminal.shell\": ${json_quote(s.settings.terminal_shell)},
   \"terminal.scrollback\": ${s.settings.terminal_scrollback},
 
-  // Language servers are not used yet.
+  // Language server support (Blood built-in; configure others under \"lsp.servers\").
   \"lsp.enabled\": ${s.settings.lsp_enabled},
-  \"lsp.maxFileKb\": ${s.settings.lsp_max_file_kb}
+  \"lsp.maxFileKb\": ${s.settings.lsp_max_file_kb},
+  \"editor.inlineDiagnostics\": ${s.settings.inline_diagnostics}
 }
 "
 }

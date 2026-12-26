@@ -126,8 +126,95 @@ test "status bar lsp badge reflects server state for blood files only" {
     assert lsp_badge_label(s) == "LSP…"
     s.lsp_status = .Ready
     assert lsp_badge_label(s) == "LSP"
+    s.lsp_server_name = copy_str("blood")
+    assert lsp_badge_label(s) == "blood"
+    s.lsp_server_name = copy_str("")
     s.lsp_status = .Failed
     assert lsp_badge_label(s) == "LSP failed"
     s.docs[0u64] = new_doc("notes.md", "# hi\n")
     assert lsp_badge_label(s) == ""
+}
+
+test "lsp parses completion response and marked string hover array" {
+    let comp = "{\"jsonrpc\":\"2.0\",\"id\":4,\"result\":{\"isIncomplete\":false,\"items\":[{\"label\":\"println\",\"kind\":3,\"detail\":\"fn(str)\",\"documentation\":{\"kind\":\"markdown\",\"value\":\"Prints a line.\"}}]}}"
+    let ev = LspEvent {}
+    assert lsp_parse_message_ex(comp, 1u64, 2u64, 3u64, 4u64, mut ev)
+    assert ev.kind == .Completion
+    assert ev.found
+    assert ev.comp_items.len() == 1u64
+    assert ev.comp_items[0u64].label == "println"
+    assert ev.comp_items[0u64].kind == .Function
+    assert ev.comp_items[0u64].documentation == "Prints a line."
+
+    let hover = "{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"contents\":[{\"language\":\"go\",\"value\":\"func Foo() error\"},\"Returns an error.\"]}}"
+    let ev2 = LspEvent {}
+    assert lsp_parse_message(hover, 1u64, 2u64, 3u64, mut ev2)
+    assert ev2.kind == .Hover
+    assert ev2.found
+    assert ev2.title == "func Foo() error"
+    assert ev2.body.contains("Returns an error.")
+}
+
+test "lsp notifies save and close and handles multiline diagnostics" {
+    let s = new_state()
+    s.settings.lsp_enabled = true
+    s.lsp_status = .Ready
+    s.docs[0u64] = new_doc("C:/work/main.blood", "line one\nline two\nline three\n")
+    s.docs[0u64].lsp_open = true
+    s.docs[0u64].lsp_dirty = true
+    lsp_notify_save(mut s, 0u64)
+    assert s.lsp_out.len() == 2u64
+    assert s.lsp_out[0u64].contains("textDocument/didChange")
+    assert s.lsp_out[1u64].contains("textDocument/didSave")
+
+    lsp_notify_close(mut s, 0u64)
+    assert !s.docs[0u64].lsp_open
+    assert s.lsp_out.len() == 3u64
+    assert s.lsp_out[2u64].contains("textDocument/didClose")
+
+    let d = new_doc("C:/work/main.blood", "line one\nline two\n")
+    let raw: Vec<LspRawDiag> = [LspRawDiag { line: 0u64, end_line: 1u64, start16: 2u64, end16: 1u64, sev: .Error, msg: "multi" }]
+    apply_lsp_diags(mut d, raw)
+    assert d.lsp_diags.len() == 1u64
+    assert d.lsp_diags[0u64].end_line == 1u64
+    assert d.lsp_diags[0u64].start == 2u64
+    assert d.lsp_diags[0u64].end == 8u64
+}
+
+test "lsp ignores stale diagnostic versions and resolves configured servers" {
+    let s = new_state()
+    s.root = copy_str("C:/work/proj")
+    s.settings.lsp_enabled = true
+    s.lsp_status = .Ready
+    s.docs[0u64] = new_doc("main.blood", "fn main() {}\n")
+    s.docs[0u64].lsp_ver = 5u64
+    let stale: Vec<LspEvent> = [LspEvent {
+        kind: .Diagnostics
+        uri: "file:///C:/work/proj/main.blood"
+        version: 3u64
+        diags: [LspRawDiag { line: 0u64, start16: 0u64, end16: 2u64, sev: .Error, msg: "old" }]
+    }]
+    provide { std.sys.Host } {
+        let _ = apply_lsp_events(mut s, stale)
+    }
+    assert s.docs[0u64].lsp_diags.is_empty()
+
+    let cmd = split_lsp_cmd("typescript-language-server --stdio")
+    assert cmd.0 == "typescript-language-server"
+    assert cmd.1.len() == 1u64
+    assert cmd.1[0u64] == "--stdio"
+
+    s.settings.lsp_servers.push("go=gopls serve")
+    assert is_lsp_file(s, "main.go")
+    assert !is_lsp_file(s, "README.md")
+}
+
+test "status bar splits error and warning counts" {
+    let d = new_doc("a.blood", "x\ny\nz\n")
+    let spans: Vec<DiagSpan> = []
+    let msgs: Vec<DiagText> = []
+    insert_diag_sorted(mut spans, mut msgs, DiagSpan { line: 0u64, start: 0u64, end: 1u64, sev: .Error }, DiagText { msg: "e1" })
+    insert_diag_sorted(mut spans, mut msgs, DiagSpan { line: 1u64, start: 0u64, end: 1u64, sev: .Warning }, DiagText { msg: "w1" })
+    set_doc_diags(mut d, move spans, move msgs)
+    assert problem_count(d) == "1E 1W"
 }

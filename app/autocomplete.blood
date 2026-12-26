@@ -35,6 +35,9 @@ fn hover_close(mut s: State) {
     s.hover.title = copy_str("")
     s.hover.body = copy_str("")
     s.hover.word = copy_str("")
+    s.hover.code = copy_str("")
+    s.hover.source = copy_str("")
+    s.hover.is_diag = false
 }
 
 /// Find the start of the identifier immediately before `at`.
@@ -413,9 +416,19 @@ fn comp_typed(mut s: State) {
     let i = s.cur
     if s.docs[i].lang == .Markdown || s.docs[i].lang == .Plain || !can_edit(s.docs[i]) || !s.docs[i].extra.is_empty() { return }
     let at = s.docs[i].caret
-    if at != s.docs[i].anchor || at < COMP_AUTO { return }
+    if at != s.docs[i].anchor || at == 0u64 { return }
     let bytes: [u8] = s.docs[i].text
     if at < bytes.len() && is_word(bytes[at]) { return }
+    // LSP trigger characters (`.`, `:`, `>`) open completion immediately when an LSP advertises completion.
+    let prev = bytes[at - 1u64]
+    if s.lsp_status == .Ready && s.lsp_caps.completion && (prev == '.' || prev == ':' || prev == '>') {
+        let trig = if prev == '.' { "." } else if prev == ':' { ":" } else { ">" }
+        comp_gather(mut s)
+        s.comp_ui.auto = true
+        let _ = lsp_request_comp(mut s, trig)
+        return
+    }
+    if at < COMP_AUTO { return }
     let from = at
     while from > 0u64 && at - from <= COMP_AUTO && is_word(bytes[from - 1u64]) { from -= 1u64 }
     if at - from != COMP_AUTO || (bytes[from] >= '0' && bytes[from] <= '9') { return }
@@ -450,6 +463,7 @@ fn comp_gather(mut s: State) {
     s.comp_ui.first = 0u64
     s.comp_ui.from_lsp = false
     s.comp_ui.req_id += 1u64
+    let _ = lsp_request_comp(mut s, "")
     comp_refilter(mut s)
     if s.comp_ui.hits.is_empty() { comp_close(mut s) }
 }
@@ -459,6 +473,7 @@ fn comp_clone_item(it: CompItem) -> CompItem {
         label: copy_str(it.label)
         insert: copy_str(it.insert)
         detail: copy_str(it.detail)
+        documentation: copy_str(it.documentation)
         kind: it.kind
         from_lsp: it.from_lsp
         line: it.line
@@ -614,8 +629,22 @@ fn describe(mut s: State, at: u64, by_hand: bool) -> bool {
     while s.settings.diagnostics && k < s.docs[i].lsp_diags.len() && s.docs[i].lsp_diags[k].line == line {
         let sp = s.docs[i].lsp_diags[k]
         if (by_hand || (at >= from + sp.start && at <= from + sp.end)) && sp.msg_idx < s.docs[i].lsp_diag_msgs.len() {
-            let msg = copy_str(s.docs[i].lsp_diag_msgs[sp.msg_idx].msg)
-            open_hover(mut s, from + sp.start, move msg, copy_str(""), copy_str(""))
+            let info = s.docs[i].lsp_diag_msgs[sp.msg_idx]
+            let msg = copy_str(info.msg)
+            let meta = if info.source.len() > 0u64 && info.code.len() > 0u64 {
+                "${info.source} (${info.code})"
+            } else if info.code.len() > 0u64 {
+                copy_str(info.code)
+            } else if info.source.len() > 0u64 {
+                copy_str(info.source)
+            } else {
+                copy_str("")
+            }
+            open_hover(mut s, from + sp.start, move msg, move meta, copy_str(""))
+            s.hover.is_diag = true
+            s.hover.sev = sp.sev
+            s.hover.code = copy_str(info.code)
+            s.hover.source = copy_str(info.source)
             return true
         }
         k += 1u64
@@ -655,4 +684,7 @@ fn open_hover(mut s: State, at: u64, move title: str, move body: str, move word:
     s.hover.title = move title
     s.hover.body = move body
     s.hover.word = move word
+    s.hover.is_diag = false
+    s.hover.code = copy_str("")
+    s.hover.source = copy_str("")
 }

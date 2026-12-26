@@ -104,9 +104,21 @@ test "the card about a problem opens and closes from the keyboard" {
     hover_toggle(mut s)
     assert s.hover.open
     assert s.hover.title == "undefined: hello"
-    assert s.hover.body == ""
+    assert s.hover.body == "E1"
     hover_toggle(mut s)
     assert !s.hover.open
+}
+
+test "diagnostics shift when lines are inserted or removed above them" {
+    let d = new_doc("main.blood", "line0\nline1\nline2\nline3\n")
+    let spans: Vec<DiagSpan> = []
+    let msgs: Vec<DiagText> = []
+    insert_diag_sorted(mut spans, mut msgs, DiagSpan { line: 2u64, end_line: 2u64, start: 0u64, end: 4u64, sev: .Error }, DiagText { msg: "err" })
+    set_doc_diags(mut d, move spans, move msgs)
+    apply(mut d, 0u64, 0u64, "new0\nnew1\n")
+    assert d.lsp_diags.len() == 1u64
+    assert d.lsp_diags[0u64].line == 4u64
+    assert d.lsp_diags[0u64].end_line == 4u64
 }
 
 test "declarations and keywords are suggested" {

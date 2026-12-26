@@ -279,21 +279,21 @@ pub fn main() -> u8 {
             }
             if inited && state.settings.lsp_enabled && state.lsp_status == .Off && state.cur < state.docs.len() && state.docs[state.cur].path != lsp_checked_path {
                 lsp_checked_path = copy_str(state.docs[state.cur].path)
-                if is_blood_file(lsp_checked_path) {
-                    let pkg = blood_package_root(state.root, full_path(state.root, lsp_checked_path))
-                    if pkg.len() > 0u64 {
+                if is_lsp_file(state, lsp_checked_path) {
+                    let spec = lsp_server_for_doc(state, lsp_checked_path)
+                    if spec.0.len() > 0u64 && spec.2.len() > 0u64 {
                         let init_id = lsp_next_id(mut state)
-                        let root_uri = path_to_uri(pkg)
+                        let root_uri = path_to_uri(spec.2)
                         state.lsp_status = .Starting
-                        state.lsp_root = copy_str(pkg)
+                        state.lsp_root = copy_str(spec.2)
                         state.lsp_out.push(lsp_init_msg(init_id, root_uri))
-                        let exe = find_blood_exe()
                         let started = std.sync.Shared.with_mutex(lsp_box, |mut b| {
                             if b.running { return false }
                             b.running = true
                             b.stop = false
-                            b.root = copy_str(pkg)
-                            b.program = copy_str(exe)
+                            b.root = copy_str(spec.2)
+                            b.program = copy_str(spec.0)
+                            b.args = move spec.1
                             b.init_id = init_id
                             true
                         })
@@ -314,9 +314,11 @@ pub fn main() -> u8 {
                     pour(mut state.lsp_out, mut send_now)
                     let hid = state.lsp_hover_req
                     let did = state.lsp_def_req
+                    let cid = state.lsp_comp_req
                     std.sync.Shared.with_mutex(lsp_box, |mut b| {
                         if hid != 0u64 { b.hover_id = hid }
                         if did != 0u64 { b.def_id = did }
+                        if cid != 0u64 { b.comp_id = cid }
                         pour(mut send_now, mut b.out)
                     })
                 }
@@ -338,7 +340,11 @@ pub fn main() -> u8 {
                         let _ = r.send(mut state, ui.app.MAIN, .LspReady, |mut s, move msg, mut cmds| { update(mut s, move msg); perform(mut s, mut cmds, host) })
                     }
                 }
-                if !still_running { lsp_busy = false }
+                if !still_running {
+                    lsp_busy = false
+                    // Allow reopening/switching a file to restart a crashed server cleanly.
+                    lsp_checked_path = copy_str("")
+                }
             }
             let now = clock.elapsed_ns()
             if inited && now - checked >= CHECK_NS {

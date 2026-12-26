@@ -227,6 +227,7 @@ fn write_doc(mut s: State, i: u64) needs { std.sys.Fs, std.sys.Env } {
         s.armed = 0u64
         s.overwrite = 0u64
         s.note = copy_str("saved")
+        lsp_notify_save(mut s, i)
         ask_git_status(mut s)
         config_changed(mut s, i)
     } else {

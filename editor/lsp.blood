@@ -20,6 +20,7 @@ namespace hema
 /// `start` and `end` are byte offsets relative to the start of `line`.
 @derive(Copy) pub struct DiagSpan {
     line: u64 = 0
+    end_line: u64 = 0
     start: u64 = 0
     end: u64 = 0
     sev: DiagSev = .Error
@@ -52,6 +53,7 @@ pub struct CompItem {
     label: str = ""
     insert: str = ""
     detail: str = ""
+    documentation: str = ""
     kind: CompKind = .Text
     from_lsp: bool = false
     /// Where it is declared in the current document, `NO_LINE` elsewhere.
@@ -90,6 +92,10 @@ pub struct HoverState {
     by_pointer: bool = false
     title: str = ""
     body: str = ""
+    code: str = ""
+    source: str = ""
+    sev: DiagSev = .Error
+    is_diag: bool = false
     req_id: u64 = 0
 }
 
@@ -150,6 +156,42 @@ fn set_doc_diags(mut d: Doc, move spans: Vec<DiagSpan>, move msgs: Vec<DiagText>
     d.lsp_warns = counts[1u64]
 }
 
+/// Shift diagnostic line numbers after an edit at `at` removing `removed` lines and inserting `added`.
+/// Diagnostics sitting inside the edited line range are kept on the edit line only if single-line;
+/// otherwise cleared so stale underlines never drift onto unrelated code.
+fn shift_diags(mut d: Doc, at: u64, removed: u64, added: u64) {
+    if d.lsp_diags.is_empty() || (removed == 0u64 && added == 0u64) { return }
+    let end_old = at + removed
+    let write: u64 = 0
+    let k: u64 = 0
+    let n = d.lsp_diags.len()
+    let errs: u64 = 0
+    let warns: u64 = 0
+    while k < n {
+        let sp = d.lsp_diags[k]
+        if sp.line < at {
+            if sp.end_line > at {
+                if sp.end_line <= end_old { sp.end_line = at }
+                else { sp.end_line = sp.end_line - removed + added }
+            }
+            if sp.sev == .Error { errs += 1u64 } else if sp.sev == .Warning { warns += 1u64 }
+            d.lsp_diags[write] = sp
+            write += 1u64
+        } else if sp.line > end_old {
+            sp.line = sp.line - removed + added
+            if sp.end_line > end_old { sp.end_line = sp.end_line - removed + added }
+            else { sp.end_line = sp.line }
+            if sp.sev == .Error { errs += 1u64 } else if sp.sev == .Warning { warns += 1u64 }
+            d.lsp_diags[write] = sp
+            write += 1u64
+        }
+        k += 1u64
+    }
+    if write < n { d.lsp_diags.truncate(write) }
+    d.lsp_errs = errs
+    d.lsp_warns = warns
+}
+
 /// Return the highest-severity diagnostic index on `line`, or `NONE`.
 fn diag_on_line(d: Doc, line: u64) -> u64 {
     if d.lsp_diags.is_empty() { return NONE }
@@ -189,7 +231,7 @@ fn next_diag_index(diags: Vec<DiagSpan>, line: u64, back: bool) -> u64 {
 fn insert_diag_sorted(mut spans: Vec<DiagSpan>, mut msgs: Vec<DiagText>, span: DiagSpan, move text: DiagText) {
     let msg_idx = msgs.len()
     msgs.push(move text)
-    let placed = DiagSpan { line: span.line, start: span.start, end: span.end, sev: span.sev, msg_idx }
+    let placed = DiagSpan { line: span.line, end_line: if span.end_line >= span.line { span.end_line } else { span.line }, start: span.start, end: span.end, sev: span.sev, msg_idx }
     let at = spans.len()
     while at > 0u64 {
         let prev = spans[at - 1u64]

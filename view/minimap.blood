@@ -50,6 +50,18 @@ fn paint_map(mut v: ui.View<Msg>, s: State, height: f32) {
     let mark = ink(th.accent)
     let at = line_of(s.docs[n], s.docs[n].caret)
     if at >= first && at < l { fill(mut v, 0.0, (at - first).to_f32() * MAP_ROW, 4.0, 2.0, mark) }
+    // Diagnostic markers on the right edge (errors/warnings only, O(visible)).
+    if s.settings.diagnostics && !s.docs[n].lsp_diags.is_empty() {
+        let di = diag_lower_bound(s.docs[n].lsp_diags, first)
+        while di < s.docs[n].lsp_diags.len() && s.docs[n].lsp_diags[di].line < l {
+            let sp = s.docs[n].lsp_diags[di]
+            if sp.sev == .Error || sp.sev == .Warning {
+                let dc = if sp.sev == .Error { ink(ALARM_RED) } else { ink(th.number) }
+                fill(mut v, MAP_W - 5.0, (sp.line - first).to_f32() * MAP_ROW, 4.0, 2.5, dc)
+            }
+            di += 1u64
+        }
+    }
     let wanted = sought_now(s)
     // One pass over the bytes shown. A regular expression is too slow to run over this many lines.
     if wanted.len() == 0u64 || s.find_regex || l == first { return }

@@ -53,13 +53,13 @@ const FLAG_END: f32 = 10.0
 /// The strip at the editor's right edge that grabs the scroll bar.
 const BAR_W: f32 = 12.0
 const PAL_SHOWN: u64 = 12
-const PAL_MAX: u64 = 12
+const PAL_MAX: u64 = 100
 const MAP_ROW: f32 = 3.0
 
 /// `State.armed` when the thing waiting for a second press is quitting.
 const ARMED_QUIT: u64 = 18446744073709551615
 
-@derive(Copy, Eq) pub enum Mode { Edit, Goto, Find, Command, Replace, ReplaceWith, Search, SearchReplace, SearchReplaceWith, ConfirmReplace, Symbol, Browse, Recent, Input, Choose }
+@derive(Copy, Eq) pub enum Mode { Edit, Goto, Find, Command, Replace, ReplaceWith, Search, SearchReplace, SearchReplaceWith, ConfirmReplace, Symbol, Browse, Recent, Input, Choose, Help }
 
 @derive(Copy, Eq) pub enum InputKind { NewFile, NewFolder, Rename, Delete, GitCommit, GitAmend, GitStash, GitStashU, GitBranch }
 
@@ -542,7 +542,10 @@ pub struct State {
     lsp_out: Vec<str> = []
     lsp_req_id: u64 = 1u64
     lsp_hover_req: u64 = 0u64
+    lsp_hover_pointer: bool = false
     lsp_def_req: u64 = 0u64
+    lsp_comp_req: u64 = 0u64
+    lsp_server_name: str = ""
     lsp_root: str = ""
 }
 

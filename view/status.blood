@@ -132,14 +132,14 @@ fn paint_branch_chip(mut v: ui.View<Msg>, s: State, bw: f32, th: Theme, base_col
 /// Label for the active file's LSP indicator in the status bar, empty when inactive or not an LSP file.
 fn lsp_badge_label(s: State) -> str {
     let d = s.docs[s.cur]
-    if !s.settings.lsp_enabled || s.lsp_status == .Off || d.blank || !can_edit(d) || !is_blood_file(d.path) || bar_taken(s) || s.git_failed.len() > 0u64 {
-        return ""
+    if !s.settings.lsp_enabled || s.lsp_status == .Off || d.blank || !can_edit(d) || !is_lsp_file(s, d.path) || bar_taken(s) || s.git_failed.len() > 0u64 {
+        return copy_str("")
     }
     match s.lsp_status {
-        .Starting => "LSP…"
-        .Ready => "LSP"
-        .Failed => "LSP failed"
-        .Off => ""
+        .Starting => copy_str("LSP…")
+        .Ready => if s.lsp_server_name.len() > 0u64 { copy_str(s.lsp_server_name) } else { copy_str("LSP") }
+        .Failed => copy_str("LSP failed")
+        .Off => copy_str("")
     }
 }
 
@@ -170,8 +170,20 @@ fn status_lsp_w(mut v: ui.View<Msg>, s: State) -> f32 {
 }
 
 fn problem_count(d: Doc) -> str {
-    let n = d.lsp_diags.len()
-    if n == 1u64 { copy_str("1 problem") } else { "${n} problems" }
+    let e = d.lsp_errs
+    let w = d.lsp_warns
+    let total = d.lsp_diags.len()
+    if e > 0u64 && w > 0u64 {
+        "${e}E ${w}W"
+    } else if e > 0u64 {
+        if e == 1u64 { copy_str("1 error") } else { "${e} errors" }
+    } else if w > 0u64 {
+        if w == 1u64 { copy_str("1 warning") } else { "${w} warnings" }
+    } else if total == 1u64 {
+        copy_str("1 info")
+    } else {
+        "${total} info"
+    }
 }
 
 fn paint_lsp_chip(mut v: ui.View<Msg>, s: State, d: Doc, x: f32, w: f32, th: Theme, base_color: ui.Color) {

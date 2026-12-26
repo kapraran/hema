@@ -494,6 +494,7 @@ fn apply(mut d: Doc, at: u64, old_len: u64, ins: str) {
     d.blank = false
     d.lsp_ver += 1u64
     d.lsp_dirty = true
+    if !d.lsp_diags.is_empty() { shift_diags(mut d, l0, after - l0 - 1u64, added) }
     if !d.git_head.is_empty() { shift_marks(mut d, l0, after - l0 - 1u64, added) }
 }
 

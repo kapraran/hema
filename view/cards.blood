@@ -103,18 +103,18 @@ fn untab(t: str, a: u64, b: u64, tab: u64, most: u64) -> str {
 fn paint_name(mut v: ui.View<Msg>, s: State, w: f32) {
     let th = theme(s.theme)
     let named = s.hover.word.len() > 0u64
+    let is_diag = s.hover.is_diag
     let font = if named { ui.Font.sized(12.0, ui.FACE_MONO) } else { sans() }
-    label(mut v, s.hover.title, CARD_PAD, 7.0, w - CARD_PAD * 2.0, 20.0, ink(th.fg), font)
-    let y: f32 = 32.0
-    let from: u64 = 0
-    let n = s.hover.body.len()
-    for _k in 0..hover_lines(s.hover.body) {
-        let nl = std.bytes.find_byte(s.hover.body, from, n, 10u8)
-        label(mut v, s.hover.body[from..nl], CARD_PAD, y, w - CARD_PAD * 2.0, DOC_LINE, ink(soft(th)), sans())
-        if nl >= n { break }
-        from = nl + 1u64
-        y += DOC_LINE
+    let tx = if is_diag { CARD_PAD + 12.0 } else { CARD_PAD }
+    let tw = w - tx - CARD_PAD
+    if is_diag {
+        round_fill(mut v, CARD_PAD, 14.0, 6.0, 6.0, 3.0, diag_ink(th, s.hover.sev))
     }
+    label(mut v, s.hover.title, tx, 7.0, tw, 20.0, ink(th.fg), font)
+    if s.hover.body.len() == 0u64 { return }
+    let lines = hover_lines(s.hover.body)
+    let h = lines.to_f32() * DOC_LINE + 4.0
+    let _ = v.paint_text(s.hover.body, ui.PaintText { at: ui.Rect.new(CARD_PAD, 32.0, w - CARD_PAD * 2.0, h), color: ink(soft(th)), font: sans() })
 }
 
 fn paint_problems(mut v: ui.View<Msg>, s: State, w: f32) {
@@ -130,9 +130,11 @@ fn paint_problems(mut v: ui.View<Msg>, s: State, w: f32) {
         if lit || sp.line == here { round_fill(mut v, 4.0, y, w - 8.0, PROBLEM_ROW, 5.0, ink(if lit { picked(th) } else { raised(th) })) }
         round_fill(mut v, 13.0, y + PROBLEM_ROW / 2.0 - 3.0, 6.0, 6.0, 3.0, diag_ink(th, sp.sev))
         if sp.msg_idx < s.docs[n].lsp_diag_msgs.len() {
-            label(mut v, s.docs[n].lsp_diag_msgs[sp.msg_idx].msg, 28.0, y, w - 120.0, PROBLEM_ROW, ink(th.fg), sans())
+            let info = s.docs[n].lsp_diag_msgs[sp.msg_idx]
+            let msg = if info.code.len() > 0u64 { "${info.msg}  [${info.code}]" } else { copy_str(info.msg) }
+            label(mut v, msg, 28.0, y, w - 128.0, PROBLEM_ROW, ink(th.fg), sans())
         }
-        label_end(mut v, "Line ${sp.line + 1u64}", w - 88.0, y, 76.0, PROBLEM_ROW, ink(dimmed(th)), sans())
+        label_end(mut v, "${sp.line + 1u64}:${sp.start + 1u64}", w - 92.0, y, 80.0, PROBLEM_ROW, ink(dimmed(th)), sans())
         y += PROBLEM_ROW
         k += 1u64
     }

@@ -47,13 +47,47 @@ fn paint_diags(mut v: ui.View<Msg>, s: State, n: u64, gut: f32, cw: f32, lh: f32
                 if v1 > v0 {
                     let x = gut + (v0 - left).to_f32() * cw
                     let w = std.f32.max((v1 - v0).to_f32() * cw, cw * 0.6)
-                    fill(mut v, x, y + lh - 2.0, w, 1.5, color)
+                    // Crisp low-cost squiggle underline (4 px alternating steps).
+                    let sy = y + lh - 2.5
+                    let sx = x
+                    let up = false
+                    while sx < x + w {
+                        let seg = std.f32.min(3.0, x + w - sx)
+                        fill(mut v, sx, if up { sy - 1.0 } else { sy }, seg, 1.25, color)
+                        sx += seg
+                        up = !up
+                    }
                 }
             }
         }
         k += 1u64
     }
     if row.end == shown_end(s.docs[n], row.line) { diag_i = k }
+}
+
+/// Paint a muted inline diagnostic message after the end of a line (Error Lens style).
+fn paint_diag_inline(mut v: ui.View<Msg>, s: State, n: u64, gut: f32, cw: f32, lh: f32, left: u64, limit: u64, line: u64, end_col: u64, y: f32) {
+    if !s.settings.diagnostics || !s.settings.inline_diagnostics || s.docs[n].lsp_diags.is_empty() { return }
+    let idx = diag_on_line(s.docs[n], line)
+    if idx == NONE { return }
+    let sp = s.docs[n].lsp_diags[idx]
+    if sp.msg_idx >= s.docs[n].lsp_diag_msgs.len() { return }
+    let info = s.docs[n].lsp_diag_msgs[sp.msg_idx]
+    if info.msg.len() == 0u64 { return }
+    let show_col = std.num.max(end_col, left) + 3u64
+    if show_col >= limit { return }
+    let th = theme(s.theme)
+    let x = gut + (show_col - left).to_f32() * cw
+    let max_w = (limit - show_col).to_f32() * cw
+    if max_w < 80.0 { return }
+    let label_txt = if info.code.len() > 0u64 { "${info.msg}  [${info.code}]" } else { copy_str(info.msg) }
+    let color = ink(mix(th.bg, match sp.sev {
+        .Error => ALARM_RED
+        .Warning => th.number
+        .Info => th.func
+        .Hint => dimmed(th)
+    }, 170u32))
+    label(mut v, label_txt, x, y, max_w, lh, color, sans())
 }
 
 /// The list of suggestions in the window: left, top, width and height. What the chosen entry is
@@ -68,10 +102,12 @@ fn comp_rect(s: State, cw: f32) -> [f32; 4] {
     place_card(s, spot_of(s, std.num.min(s.comp_ui.from, s.docs[i].text.len()), cw), w, h)
 }
 
-/// Whether the chosen entry has a declaration to show.
+/// Whether the chosen entry has a declaration or LSP documentation to show.
 fn comp_told(s: State) -> bool {
     let k = s.comp_ui.selected
-    k < s.comp_ui.hits.len() && s.comp_ui.items[s.comp_ui.hits[k]].detail.len() > 0u64
+    if k >= s.comp_ui.hits.len() { return false }
+    let it = s.comp_ui.items[s.comp_ui.hits[k]]
+    it.detail.len() > 0u64 || it.documentation.len() > 0u64
 }
 
 fn paint_comp_popup(mut v: ui.View<Msg>, s: State, w: f32, h: f32, cw: f32) {
@@ -101,10 +137,14 @@ fn paint_comp_popup(mut v: ui.View<Msg>, s: State, w: f32, h: f32, cw: f32) {
     let x = list + 14.0
     let wide = w - x - 12.0
     let small = ui.Font.sized(12.0, ui.FACE_MONO)
-    label(mut v, s.comp_ui.items[id].detail, x, 8.0, wide, 20.0, ink(th.fg), small)
-    let line = s.comp_ui.items[id].line
-    if line >= s.docs[s.cur].lines.len() { return }
-    let doc = doc_comment_above(s.docs[s.cur], line)
+    let title = if s.comp_ui.items[id].detail.len() > 0u64 { s.comp_ui.items[id].detail } else { s.comp_ui.items[id].label }
+    label(mut v, title, x, 8.0, wide, 20.0, ink(th.fg), small)
+    let doc = if s.comp_ui.items[id].documentation.len() > 0u64 {
+        copy_str(s.comp_ui.items[id].documentation)
+    } else {
+        let line = s.comp_ui.items[id].line
+        if line < s.docs[s.cur].lines.len() { doc_comment_above(s.docs[s.cur], line) } else { copy_str("") }
+    }
     if doc.len() == 0u64 { return }
     let _ = v.paint_text(doc, ui.PaintText { at: ui.Rect.new(x, 34.0, wide, std.f32.max(h - 42.0, 18.0)), color: ink(dimmed(th)), font: sans() })
 }

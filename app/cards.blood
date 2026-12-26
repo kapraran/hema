@@ -132,13 +132,13 @@ fn place_card(s: State, spot: [f32; 2], w: f32, h: f32) -> [f32; 4] {
     [std.f32.round(x), std.f32.round(y), w, h]
 }
 
-/// Lines of the description that are shown.
+/// Lines of the description that are shown (up to 16 lines, wrapped naturally).
 fn hover_lines(body: str) -> u64 {
     if body.len() == 0u64 { return 0u64 }
     let n: u64 = 1
     let bytes: [u8] = body
     for k in 0..body.len() { if bytes[k] == 10u8 { n += 1u64 } }
-    std.num.min(n, 6u64)
+    std.num.min(n, 16u64)
 }
 
 /// The open card's box, buttons aside.
@@ -373,6 +373,17 @@ fn describe_at(mut s: State, x: f32, y: f32) -> bool {
     if s.zone != .Code || s.dragging || s.mode != .Edit || s.menu != .Closed || s.comp_ui.open || card_open(s) != .Nothing { return false }
     let at = byte_under(s, x, y)
     if at == NONE || (at >= sel_from(s.docs[i]) && at < sel_to(s.docs[i])) { return false }
+    // Diagnostic hover is instant and local; symbol hover asks LSP when ready.
+    let line = line_of(s.docs[i], at)
+    let from = s.docs[i].lines[line]
+    let k = diag_lower_bound(s.docs[i].lsp_diags, line)
+    let on_diag = false
+    while s.settings.diagnostics && k < s.docs[i].lsp_diags.len() && s.docs[i].lsp_diags[k].line == line {
+        let sp = s.docs[i].lsp_diags[k]
+        if at >= from + sp.start && at <= from + sp.end { on_diag = true; break }
+        k += 1u64
+    }
+    if !on_diag && lsp_request_hover_at(mut s, at, true) { return false }
     let shown = describe(mut s, at, false)
     if shown { s.hover.by_pointer = true }
     shown
