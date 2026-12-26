@@ -1,6 +1,6 @@
 Package {
     name: "hema"
-    version: "0.1.0"
+    version: "0.2.0"
     entry: "hema.main"
     ffi: Ffi {
         symbols: [
@@ -11,7 +11,7 @@ Package {
             "MoveFileExW", "lstrcpyW", "SHFileOperationW"
             "CreateMutexW", "SetLastError", "GetLastError", "SetForegroundWindow"
             "AllowSetForegroundWindow", "IsIconic", "ShowWindow"
-            "GetWindowLongPtrW", "GetWindowPlacement", "SetWindowPlacement"
+            "GetWindowLongPtrW", "GetWindowPlacement", "SetWindowPlacement", "GetSystemTimeAsFileTime"
             "CreateNamedPipeW", "GetCurrentProcessId", "WriteFile", "CloseHandle", "CreatePipe", "CreatePseudoConsole"
             "ResizePseudoConsole", "ClosePseudoConsole", "GetProcessHeap", "HeapAlloc", "HeapFree"
             "InitializeProcThreadAttributeList", "UpdateProcThreadAttribute"

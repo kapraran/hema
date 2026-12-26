@@ -4,7 +4,7 @@ namespace hema
 // A pick wins over the file name, `.editorconfig` and the settings, and is kept in the session.
 
 /// What the prompt box offers in `.Choose` mode.
-@derive(Copy, Eq) pub enum Choice { Indent, Ending, Lang, Branch, DiffTab, Lsp }
+@derive(Copy, Eq) pub enum Choice { Indent, Ending, Lang, Branch, DiffTab, Lsp, GitHub, GitHistory, Stash, StashAction }
 
 const LANG_COUNT: u64 = 35
 const LANGS: [Lang; 35] = [
@@ -37,6 +37,10 @@ fn choice_count(s: State, c: Choice) -> u64 {
         .Branch => s.branches.len()
         .DiffTab => s.diff_cands.len()
         .Lsp => LSP_CHOICE_COUNT
+        .GitHub => GIT_HUB_COUNT
+        .GitHistory => s.git_log.len()
+        .Stash => s.stashes.len()
+        .StashAction => STASH_ACT_COUNT
     }
 }
 
@@ -66,6 +70,10 @@ fn choice_label(s: State, c: Choice, k: u64) -> str {
                 _ => "LSP Status: ${lsp_status_label(s.lsp_status)}"
             }
         }
+        .GitHub => git_hub_label(k)
+        .GitHistory => if k < s.git_log.len() { commit_log_label(s.git_log[k], s.now_sec) } else { copy_str("") }
+        .Stash => if k < s.stashes.len() { stash_label(s.stashes[k]) } else { copy_str("") }
+        .StashAction => stash_act_label(k)
     }
 }
 
@@ -82,8 +90,7 @@ fn choice_now(s: State) -> u64 {
                 k + 1u64 < INDENT_COUNT && to[0u64] == d.unit && (d.unit > 0u64 || to[1u64] == d.tab)
             }
             .Branch => k < s.branches.len() && s.branches[k] == s.branch
-            .DiffTab => false
-            .Lsp => false
+            .DiffTab | .Lsp | .GitHub | .GitHistory | .Stash | .StashAction => false
         }
         if same { return k }
         k += 1u64
@@ -93,7 +100,7 @@ fn choice_now(s: State) -> u64 {
 
 /// Offer the choices, with the present one highlighted.
 fn open_choice(mut s: State, c: Choice) {
-    if c != .Branch && c != .DiffTab && c != .Lsp && (s.docs[s.cur].blank || !can_edit(s.docs[s.cur])) {
+    if c != .Branch && c != .DiffTab && c != .Lsp && c != .GitHub && c != .GitHistory && c != .Stash && c != .StashAction && (s.docs[s.cur].blank || !can_edit(s.docs[s.cur])) {
         s.note = copy_str("nothing to set for this view")
         return
     }
@@ -140,7 +147,11 @@ fn choose(mut s: State, k: u64) {
         .Branch => {
             if k < s.branches.len() {
                 let target = copy_str(s.branches[k])
-                if target != s.branch {
+                if s.git_branch_for_diff {
+                    s.git_branch_for_diff = false
+                    s.note = "loading diff vs ${target}…"
+                    queue_git_job(mut s, GitJob { kind: .BranchDiff, path: copy_str(s.docs[i].path), arg1: move target })
+                } else if target != s.branch {
                     s.open_next = move target
                     s.request = .SwitchBranch
                 }
@@ -164,6 +175,22 @@ fn choose(mut s: State, k: u64) {
                 }
             }
         }
+        .GitHub => run_git_hub(mut s, k)
+        .GitHistory => {
+            if k < s.git_log.len() {
+                let c = s.git_log[k]
+                let path = if s.git_log_path.len() > 0u64 { copy_str(s.git_log_path) } else { copy_str(s.docs[i].path) }
+                s.note = "loading ${c.short_sha} diff…"
+                queue_git_job(mut s, GitJob { kind: .CommitDiff, path, arg1: copy_str(c.sha), arg2: copy_str(c.short_sha) })
+            }
+        }
+        .Stash => {
+            if k < s.stashes.len() {
+                s.git_stash_ref = copy_str(s.stashes[k].ref_name)
+                open_choice(mut s, .StashAction)
+            }
+        }
+        .StashAction => run_stash_action(mut s, k)
     }
 }
 

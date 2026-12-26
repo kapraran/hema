@@ -196,24 +196,19 @@ fn open_diff_picker(mut s: State) {
     open_choice(mut s, .DiffTab)
 }
 
-/// Create and activate a read-only diff tab comparing `left_idx` and `right_idx`.
-fn open_diff_tabs(mut s: State, left_idx: u64, right_idx: u64) {
-    if left_idx >= s.docs.len() || right_idx >= s.docs.len() || left_idx == right_idx { return }
-    let name_a = diff_short_name(s.docs[left_idx])
-    let name_b = diff_short_name(s.docs[right_idx])
-    let left_txt = copy_str(s.docs[left_idx].text)
-    let right_txt = copy_str(s.docs[right_idx].text)
+/// Create and activate a read-only diff tab from two arbitrary texts and display names.
+fn open_diff_texts(mut s: State, name_a: str, left_txt: str, name_b: str, right_txt: str) {
     let d = new_doc("", "")
     d.view_mode = .Diff
-    d.tab = s.docs[left_idx].tab
+    d.tab = s.docs[s.cur].tab
     d.title = "${name_a} ↔ ${name_b}"
-    d.diff_name_a = move name_a
-    d.diff_name_b = move name_b
+    d.diff_name_a = copy_str(name_a)
+    d.diff_name_b = copy_str(name_b)
     let counts = build_diff_rows(left_txt, right_txt, mut d.diff_rows, mut d.diff_hunks)
     d.diff_added = counts[0u64]
     d.diff_removed = counts[1u64]
-    d.diff_left = move left_txt
-    d.diff_right = move right_txt
+    d.diff_left = copy_str(left_txt)
+    d.diff_right = copy_str(right_txt)
     s.docs.push(move d)
     s.cur = s.docs.len() - 1u64
     if d_is_equal(s.docs[s.cur]) {
@@ -223,6 +218,16 @@ fn open_diff_tabs(mut s: State, left_idx: u64, right_idx: u64) {
         let r = s.docs[s.cur].diff_removed
         s.note = "+${a}  -${r}"
     }
+}
+
+/// Create and activate a read-only diff tab comparing `left_idx` and `right_idx`.
+fn open_diff_tabs(mut s: State, left_idx: u64, right_idx: u64) {
+    if left_idx >= s.docs.len() || right_idx >= s.docs.len() || left_idx == right_idx { return }
+    let name_a = diff_short_name(s.docs[left_idx])
+    let name_b = diff_short_name(s.docs[right_idx])
+    let left_txt = copy_str(s.docs[left_idx].text)
+    let right_txt = copy_str(s.docs[right_idx].text)
+    open_diff_texts(mut s, name_a, left_txt, name_b, right_txt)
 }
 
 fn d_is_equal(d: Doc) -> bool { d.diff_added == 0u64 && d.diff_removed == 0u64 }

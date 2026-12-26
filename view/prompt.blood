@@ -97,6 +97,10 @@ fn invitation(s: State) -> str {
             .Branch => "Switch branch"
             .DiffTab => "Compare with tab"
             .Lsp => "LSP actions"
+            .GitHub => "Git actions"
+            .GitHistory => "Commit history"
+            .Stash => "Stashes"
+            .StashAction => "Stash action"
         }
         .Input => ""
         .Find => "Find"

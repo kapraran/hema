@@ -1,0 +1,117 @@
+namespace hema
+
+// Inline current-line blame ghost text and floating commit peek card (`Alt+G`).
+// Strictly O(1) per frame: draws one text run on the active caret line only.
+
+const BLAME_CARD_W: f32 = 420.0
+const BLAME_CARD_H: f32 = 128.0
+
+/// Paint subtle inline blame ghost text after the end of the active caret line.
+fn paint_blame_ghost(
+    mut v: ui.View<Msg>,
+    s: State,
+    n: u64,
+    gut: f32,
+    cw: f32,
+    lh: f32,
+    left: u64,
+    limit: u64,
+    line: u64,
+    end_col: u64,
+    y: f32,
+    now_sec: i64,
+) {
+    if !s.settings.git_blame || s.branch.len() == 0u64 || s.docs[n].blank { return }
+    if s.docs[n].blame_lines.is_empty() && s.docs[n].git_marks.is_empty() { return }
+    let gap = 4u64
+    let start_col = end_col + gap
+    if start_col >= limit || start_col < left { return }
+    let idx = blame_idx_at_line(s.docs[n], line)
+    if idx == NO_BLAME_IDX { return }
+    let ghost = if idx == UNCOMMITTED_IDX {
+        copy_str("Not Committed Yet")
+    } else {
+        format_blame_ghost(s.docs[n].blame_commits[idx.to_u64()], now_sec, s.settings.git_blame_max_len)
+    }
+    if ghost.len() == 0u64 { return }
+    let avail = limit - start_col
+    if avail < 8u64 { return }
+    let shown = if ghost.len() > avail {
+        let cut = avail - 1u64
+        while cut > 0u64 && is_cont(ghost.byte(cut)) { cut -= 1u64 }
+        "${ghost[0u64..cut]}…"
+    } else {
+        ghost
+    }
+    let x = gut + (start_col - left).to_f32() * cw
+    let th = theme(s.theme)
+    let font = ui.Font.sized(std.f32.max(s.size - 1.0, 10.5), ui.FACE_MONO)
+    let _ = v.paint_text(shown, ui.PaintText {
+        at: ui.Rect.new(x, y + 1.0, (avail.to_f32() + 2.0) * cw, lh)
+        color: ink(faint(th))
+        font
+    })
+}
+
+/// Compute `(x, y, w, h)` in window coordinates for the commit peek card anchored to the caret.
+fn blame_card_rect(s: State, cw: f32) -> [f32; 4] {
+    let i = s.cur
+    let d = s.docs[i]
+    let w = std.f32.min(BLAME_CARD_W, std.f32.max(code_w(s) - 24.0, 260.0))
+    let h = BLAME_CARD_H
+    let l = line_of(d, d.caret)
+    let col = column(d.text, d.lines[l], d.caret, d.tab)
+    let vis_col = if col > d.left { col - d.left } else { 0u64 }
+    let lh = line_h(s)
+    let gut = gutter_for(s, i)
+    let x = side_w(s) + gut + vis_col.to_f32() * cw
+    let max_x = std.f32.max(s.w - w - 12.0, 12.0)
+    if x > max_x { x = max_x }
+    let row_y = TAB_H + l.to_f32() * lh - d.top
+    let y = row_y + lh + 6.0
+    if y + h > TAB_H + code_h(s) - 6.0 && row_y - h - 6.0 >= TAB_H {
+        y = row_y - h - 6.0
+    }
+    [x, y, w, h]
+}
+
+/// Paint the floating commit peek card inside its overlay panel node.
+fn paint_blame_card(mut v: ui.View<Msg>, s: State, w: f32, h: f32) {
+    let th = theme(s.theme)
+    let c = s.blame_card_commit
+    let now_sec = s.now_sec
+    let badge_w: f32 = if c.uncommitted { 88.0 } else { 66.0 }
+    let badge_label = if c.uncommitted { copy_str("working") } else { copy_str(c.short_sha) }
+    round_fill(mut v, 12.0, 10.0, badge_w, 22.0, 4.0, ink(raised(th)))
+    let mono = ui.Font.sized(11.5, ui.FACE_MONO)
+    label_mid(mut v, badge_label, 12.0, 10.0, badge_w, 22.0, ink(th.accent), mono)
+    let meta = if c.uncommitted {
+        copy_str("Uncommitted local change")
+    } else {
+        let age = format_relative_age(c.author_time, now_sec)
+        if age.len() > 0u64 { "${c.author}  ·  ${age}" } else { copy_str(c.author) }
+    }
+    label(mut v, meta, 20.0 + badge_w, 10.0, std.f32.max(w - badge_w - 36.0, 80.0), 22.0, ink(dimmed(th)), sans())
+    fill(mut v, 12.0, 38.0, w - 24.0, 1.0, ink(seam(th)))
+    let subj = if c.summary.len() > 0u64 { c.summary } else { copy_str("(no commit message)") }
+    let _ = v.paint_text(subj, ui.PaintText {
+        at: ui.Rect.new(12.0, 46.0, w - 24.0, 40.0)
+        color: ink(th.fg)
+        font: sans()
+    })
+    // Action pills at bottom: Diff, History, Copy SHA.
+    let btns: [str; 3] = [
+        if c.uncommitted { "Diff vs HEAD" } else { "Commit Diff" }
+        "Line History"
+        "Copy SHA"
+    ]
+    let bx: f32 = 12.0
+    let by = h - 34.0
+    for k in 0..3u64 {
+        let bw: f32 = if k == 2u64 { 82.0 } else { 98.0 }
+        let disabled = c.uncommitted && k == 2u64
+        round_fill(mut v, bx, by, bw, 24.0, 5.0, ink(if disabled { seam(th) } else { raised(th) }))
+        label_mid(mut v, btns[k], bx, by, bw, 24.0, ink(if disabled { faint(th) } else { soft(th) }), sans())
+        bx += bw + 8.0
+    }
+}

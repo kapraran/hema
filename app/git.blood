@@ -51,9 +51,11 @@ fn set_git_head_text(mut d: Doc, head_text: str, max_bytes: u64) {
     d.git_loaded = true
     let n = head_text.len()
     if n == 0u64 || n > max_bytes {
+        d.git_head_text = copy_str("")
         d.git_marks.clear()
         return
     }
+    d.git_head_text = copy_str(head_text)
     let pos: u64 = 0
     while pos <= n {
         let nl = std.bytes.find_byte(head_text, pos, n, 10u8)

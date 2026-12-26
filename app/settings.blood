@@ -15,6 +15,9 @@ pub struct Settings {
     pub indent_guides: bool = true
     pub highlight_line: bool = true
     pub git_gutter: bool = true
+    pub git_blame: bool = true
+    pub git_blame_max_len: u64 = 64
+    pub git_blame_whitespace: bool = true
     pub preview_tabs: bool = true
     pub restore_session: bool = true
     pub restore_window: bool = true
@@ -37,6 +40,8 @@ pub struct Settings {
     pub max_file_mb: u64 = 64
     pub max_indexed_files: u64 = 4000
     pub git_max_kb: u64 = 512
+    pub git_history_limit: u64 = 100
+    pub git_timeout_ms: u64 = 3000
     pub find_case: bool = false
     pub find_word: bool = false
     pub find_regex: bool = false
@@ -56,6 +61,7 @@ const DIRTY_INDENT_GUIDES: u64 = 64
 const DIRTY_GIT_GUTTER: u64 = 128
 const DIRTY_SIDE_WIDE: u64 = 256
 const DIRTY_VIM: u64 = 512
+const DIRTY_GIT_BLAME: u64 = 1024
 const DIRTY_DIAGNOSTICS: u64 = 1024
 const DIRTY_HIGHLIGHT_WORD: u64 = 2048
 const DIRTY_LSP_ENABLED: u64 = 4096
@@ -161,6 +167,9 @@ fn read_settings(text: str, mut out: Settings) -> str {
         set.indent_guides = c.bool_or("ui.indentGuides", true)?
         set.highlight_line = c.bool_or("ui.highlightLine", true)?
         set.git_gutter = c.bool_or("ui.gitGutter", true)?
+        set.git_blame = c.bool_or("editor.gitBlame", true)?
+        set.git_blame_max_len = std.num.clamp(c.u64_or("editor.gitBlameMaxLength", 64u64)?, 16u64, 200u64)
+        set.git_blame_whitespace = c.bool_or("editor.gitBlameWhitespace", true)?
         set.preview_tabs = c.bool_or("ui.previewTabs", true)?
         set.restore_session = c.bool_or("ui.restoreSession", true)?
         set.restore_window = c.bool_or("ui.restoreWindow", true)?
@@ -193,6 +202,8 @@ fn read_settings(text: str, mut out: Settings) -> str {
         set.max_file_mb = std.num.clamp(c.u64_or("files.maxSizeMb", 64u64)?, 1u64, 2048u64)
         set.max_indexed_files = std.num.clamp(c.u64_or("files.maxIndexedFiles", 4000u64)?, 100u64, 200000u64)
         set.git_max_kb = std.num.clamp(c.u64_or("git.maxFileSizeKb", 512u64)?, 16u64, 81920u64)
+        set.git_history_limit = std.num.clamp(c.u64_or("git.historyLimit", 100u64)?, 10u64, 1000u64)
+        set.git_timeout_ms = std.num.clamp(c.u64_or("git.timeoutMs", 3000u64)?, 500u64, 30000u64)
         set.find_case = c.bool_or("search.caseSensitive", false)?
         set.find_word = c.bool_or("search.wholeWord", false)?
         set.find_regex = c.bool_or("search.regex", false)?
@@ -432,6 +443,7 @@ fn settings_text(s: State) -> str {
   \"ui.indentGuides\": ${s.settings.indent_guides},
   \"ui.highlightLine\": ${s.settings.highlight_line},
   \"ui.gitGutter\": ${s.settings.git_gutter},
+  \"editor.gitBlame\": ${s.settings.git_blame},
   \"ui.previewTabs\": ${s.settings.preview_tabs},
   \"ui.restoreSession\": ${s.settings.restore_session},
   \"ui.restoreWindow\": ${s.settings.restore_window},
@@ -459,6 +471,11 @@ fn settings_text(s: State) -> str {
   \"files.maxSizeMb\": ${s.settings.max_file_mb},
   \"files.maxIndexedFiles\": ${s.settings.max_indexed_files},
   \"git.maxFileSizeKb\": ${s.settings.git_max_kb},
+  \"git.historyLimit\": ${s.settings.git_history_limit},
+  \"git.timeoutMs\": ${s.settings.git_timeout_ms},
+  // Inline current-line blame ghost text (toggle with Alt+B).
+  \"editor.gitBlameMaxLength\": ${s.settings.git_blame_max_len},
+  \"editor.gitBlameWhitespace\": ${s.settings.git_blame_whitespace},
 
   \"search.caseSensitive\": ${s.settings.find_case},
   \"search.wholeWord\": ${s.settings.find_word},
@@ -537,6 +554,9 @@ fn save_dirty_settings(mut s: State) needs { std.sys.Fs, std.sys.Env } {
             }
             if cur.len() > 0u64 && (mask & DIRTY_GIT_GUTTER) != 0u64 {
                 cur = patch_setting(cur, "ui.gitGutter", if s.settings.git_gutter { "true" } else { "false" })
+            }
+            if cur.len() > 0u64 && (mask & DIRTY_GIT_BLAME) != 0u64 {
+                cur = patch_setting(cur, "editor.gitBlame", if s.settings.git_blame { "true" } else { "false" })
             }
             if cur.len() > 0u64 && (mask & DIRTY_VIM) != 0u64 {
                 cur = patch_setting(cur, "editor.vim", if s.settings.vim { "true" } else { "false" })

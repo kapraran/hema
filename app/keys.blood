@@ -62,6 +62,7 @@ fn command(mut s: State, key: ui.KeyIn, shift: bool) {
             else if c == 112u32 && shift { open_palette(mut s, .Command) }
             else if c == 112u32 { open_palette(mut s, .Goto) }
             else if c == 111u32 { close_palette(mut s); s.request = if shift { .PickFolder } else { .PickFile } }
+            else if c == 103u32 && shift { open_git_hub(mut s) }
             else if c == 103u32 { open_palette(mut s, .Goto); s.query = copy_str(":") }
             else if c == 110u32 { new_tab(mut s) }
             else if c == 119u32 {
@@ -222,7 +223,12 @@ fn key_press(mut s: State, key: ui.KeyIn, mods: ui.Mods) {
     if s.mode == .Edit && key is .F { n } && n == 12u8 { s.request = .GotoDef; return }
     if s.mode == .Edit && key is .F { n } && n == 8u8 { jump_diag(mut s, mods.shift); return }
     if s.mode == .Edit && mods.cmd && !mods.opt && key is .Space { comp_open(mut s); return }
-    if s.mode == .Edit && mods.opt && !mods.cmd && key is .Char { ch } && (ch == 104u32 || ch == 72u32) { hover_toggle(mut s); return }
+    if s.mode == .Edit && mods.opt && !mods.cmd && key is .Char { ch } && (ch == 104u32 || ch == 72u32) {
+        if mods.shift { open_line_history(mut s) } else { hover_toggle(mut s) }
+        return
+    }
+    if s.mode == .Edit && mods.opt && !mods.cmd && key is .Char { ch } && (ch == 103u32 || ch == 71u32) { toggle_blame_card(mut s); return }
+    if s.mode == .Edit && mods.opt && !mods.cmd && key is .Char { ch } && (ch == 98u32 || ch == 66u32) { toggle_git_blame(mut s); return }
     if s.mode == .Edit && comp_key(mut s, key, mods) { return }
     if s.mode == .Edit && mods.opt && !mods.cmd && key is .F { n } && n == 5u8 { next_git_hunk(mut s, mods.shift); return }
     if s.mode == .Edit && mods.opt && !mods.cmd && !mods.shift && key is .Left { nav_back(mut s); return }
@@ -261,7 +267,7 @@ fn key_press(mut s: State, key: ui.KeyIn, mods: ui.Mods) {
     let at = s.docs[i].caret
     let shift = mods.shift
     match key {
-        .Escape => { comp_close(mut s); s.docs[i].anchor = at; s.docs[i].extra.clear() }
+        .Escape => { comp_close(mut s); s.blame_card_open = false; disarm_git(mut s); s.docs[i].anchor = at; s.docs[i].extra.clear() }
         .Left => { comp_close(mut s); move_all(mut s, .Left, shift) }
         .Right => { comp_close(mut s); move_all(mut s, .Right, shift) }
         .Up => move_all(mut s, .Up(1u64), shift)

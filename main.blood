@@ -85,6 +85,10 @@ pub fn main() -> u8 {
         let pics = std.sync.Shared.new_mutex(PicBox {})
         // Decoded pictures may be waiting: the thread that makes them was started.
         let decoding = false
+        // Lazy background Git worker (spawns only when a Git job is queued).
+        let git_box = std.sync.Shared.new_mutex(GitBox {})
+        let git_busy = false
+        state.now_sec = unix_now_sec()
         scope {
         let jobs: Vec<std.tasks.Task<(), std.tasks.NoError>> = []
         while r.next(
@@ -206,9 +210,25 @@ pub fn main() -> u8 {
                     let _ = r.send(mut state, ui.app.MAIN, .PicsShown, |mut s, move msg, mut cmds| { update(mut s, move msg); perform(mut s, mut cmds, host) })
                 }
             }
+            if inited && !state.git_jobs.is_empty() {
+                let more: Vec<GitJob> = []
+                pour(mut state.git_jobs, mut more)
+                if std.sync.Shared.with_mutex(git_box, |mut b| give_git_jobs(mut b, mut more)) {
+                    jobs.push(fork { git_thread(move git_box.share(), host) })
+                }
+                git_busy = true
+            }
+            if git_busy {
+                let done: Vec<GitDone> = []
+                git_busy = std.sync.Shared.with_mutex(git_box, |mut b| take_git_done(mut b, mut done))
+                if !done.is_empty() && apply_git_done(mut state, done) {
+                    let _ = r.send(mut state, ui.app.MAIN, .GitReady, |mut s, move msg, mut cmds| { update(mut s, move msg); perform(mut s, mut cmds, host) })
+                }
+            }
             let now = clock.elapsed_ns()
             if inited && now - checked >= CHECK_NS {
                 checked = now
+                state.now_sec = unix_now_sec()
                 if live.len() > 0u64 && reap(mut state, live) {
                     let _ = r.send(mut state, ui.app.MAIN, .TermShown, |mut s, move msg, mut cmds| { update(mut s, move msg); perform(mut s, mut cmds, host) })
                 }
@@ -272,8 +292,9 @@ pub fn main() -> u8 {
                 }
             }
         }
-        // Don't wait for pictures nobody will see.
+        // Don't wait for pictures or git jobs nobody will see.
         std.sync.Shared.with_mutex(pics, |mut b| b.jobs.clear())
+        std.sync.Shared.with_mutex(git_box, |mut b| b.jobs.clear())
         while live.len() > 0u64 {
             let last = live.len() - 1u64
             let p = end_live(take_live(mut live, last))
@@ -288,6 +309,7 @@ pub fn main() -> u8 {
         std.Vec.drain_with<Live>(move live, |move l: Live| -> () { let _ = end_live(move l) })
         release_starts(move starts)
         std.sync.Shared.release_mutex(move pics)
+        std.sync.Shared.release_mutex(move git_box)
         // The window is closed: unsaved changes to files were discarded on purpose, so the
         // snapshot keeps only the untitled tabs.
         let _ = save_untitled(state)

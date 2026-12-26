@@ -632,3 +632,46 @@ pub fn bench_local_diagnose(mut b: std.perf.Bencher) -> u64 {
     }
     acc
 }
+
+// ---- gitlens benchmarks -----------------------------------------------------
+
+/// Parse 2,000 lines of `git blame --porcelain` with SHA deduplication.
+pub fn bench_blame_parse(mut b: std.perf.Bencher) -> u64 {
+    let raw = std.text.with_capacity(180000u64)
+    let k: u64 = 0
+    while k < 2000u64 {
+        let bucket = k % 20u64
+        let hex = if bucket < 10u64 { "000000000000000000000000000000000000000${bucket}" } else { "00000000000000000000000000000000000000${bucket}" }
+        raw.push("${hex} ${k + 1u64} ${k + 1u64} 1\n")
+        if k < 20u64 {
+            raw.push("author Nikos\nauthor-time 1700000000\nsummary feat: fast blame\n")
+        }
+        raw.push("\tlet line = ${k}\n")
+        k += 1u64
+    }
+    let commits: Vec<CommitInfo> = []
+    let lines: Vec<u32> = []
+    let acc: u64 = 0
+    while b.step() {
+        parse_blame_porcelain(raw, 50000u64, mut commits, mut lines)
+        acc += lines.len() + commits.len()
+    }
+    acc
+}
+
+/// Parse 200 tab-delimited `git stash list` rows.
+pub fn bench_stash_parse(mut b: std.perf.Bencher) -> u64 {
+    let raw = std.text.with_capacity(12000u64)
+    let k: u64 = 0
+    while k < 200u64 {
+        raw.push("stash@{${k}}\t2 hours ago\tOn main: wip change ${k}\n")
+        k += 1u64
+    }
+    let out: Vec<StashEntry> = []
+    let acc: u64 = 0
+    while b.step() {
+        parse_stash_list(raw, mut out)
+        acc += out.len()
+    }
+    acc
+}

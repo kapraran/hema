@@ -39,6 +39,8 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
     let comp_len = s.comp_ui.hits.len()
     let hover_on = s.hover.open
     let hover_box: [f32; 4] = if hover_on { hover_rect(s, cw) } else { [0.0, 0.0, 0.0, 0.0] }
+    let blame_on = s.blame_card_open
+    let blame_box: [f32; 4] = if blame_on { blame_card_rect(s, cw) } else { [0.0, 0.0, 0.0, 0.0] }
     let top = s.docs[n].top
     let left = s.docs[n].left
     let dragging = s.dragging
@@ -211,6 +213,9 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                 let cy = comp_box[1u64] - body_top
                 let on_comp = comp_on && x >= cx && x < cx + comp_box[2u64] && y >= cy && y < cy + comp_box[3u64]
                 let comp_row = if on_comp && y >= cy + 4.0 { comp_first + ((y - cy - 4.0) / COMP_ROW_H).to_u64() } else { NONE }
+                let bx = blame_box[0u64] - side_now
+                let by = blame_box[1u64] - body_top
+                let on_blame = blame_on && x >= bx && x < bx + blame_box[2u64] && y >= by && y < by + blame_box[3u64]
                 let down = y - PAL_Y - PAL_HEAD
                 let on_row = on_panel && down >= 0.0 && down < rows.to_f32() * PAL_ROW
                 let row = first_row + (std.f32.max(down, 0.0) / PAL_ROW).to_u64()
@@ -225,6 +230,14 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                     .Down { clicks, .. } => {
                         if on_comp && comp_row < comp_len { .Send(.CompPick(comp_row)) }
                         else if on_comp { .Take }
+                        else if on_blame {
+                            let rel_y = y - by
+                            let rel_x = x - bx
+                            if rel_y >= blame_box[3u64] - 36.0 && rel_x >= 12.0 && rel_x < 110.0 { .Send(.BlameCardPick(0u64)) }
+                            else if rel_y >= blame_box[3u64] - 36.0 && rel_x >= 118.0 && rel_x < 216.0 { .Send(.BlameCardPick(1u64)) }
+                            else if rel_y >= blame_box[3u64] - 36.0 && rel_x >= 224.0 && rel_x < 306.0 { .Send(.BlameCardPick(2u64)) }
+                            else { .Take }
+                        }
                         else if on_row { .Send(.Pick(row)) }
                         else if flag != NONE { .Send(.FindFlag(flag)) }
                         else if on_panel { .Take }
@@ -357,6 +370,19 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
             v.col("drop", ui.Box { w: .Fixed(hw), h: .Fill }) { mut v =>
                 v.col("space", ui.Box { h: .Fixed(hy) }) { mut _v => }
                 v.col("panel", ui.Box { h: .Fixed(hh), style: over }) { mut v => paint_hover_card(mut v, s, hw, hh) }
+            }
+        }
+    }
+    if blame_on {
+        let bx = blame_box[0u64]
+        let by = blame_box[1u64]
+        let bw = blame_box[2u64]
+        let bh = blame_box[3u64]
+        v.row("blame_ui", ui.Box { h: .Fixed(by + bh) }) { mut v =>
+            v.col("gap", ui.Box { w: .Fixed(bx) }) { mut _v => }
+            v.col("drop", ui.Box { w: .Fixed(bw), h: .Fill }) { mut v =>
+                v.col("space", ui.Box { h: .Fixed(by) }) { mut _v => }
+                v.col("panel", ui.Box { h: .Fixed(bh), style: over }) { mut v => paint_blame_card(mut v, s, bw, bh) }
             }
         }
     }

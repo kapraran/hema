@@ -361,14 +361,16 @@ pub fn update(mut s: State, move msg: Msg) {
         }
         .BranchPick => {
             s.refocus = true
-            if s.mode == .Choose && s.choosing == .Branch { close_palette(mut s) } else { s.request = .ListBranches }
+            if s.mode == .Choose && (s.choosing == .GitHub || s.choosing == .Branch) { close_palette(mut s) }
+            else { open_git_hub(mut s) }
         }
         .CompPick(idx) => { s.refocus = true; let _ = comp_accept(mut s, idx) }
         .LspPick => {
             s.refocus = true
             if s.mode == .Choose && s.choosing == .Lsp { close_palette(mut s) } else { open_choice(mut s, .Lsp) }
         }
-        .LspReady => {}
+        .LspReady | .GitReady => {}
+        .BlameCardPick(k) => { s.refocus = true; blame_card_action(mut s, k) }
         .TermDown(p, row, col, shift, clicks) => { focus_pane(mut s, p); term_down(mut s, row, col, shift, clicks) }
         .TermDrag(row, col) => term_drag(mut s, row, col)
         .TermWheel(p, dy, row, col) => term_wheel(mut s, p, dy, row, col)

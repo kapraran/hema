@@ -60,7 +60,7 @@ const ARMED_QUIT: u64 = 18446744073709551615
 
 @derive(Copy, Eq) pub enum Mode { Edit, Goto, Find, Command, Replace, ReplaceWith, Search, SearchReplace, SearchReplaceWith, ConfirmReplace, Symbol, Browse, Recent, Input, Choose }
 
-@derive(Copy, Eq) pub enum InputKind { NewFile, NewFolder, Rename, Delete }
+@derive(Copy, Eq) pub enum InputKind { NewFile, NewFolder, Rename, Delete, GitCommit, GitAmend, GitStash, GitStashU, GitBranch }
 
 @derive(Copy, Eq) pub enum Request {
     Nothing, Start, OpenPick, OpenFolder, Save, Copy, Cut, Paste, Quit, Search, ReplaceFiles, GotoDef
@@ -232,6 +232,10 @@ pub enum Msg {
     LspPick
     /// A language server pushed fresh diagnostics or completions.
     LspReady
+    /// Background Git worker completed one or more jobs.
+    GitReady
+    /// Click on an action pill inside the floating Commit Peek Card (0=Diff, 1=History, 2=Copy SHA).
+    BlameCardPick(u64)
     /// In a terminal: pane, row, column, shift held, click count
     TermDown(u64, u64, u64, bool, u32)
     /// row, column
@@ -390,6 +394,27 @@ pub struct State {
     branch: str = ""
     /// Cached branch names while the branch picker is open.
     branches: Vec<str> = []
+    /// True when the branch picker should open a diff instead of switching branches.
+    git_branch_for_diff: bool = false
+    /// Queued background Git jobs and monotonic generation counters.
+    git_jobs: Vec<GitJob> = []
+    git_job_ids: u64 = 0
+    git_head_gen: u64 = 0
+    git_blame_gen: u64 = 0
+    /// Cached commit history for File / Line History picker (`Choice.GitHistory`).
+    git_log: Vec<CommitInfo> = []
+    git_log_path: str = ""
+    /// Cached stash list for Stash browser (`Choice.Stash` / `Choice.StashAction`).
+    stashes: Vec<StashEntry> = []
+    git_stash_ref: str = ""
+    /// Pending two-press destructive Git confirmation (`"discard"` or `"stash_drop"`).
+    git_armed_kind: str = ""
+    git_armed_arg: str = ""
+    /// Floating Commit Peek Card (`Alt+G`).
+    blame_card_open: bool = false
+    blame_card_commit: CommitInfo = CommitInfo {}
+    /// Cached UTC Unix seconds (refreshed on the 250 ms loop tick so `draw` stays zero-syscall).
+    now_sec: i64 = 0
     /// Open tab indices offered by the diff target picker (`Choice.DiffTab`).
     diff_cands: Vec<u64> = []
     /// Split panes (empty = single-pane mode; 2-3 entries when split).

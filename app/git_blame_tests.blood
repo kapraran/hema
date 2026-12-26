@@ -1,0 +1,82 @@
+namespace hema
+
+test "parse_blame_porcelain deduplicates commits and marks uncommitted lines" {
+    let raw = "0123456789abcdef0123456789abcdef01234567 1 1 2\n"
+    raw.push("author Nikos\n")
+    raw.push("author-time 1700000000\n")
+    raw.push("summary feat: add fast blame\n")
+    raw.push("\tlet a = 1\n")
+    raw.push("0123456789abcdef0123456789abcdef01234567 2 2\n")
+    raw.push("\tlet b = 2\n")
+    raw.push("0000000000000000000000000000000000000000 3 3 1\n")
+    raw.push("author Not Committed Yet\n")
+    raw.push("\tlet c = 3\n")
+    let commits: Vec<CommitInfo> = []
+    let lines: Vec<u32> = []
+    parse_blame_porcelain(raw, 100u64, mut commits, mut lines)
+    assert(commits.len() == 1u64)
+    assert(commits[0u64].short_sha == "0123456")
+    assert(commits[0u64].author == "Nikos")
+    assert(commits[0u64].summary == "feat: add fast blame")
+    assert(commits[0u64].author_time == 1700000000i64)
+    assert(lines.len() == 3u64)
+    assert(lines[0u64] == 0u32)
+    assert(lines[1u64] == 0u32)
+    assert(lines[2u64] == UNCOMMITTED_IDX)
+}
+
+test "format_relative_age handles seconds through years" {
+    assert(format_relative_age(1000i64, 1020i64) == "just now")
+    assert(format_relative_age(1000i64, 1300i64) == "5m ago")
+    assert(format_relative_age(1000i64, 11800i64) == "3h ago")
+    assert(format_relative_age(1000i64, 173800i64) == "2d ago")
+    assert(format_relative_age(1000i64, 10369000i64) == "4mo ago")
+    assert(format_relative_age(1000i64, 31537000i64) == "1y ago")
+}
+
+test "parse_git_log and parse_stash_list parse tab-delimited output" {
+    let log_raw = "0123456789abcdef0123456789abcdef01234567\t0123456\tNikos\t1700000000\tfix: tabs\n"
+    let log_out: Vec<CommitInfo> = []
+    parse_git_log(log_raw, mut log_out)
+    assert(log_out.len() == 1u64)
+    assert(log_out[0u64].short_sha == "0123456")
+    assert(log_out[0u64].author == "Nikos")
+    assert(log_out[0u64].summary == "fix: tabs")
+
+    let stash_raw = "stash@{0}\t2 hours ago\tOn main: wip tab drag\n"
+    let stash_out: Vec<StashEntry> = []
+    parse_stash_list(stash_raw, mut stash_out)
+    assert(stash_out.len() == 1u64)
+    assert(stash_out[0u64].ref_name == "stash@{0}")
+    assert(stash_out[0u64].age == "2 hours ago")
+    assert(stash_out[0u64].subject == "On main: wip tab drag")
+}
+
+test "git_box coalesces stale HEAD and blame generations" {
+    let box = GitBox {}
+    let batch: Vec<GitJob> = [
+        GitJob { id: 1u64, gen: 1u64, kind: .Blame, path: copy_str("a.blood") }
+        GitJob { id: 2u64, gen: 2u64, kind: .Blame, path: copy_str("b.blood") }
+        GitJob { id: 3u64, gen: 1u64, kind: .StashList }
+    ]
+    let start = give_git_jobs(mut box, mut batch)
+    assert(start)
+    let j1 = next_git_job(mut box)
+    assert(j1 is .Some(a) && a.id == 2u64)
+    let j2 = next_git_job(mut box)
+    assert(j2 is .Some(b) && b.id == 3u64)
+    let j3 = next_git_job(mut box)
+    assert(j3 is .None && !box.busy)
+}
+
+test "gitlens settings parse and clamp cleanly" {
+    let json = "{ \"editor.gitBlame\": false, \"editor.gitBlameMaxLength\": 999, \"editor.gitBlameWhitespace\": false, \"git.historyLimit\": 5, \"git.timeoutMs\": 50000 }"
+    let set = Settings {}
+    let err = read_settings(json, mut set)
+    assert(err.len() == 0u64)
+    assert(!set.git_blame)
+    assert(set.git_blame_max_len == 200u64)
+    assert(!set.git_blame_whitespace)
+    assert(set.git_history_limit == 10u64)
+    assert(set.git_timeout_ms == 30000u64)
+}

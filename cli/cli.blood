@@ -4,7 +4,7 @@ namespace hema
 // milliseconds with zero D3D12 overhead.
 
 /// Kept in step with `version` in package.blood; build.ps1 checks both.
-pub const HEMA_VERSION: str = "0.1.0"
+pub const HEMA_VERSION: str = "0.2.0"
 
 pub struct OpenTarget {
     pub path: str

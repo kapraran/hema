@@ -1,0 +1,338 @@
+namespace hema
+
+// GitLens-style actions: Git Hub (`Ctrl+Shift+G`), Stash browser, File/Line History,
+// Diff vs HEAD/Branch/Commit, undoable Hunk Revert, Commit Peek Card, and two-press safety.
+
+const GIT_HUB_COUNT: u64 = 16
+const STASH_ACT_COUNT: u64 = 4
+
+/// Queue a background Git job (drains into `git_thread` on the next `main` loop turn).
+fn queue_git_job(mut s: State, move job: GitJob) {
+    s.git_job_ids += 1u64
+    job.id = s.git_job_ids
+    job.ignore_ws = s.settings.git_blame_whitespace
+    job.limit = s.settings.git_history_limit
+    job.timeout_ns = s.settings.git_timeout_ms * 1000000u64
+    s.git_jobs.push(move job)
+}
+
+/// Queue async HEAD diff + inline blame loads for the active document when needed.
+fn schedule_doc_git(mut s: State) {
+    if s.branch.len() == 0u64 { return }
+    let i = s.cur
+    if i >= s.docs.len() { return }
+    let d = s.docs[i]
+    if d.blank || is_readonly_doc(d) || d.path.len() == 0u64 || is_absolute(d.path) { return }
+    let cap = s.settings.git_max_kb * 1024u64
+    if d.text.len() > cap { return }
+    if d.vid == 0u64 {
+        s.git_job_ids += 1u64
+        s.docs[i].vid = s.git_job_ids
+    }
+    let vid = s.docs[i].vid
+    let tid = text_id(s.docs[i])
+    let path = copy_str(s.docs[i].path)
+    if s.settings.git_gutter && !s.docs[i].git_loaded {
+        s.docs[i].git_loaded = true
+        s.git_head_gen += 1u64
+        let gen = s.git_head_gen
+        queue_git_job(mut s, GitJob { gen, doc_vid: vid, text_id: tid, kind: .Head, path: copy_str(path), max_bytes: cap })
+    }
+    if s.settings.git_blame && !s.docs[i].blame_loaded {
+        s.docs[i].blame_loaded = true
+        s.git_blame_gen += 1u64
+        let gen = s.git_blame_gen
+        queue_git_job(mut s, GitJob { gen, doc_vid: vid, text_id: tid, kind: .Blame, path: copy_str(path), max_bytes: cap })
+    }
+}
+
+/// Open the Git Hub palette (`Ctrl+Shift+G` or clicking the status bar branch chip).
+fn open_git_hub(mut s: State) {
+    if s.branch.len() == 0u64 {
+        s.note = copy_str("not in a git repository")
+        return
+    }
+    s.blame_card_open = false
+    open_choice(mut s, .GitHub)
+}
+
+fn git_hub_label(k: u64) -> str {
+    match k {
+        0u64 => copy_str("Branch: Switch branch…")
+        1u64 => copy_str("Branch: Create branch…")
+        2u64 => copy_str("Changes: Diff current file vs HEAD")
+        3u64 => copy_str("Changes: Diff current file vs branch…")
+        4u64 => copy_str("Changes: Stage current file")
+        5u64 => copy_str("Changes: Unstage current file")
+        6u64 => copy_str("Changes: Stage all changes")
+        7u64 => copy_str("Changes: Discard file changes (2× confirm)")
+        8u64 => copy_str("Commit: Commit staged changes…")
+        9u64 => copy_str("Commit: Amend last commit…")
+        10u64 => copy_str("Sync: Fetch")
+        11u64 => copy_str("Sync: Pull")
+        12u64 => copy_str("Sync: Push")
+        13u64 => copy_str("Stash: Browse stashes…")
+        14u64 => copy_str("Stash: Create stash…")
+        _ => copy_str("Stash: Stash including untracked…")
+    }
+}
+
+fn stash_act_label(k: u64) -> str {
+    match k {
+        0u64 => copy_str("View Diff")
+        1u64 => copy_str("Apply (keep stash)")
+        2u64 => copy_str("Pop (apply & drop)")
+        _ => copy_str("Drop Stash (2× confirm)")
+    }
+}
+
+/// Open File History (`Ctrl+Shift+H` or palette).
+fn open_file_history(mut s: State) {
+    let i = s.cur
+    if s.branch.len() == 0u64 { s.note = copy_str("not in a git repository"); return }
+    if s.docs[i].blank || s.docs[i].path.len() == 0u64 || is_absolute(s.docs[i].path) {
+        s.note = copy_str("save file inside repo to view history")
+        return
+    }
+    s.note = copy_str("loading file history…")
+    queue_git_job(mut s, GitJob { kind: .FileLog, path: copy_str(s.docs[i].path) })
+}
+
+/// Open Line History for the current line/selection (`Alt+Shift+H`).
+fn open_line_history(mut s: State) {
+    let i = s.cur
+    if s.branch.len() == 0u64 { s.note = copy_str("not in a git repository"); return }
+    if s.docs[i].blank || s.docs[i].path.len() == 0u64 || is_absolute(s.docs[i].path) {
+        s.note = copy_str("save file inside repo to view line history")
+        return
+    }
+    let a = line_of(s.docs[i], sel_from(s.docs[i])) + 1u64
+    let b = line_of(s.docs[i], sel_to(s.docs[i])) + 1u64
+    let la = std.num.min(a, b)
+    let lb = std.num.max(a, b)
+    s.note = "loading history for L${la}…"
+    queue_git_job(mut s, GitJob { kind: .LineLog, path: copy_str(s.docs[i].path), line_a: la, line_b: lb })
+}
+
+/// Open Diff vs HEAD for the active file using the instant cached `git_head_text` when available.
+fn diff_cur_vs_head(mut s: State) {
+    let i = s.cur
+    if s.branch.len() == 0u64 { s.note = copy_str("not in a git repository"); return }
+    if s.docs[i].blank || s.docs[i].path.len() == 0u64 {
+        s.note = copy_str("nothing to compare")
+        return
+    }
+    if s.docs[i].git_loaded && s.docs[i].git_head_text.len() > 0u64 {
+        let name_a = "HEAD:${base_name(s.docs[i].path)}"
+        let name_b = base_name(s.docs[i].path)
+        let left_t = copy_str(s.docs[i].git_head_text)
+        let right_t = copy_str(s.docs[i].text)
+        open_diff_texts(mut s, name_a, left_t, name_b, right_t)
+        return
+    }
+    s.note = copy_str("loading diff vs HEAD…")
+    queue_git_job(mut s, GitJob { kind: .BranchDiff, path: copy_str(s.docs[i].path), arg1: copy_str("HEAD") })
+}
+
+/// Toggle the floating Commit Peek Card (`Alt+G`).
+fn toggle_blame_card(mut s: State) {
+    if s.blame_card_open {
+        s.blame_card_open = false
+        return
+    }
+    if s.branch.len() == 0u64 { s.note = copy_str("not in a git repository"); return }
+    let i = s.cur
+    if s.docs[i].blank || is_readonly_doc(s.docs[i]) { return }
+    let l = line_of(s.docs[i], s.docs[i].caret)
+    match blame_at_line(s.docs[i], l) {
+        .Some(c) => {
+            s.blame_card_commit = move c
+            s.blame_card_open = true
+        }
+        .None => {
+            s.note = copy_str("blame not loaded yet")
+            schedule_doc_git(mut s)
+        }
+    }
+}
+
+/// Execute a button click inside the Commit Peek Card (0=Diff, 1=Line History, 2=Copy SHA).
+fn blame_card_action(mut s: State, k: u64) {
+    let c = s.blame_card_commit
+    s.blame_card_open = false
+    if k == 0u64 {
+        if c.uncommitted {
+            diff_cur_vs_head(mut s)
+        } else if c.sha.len() > 0u64 {
+            s.note = "loading ${c.short_sha} diff…"
+            queue_git_job(mut s, GitJob { kind: .CommitDiff, path: copy_str(s.docs[s.cur].path), arg1: copy_str(c.sha), arg2: copy_str(c.short_sha) })
+        }
+    } else if k == 1u64 {
+        open_line_history(mut s)
+    } else if k == 2u64 && !c.uncommitted && c.sha.len() > 0u64 {
+        s.vim.clip = copy_str(c.sha)
+        s.request = .ClipWrite
+        s.note = "copied ${c.short_sha}"
+    }
+}
+
+/// Open the Stash browser list off-thread.
+fn open_stash_browser(mut s: State) {
+    if s.branch.len() == 0u64 { s.note = copy_str("not in a git repository"); return }
+    s.note = copy_str("loading stashes…")
+    queue_git_job(mut s, GitJob { kind: .StashList })
+}
+
+/// Open a simple message prompt for a Git action (`GitCommit`, `GitAmend`, `GitStash`, `GitBranch`).
+fn open_git_input(mut s: State, kind: InputKind, prompt_text: str) {
+    s.input_kind = kind
+    s.input_target = copy_str(prompt_text)
+    s.query = copy_str("")
+    s.seeded = false
+    s.mode = .Input
+    s.hits.clear()
+    s.hit = 0u64
+}
+
+/// Run an entry picked from the Git Hub palette.
+fn run_git_hub(mut s: State, k: u64) {
+    let i = s.cur
+    let path = copy_str(s.docs[i].path)
+    let has_repo_file = !s.docs[i].blank && path.len() > 0u64 && !is_absolute(path)
+    match k {
+        0u64 => { s.git_branch_for_diff = false; s.request = .ListBranches }
+        1u64 => open_git_input(mut s, .GitBranch, "New branch name")
+        2u64 => diff_cur_vs_head(mut s)
+        3u64 => {
+            if !has_repo_file { s.note = copy_str("save file inside repo first"); return }
+            s.git_branch_for_diff = true
+            s.request = .ListBranches
+        }
+        4u64 => {
+            if !has_repo_file { s.note = copy_str("no repo file to stage"); return }
+            queue_git_job(mut s, GitJob { kind: .Action, path, arg1: copy_str("stage") })
+        }
+        5u64 => {
+            if !has_repo_file { s.note = copy_str("no repo file to unstage"); return }
+            queue_git_job(mut s, GitJob { kind: .Action, path, arg1: copy_str("unstage") })
+        }
+        6u64 => {
+            s.note = copy_str("staging all…")
+            queue_git_job(mut s, GitJob { kind: .Action, arg1: copy_str("stage_all") })
+        }
+        7u64 => {
+            if !has_repo_file { s.note = copy_str("no repo file to discard"); return }
+            if s.git_armed_kind == "discard" && s.git_armed_arg == path {
+                s.git_armed_kind = copy_str("")
+                s.git_armed_arg = copy_str("")
+                queue_git_job(mut s, GitJob { kind: .Action, path, arg1: copy_str("discard") })
+            } else {
+                s.git_armed_kind = copy_str("discard")
+                s.git_armed_arg = copy_str(path)
+                s.note = copy_str("select discard again to confirm")
+            }
+        }
+        8u64 => open_git_input(mut s, .GitCommit, "Commit message")
+        9u64 => open_git_input(mut s, .GitAmend, "Amend message (empty keeps current)")
+        10u64 => { s.note = copy_str("fetching…"); queue_git_job(mut s, GitJob { kind: .Action, arg1: copy_str("fetch") }) }
+        11u64 => { s.note = copy_str("pulling…"); queue_git_job(mut s, GitJob { kind: .Action, arg1: copy_str("pull") }) }
+        12u64 => { s.note = copy_str("pushing…"); queue_git_job(mut s, GitJob { kind: .Action, arg1: copy_str("push") }) }
+        13u64 => open_stash_browser(mut s)
+        14u64 => open_git_input(mut s, .GitStash, "Stash message (optional)")
+        _ => open_git_input(mut s, .GitStashU, "Stash + untracked message (optional)")
+    }
+}
+
+/// Submit a Git input prompt (`Commit`, `Amend`, `Stash`, `StashU`, `Branch`).
+fn submit_git_input(mut s: State, kind: InputKind, val: str) {
+    let trimmed = val.trim()
+    match kind {
+        .GitCommit => {
+            if trimmed.len() == 0u64 { s.note = copy_str("commit message cannot be empty"); return }
+            s.note = copy_str("committing…")
+            queue_git_job(mut s, GitJob { kind: .Action, arg1: copy_str("commit"), arg2: copy_str(trimmed) })
+        }
+        .GitAmend => {
+            s.note = copy_str("amending…")
+            queue_git_job(mut s, GitJob { kind: .Action, arg1: copy_str("amend"), arg2: copy_str(trimmed) })
+        }
+        .GitStash => {
+            s.note = copy_str("stashing…")
+            queue_git_job(mut s, GitJob { kind: .Action, arg1: copy_str("stash_push"), arg2: copy_str(trimmed) })
+        }
+        .GitStashU => {
+            s.note = copy_str("stashing (+untracked)…")
+            queue_git_job(mut s, GitJob { kind: .Action, arg1: copy_str("stash_push_u"), arg2: copy_str(trimmed) })
+        }
+        .GitBranch => {
+            if trimmed.len() == 0u64 { s.note = copy_str("branch name cannot be empty"); return }
+            queue_git_job(mut s, GitJob { kind: .Action, arg1: copy_str("create_branch"), arg2: copy_str(trimmed) })
+        }
+        _ => {}
+    }
+}
+
+/// Run an action on the currently selected stash (`s.git_stash_ref`).
+fn run_stash_action(mut s: State, k: u64) {
+    let ref_name = copy_str(s.git_stash_ref)
+    if ref_name.len() == 0u64 { return }
+    match k {
+        0u64 => {
+            s.note = "loading ${ref_name}…"
+            queue_git_job(mut s, GitJob { kind: .StashDiff, arg1: ref_name })
+        }
+        1u64 => {
+            s.note = "applying ${ref_name}…"
+            queue_git_job(mut s, GitJob { kind: .Action, arg1: copy_str("stash_apply"), arg2: ref_name })
+        }
+        2u64 => {
+            s.note = "popping ${ref_name}…"
+            queue_git_job(mut s, GitJob { kind: .Action, arg1: copy_str("stash_pop"), arg2: ref_name })
+        }
+        _ => {
+            if s.git_armed_kind == "stash_drop" && s.git_armed_arg == ref_name {
+                s.git_armed_kind = copy_str("")
+                s.git_armed_arg = copy_str("")
+                queue_git_job(mut s, GitJob { kind: .Action, arg1: copy_str("stash_drop"), arg2: ref_name })
+            } else {
+                s.git_armed_kind = copy_str("stash_drop")
+                s.git_armed_arg = ref_name
+                s.note = copy_str("drop stash again to confirm")
+            }
+        }
+    }
+}
+
+/// Clear any pending two-press destructive Git confirmation.
+fn disarm_git(mut s: State) {
+    s.git_armed_kind = copy_str("")
+    s.git_armed_arg = copy_str("")
+}
+
+/// Toggle `editor.gitBlame` live and schedule blame for the current tab if enabled.
+fn toggle_git_blame(mut s: State) {
+    s.settings.git_blame = !s.settings.git_blame
+    if s.settings.git_blame {
+        schedule_doc_git(mut s)
+        s.note = copy_str("inline git blame on")
+    } else {
+        s.blame_card_open = false
+        s.note = copy_str("inline git blame off")
+    }
+    s.dirty_settings = s.dirty_settings | DIRTY_GIT_BLAME
+}
+
+/// Undoable single-hunk revert to `HEAD` using `d.git_head_text` + `diff.diff_lines`.
+fn revert_cur_file_to_head(mut s: State) {
+    let i = s.cur
+    if !can_edit(s.docs[i]) { return }
+    if s.docs[i].git_head_text.len() == 0u64 {
+        s.note = copy_str("no HEAD version loaded")
+        return
+    }
+    let old_text = copy_str(s.docs[i].git_head_text)
+    swap_text(mut s, i, old_text)
+    compute_git_diff(mut s.docs[i])
+    reveal(mut s)
+    s.note = copy_str("reverted file to HEAD (Ctrl+Z to undo)")
+}

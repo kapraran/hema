@@ -31,6 +31,7 @@ extern service Win32 {
     fn window_long(window: u64, which: i32) -> i64 = "GetWindowLongPtrW"
     fn get_placement(window: u64, @ptr mut place: [i32]) -> i32 = "GetWindowPlacement"
     fn set_placement(window: u64, @ptr place: [i32]) -> i32 = "SetWindowPlacement"
+    fn system_time_ft(@ptr mut ft: [u32]) = "GetSystemTimeAsFileTime"
 }
 
 /// SHFILEOPSTRUCTW, as Windows lays it out on x64.

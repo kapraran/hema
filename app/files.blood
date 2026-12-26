@@ -430,8 +430,7 @@ fn load_start(mut s: State) needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.
     let lh = line_h(s)
     if !is_readonly_doc(s.docs[c]) {
         ensure_ckpts(mut s.docs[c], lh)
-        let git_cap = s.settings.git_max_kb * 1024u64
-        if s.settings.git_gutter && s.branch.len() > 0u64 && !s.docs[c].blank && !s.docs[c].git_loaded { load_git_head(mut s.docs[c], git_cap) }
+        schedule_doc_git(mut s)
     }
 }
 
@@ -517,6 +516,7 @@ fn perform(mut s: State, mut cmds: ui.Cmds<Msg>, host: u64) needs { std.sys.Fs, 
                 .NewFolder => create_folder_op(mut s, tgt, val)
                 .Rename => rename_entry_op(mut s, tgt, val)
                 .Delete => delete_entry_op(mut s, tgt)
+                _ => submit_git_input(mut s, kind, val)
             }
         }
         .LoadHex => load_hex_bytes(mut s)
@@ -611,7 +611,6 @@ fn perform(mut s: State, mut cmds: ui.Cmds<Msg>, host: u64) needs { std.sys.Fs, 
     let lh = line_h(s)
     if !is_readonly_doc(s.docs[c]) {
         ensure_ckpts(mut s.docs[c], lh)
-        let git_cap = s.settings.git_max_kb * 1024u64
-        if s.settings.git_gutter && s.branch.len() > 0u64 && !s.docs[c].blank && !s.docs[c].git_loaded { load_git_head(mut s.docs[c], git_cap) }
+        schedule_doc_git(mut s)
     }
 }

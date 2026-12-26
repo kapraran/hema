@@ -396,6 +396,9 @@ fn paint_code_pane(mut v: ui.View<Msg>, s: State, n: u64, top: f32, view_left: u
             }
         }
         if active {
+            if row.line == caret_line && plain && row.end == shown_end(s.docs[n], row.line) {
+                paint_blame_ghost(mut v, s, n, gut, cw, lh, left, limit, row.line, col, y, s.now_sec)
+            }
             paint_caret(mut v, s, n, gut, cw, a, row, left, y, caret, mono_font)
             for e in s.docs[n].extra { paint_caret(mut v, s, n, gut, cw, a, row, left, y, e.caret, mono_font) }
         }

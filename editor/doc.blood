@@ -130,8 +130,14 @@ pub struct Doc {
     hex_bytes: Vec<u8> = []
     /// Git HEAD line hashes and per-line diff marks for the gutter.
     git_loaded: bool = false
+    git_head_text: str = ""
     git_head: Vec<u64> = []
     git_marks: Vec<u8> = []
+    /// Async inline blame (SHA-deduplicated commit table + per-line indices).
+    blame_loaded: bool = false
+    blame_for: u64 = 0
+    blame_commits: Vec<CommitInfo> = []
+    blame_lines: Vec<u32> = []
     /// Read-only diff view payload (`view_mode == .Diff`).
     diff_left: str = ""
     diff_right: str = ""
