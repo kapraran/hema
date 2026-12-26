@@ -28,6 +28,8 @@ pub struct Settings {
     pub word_wrap: bool = false
     pub auto_pairs: bool = true
     pub match_brackets: bool = true
+    pub diagnostics: bool = true
+    pub highlight_word: bool = true
     pub vim: bool = false
     pub trim_whitespace: bool = false
     pub final_newline: bool = false
@@ -179,6 +181,8 @@ fn read_settings(text: str, mut out: Settings) -> str {
         set.word_wrap = c.bool_or("editor.wordWrap", false)?
         set.auto_pairs = c.bool_or("editor.autoPairs", true)?
         set.match_brackets = c.bool_or("editor.matchBrackets", true)?
+        set.diagnostics = c.bool_or("editor.diagnostics", true)?
+        set.highlight_word = c.bool_or("editor.highlightWord", true)?
         set.vim = c.bool_or("editor.vim", false)?
         set.trim_whitespace = c.bool_or("editor.trimWhitespace", false)?
         set.final_newline = c.bool_or("editor.finalNewline", false)?

@@ -216,6 +216,12 @@ pub fn main() -> u8 {
                 if tree || disk_changed(state) || pics_changed(state) {
                     let _ = r.send(mut state, ui.app.MAIN, .DiskChanged, |mut s, move msg, mut cmds| { update(mut s, move msg); perform(mut s, mut cmds, host) })
                 }
+                if state.settings.diagnostics && state.lsp_status != .Ready && state.cur < state.docs.len() {
+                    let cur = state.cur
+                    if state.docs[cur].lsp_ver != state.docs[cur].diag_ver && run_local_diagnostics(mut state.docs[cur]) {
+                        let _ = r.send(mut state, ui.app.MAIN, .LspReady, |mut s, move msg, mut cmds| { update(mut s, move msg); perform(mut s, mut cmds, host) })
+                    }
+                }
                 let incoming: Vec<str> = []
                 if take_open_requests(mut incoming) {
                     raise_window(Dwm.hwnd(host))

@@ -621,3 +621,14 @@ pub fn bench_comp_filter(mut b: std.perf.Bencher) -> u64 {
     }
     acc
 }
+
+/// Built-in micro-diagnostics (conflict markers + bracket balance) on a 2,000-line JS file.
+pub fn bench_local_diagnose(mut b: std.perf.Bencher) -> u64 {
+    let d = new_doc("app.js", big_js(2000u64))
+    let acc: u64 = 0
+    while b.step() {
+        let _ = run_local_diagnostics(mut d)
+        acc += d.lsp_errs + d.lsp_warns + 1u64
+    }
+    acc
+}

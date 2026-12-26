@@ -223,6 +223,11 @@ fn paint_code_pane(mut v: ui.View<Msg>, s: State, n: u64, top: f32, view_left: u
     let has_folds = !s.docs[n].folds.is_empty()
     let has_diags = !s.docs[n].lsp_diags.is_empty()
     let diag_i: u64 = if has_diags && !rows.is_empty() { diag_lower_bound(s.docs[n].lsp_diags, rows[0u64].line) } else { 0u64 }
+    let caretw = if active && plain && !finding && s.settings.highlight_word && s.docs[n].extra.is_empty() {
+        word_at(s.docs[n], caret)
+    } else { copy_str("") }
+    let caretw_len = caretw.len()
+    let caretw_piv = if caretw_len >= 2u64 { pivot(caretw) } else { 0u64 }
     let doc_bytes: [u8] = s.docs[n].text
     let doc_tab = s.docs[n].tab
     let mono_font = ui.Font.sized(s.size, ui.FACE_MONO)
@@ -317,6 +322,31 @@ fn paint_code_pane(mut v: ui.View<Msg>, s: State, n: u64, top: f32, view_left: u
                 if at >= row.start && at < row.end {
                     let c0 = column(s.docs[n].text, a, at, s.docs[n].tab)
                     paint_mark(mut v, s, gut, cw, left, c0, c0 + 1u64, y, paired(th), false)
+                }
+            }
+        }
+        // Subtle O(visible) SIMD highlight of exact whole-word matches of the word under the caret.
+        if caretw_len >= 2u64 {
+            let j = row.start
+            let at_col = start_col
+            let prev_j = row.start
+            while j + caretw_len <= row.end && at_col < limit {
+                let hit = scan_from(s.docs[n].text, j, row.end, caretw, true, caretw_piv)
+                if hit >= row.end || hit + caretw_len > row.end { break }
+                let left_ok = hit == 0u64 || !is_word(doc_bytes[hit - 1u64])
+                let right_ok = hit + caretw_len >= doc_bytes.len() || !is_word(doc_bytes[hit + caretw_len])
+                if left_ok && right_ok {
+                    at_col = column_from(s.docs[n].text, prev_j, hit, at_col, doc_tab)
+                    if at_col >= limit { break }
+                    let end_col = column_from(s.docs[n].text, hit, hit + caretw_len, at_col, doc_tab)
+                    if end_col > at_col && hit != caret {
+                        paint_mark(mut v, s, gut, cw, left, at_col, end_col, y, paired(th), false)
+                    }
+                    prev_j = hit + caretw_len
+                    at_col = end_col
+                    j = prev_j
+                } else {
+                    j = hit + 1u64
                 }
             }
         }

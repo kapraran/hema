@@ -1,0 +1,182 @@
+namespace hema
+
+// Fast built-in micro-diagnostics (no LSP required).
+//
+// Performance laws:
+// - Runs ONLY on open, save, or after an idle pause in `main.blood` (never per keystroke or draw).
+// - Skips files larger than `DIAG_MAX_BYTES` (512 KB).
+// - Produces packed `DiagSpan` + cold `DiagText` matching the exact LSP diagnostic pipeline.
+// - Automatically yields to an attached LSP server when `lsp_status == .Ready`.
+
+const DIAG_MAX_BYTES: u64 = 524288
+const DIAG_MAX_COUNT: u64 = 128
+
+/// Map a byte offset `at` to `(line, byte_col)` using binary search on `d.lines`.
+fn offset_to_line_col(d: Doc, at: u64) -> [u64; 2] {
+    let clamped = std.num.min(at, d.text.len())
+    let l = line_of(d, clamped)
+    [l, clamped - d.lines[l]]
+}
+
+/// Fast single-pass JSON syntax check using stdlib `std.json.Value.parse`.
+fn diagnose_json(d: Doc, mut spans: Vec<DiagSpan>, mut msgs: Vec<DiagText>) {
+    if d.text.trim().len() == 0u64 { return }
+    try {
+        let _ = std.json.Value.parse(d.text)?
+    } catch {
+        std.json.Bad { at, .. } => {
+            let lc = offset_to_line_col(d, at)
+            let msg_idx = msgs.len()
+            msgs.push(DiagText { msg: "JSON syntax error", code: "json", source: "hema" })
+            spans.push(DiagSpan { line: lc[0u64], start: lc[1u64], end: lc[1u64] + 1u64, sev: .Error, msg_idx })
+        }
+    }
+}
+
+/// Check for Git merge conflict markers (`<<<<<<<`, `=======`, `>>>>>>>`) at line starts.
+fn diagnose_conflicts(d: Doc, mut spans: Vec<DiagSpan>, mut msgs: Vec<DiagText>) {
+    let bytes: [u8] = d.text
+    let n = bytes.len()
+    let nlines = d.lines.len()
+    let l: u64 = 0
+    while l < nlines && spans.len() < DIAG_MAX_COUNT {
+        let a = d.lines[l]
+        if a + 7u64 <= n {
+            let c = bytes[a]
+            if (c == '<' || c == '>' || c == '=')
+                && bytes[a + 1u64] == c && bytes[a + 2u64] == c && bytes[a + 3u64] == c
+                && bytes[a + 4u64] == c && bytes[a + 5u64] == c && bytes[a + 6u64] == c
+            {
+                let end = line_end(d, l)
+                let label = if c == '<' { "merge conflict start" }
+                    else if c == '>' { "merge conflict end" }
+                    else { "merge conflict separator" }
+                let msg_idx = msgs.len()
+                msgs.push(DiagText { msg: copy_str(label), code: "conflict", source: "hema" })
+                spans.push(DiagSpan { line: l, start: 0u64, end: end - a, sev: .Error, msg_idx })
+            }
+        }
+        l += 1u64
+    }
+}
+
+/// Whether `lang` uses C-style/brace delimiters where lightweight balance checking makes sense.
+fn checks_brackets(lang: Lang) -> bool {
+    match lang {
+        .Blood | .Rust | .Go | .Js | .Ts | .Jsx | .Tsx | .C | .Java | .CSharp | .Php
+        | .Swift | .Kotlin | .Zig | .Dart | .Css | .Proto | .Hcl | .GraphQL => true
+        _ => false
+    }
+}
+
+/// Single-pass bracket balance check skipping `//` line comments, `/* */` blocks, and strings.
+/// Uses a compact parallel stack; reports unmatched closers and remaining unclosed openers.
+fn diagnose_brackets(d: Doc, mut spans: Vec<DiagSpan>, mut msgs: Vec<DiagText>) {
+    let bytes: [u8] = d.text
+    let n = bytes.len()
+    let stack_ch: Vec<u8> = []
+    let stack_at: Vec<u64> = []
+    let i: u64 = 0
+    while i < n && spans.len() < DIAG_MAX_COUNT {
+        let c = bytes[i]
+        // Line comment `//`
+        if c == '/' && i + 1u64 < n && bytes[i + 1u64] == '/' {
+            i = std.bytes.find_byte(d.text, i + 2u64, n, 10u8)
+            continue
+        }
+        // Block comment `/* ... */`
+        if c == '/' && i + 1u64 < n && bytes[i + 1u64] == '*' {
+            let end = std.bytes.find(d.text, i + 2u64, n, "*/")
+            i = if end < n { end + 2u64 } else { n }
+            continue
+        }
+        // String or char literal
+        if c == '"' || c == '\'' || c == '`' {
+            let q = c
+            i += 1u64
+            while i < n {
+                let sc = bytes[i]
+                if sc == '\\' && q != '`' { i += 2u64; continue }
+                if sc == q { i += 1u64; break }
+                if sc == 10u8 && q != '`' { i += 1u64; break }
+                i += 1u64
+            }
+            continue
+        }
+        if c == '(' || c == '[' || c == '{' {
+            stack_ch.push(c)
+            stack_at.push(i)
+        } else if c == ')' || c == ']' || c == '}' {
+            let expect: u8 = if c == ')' { '(' } else if c == ']' { '[' } else { '{' }
+            if stack_ch.is_empty() {
+                let lc = offset_to_line_col(d, i)
+                let msg = if c == ')' { "unmatched ')'" } else if c == ']' { "unmatched ']'" } else { "unmatched '}'" }
+                insert_diag_sorted(mut spans, mut msgs, DiagSpan { line: lc[0u64], start: lc[1u64], end: lc[1u64] + 1u64, sev: .Error }, DiagText { msg: copy_str(msg), code: "bracket", source: "hema" })
+            } else {
+                let top = stack_ch[stack_ch.len() - 1u64]
+                if top == expect {
+                    stack_ch.truncate(stack_ch.len() - 1u64)
+                    stack_at.truncate(stack_at.len() - 1u64)
+                } else {
+                    let lc = offset_to_line_col(d, i)
+                    let msg = if c == ')' { "unexpected ')'" } else if c == ']' { "unexpected ']'" } else { "unexpected '}'" }
+                    insert_diag_sorted(mut spans, mut msgs, DiagSpan { line: lc[0u64], start: lc[1u64], end: lc[1u64] + 1u64, sev: .Error }, DiagText { msg: copy_str(msg), code: "bracket", source: "hema" })
+                }
+            }
+        }
+        i += 1u64
+    }
+    // Report up to 8 remaining unclosed openers from the top of the stack.
+    let reported: u64 = 0
+    while !stack_ch.is_empty() && spans.len() < DIAG_MAX_COUNT && reported < 8u64 {
+        let last = stack_ch.len() - 1u64
+        let op = stack_ch[last]
+        let at = stack_at[last]
+        stack_ch.truncate(last)
+        stack_at.truncate(last)
+        let lc = offset_to_line_col(d, at)
+        let msg = if op == '(' { "unclosed '('" } else if op == '[' { "unclosed '['" } else { "unclosed '{'" }
+        insert_diag_sorted(mut spans, mut msgs, DiagSpan { line: lc[0u64], start: lc[1u64], end: lc[1u64] + 1u64, sev: .Error }, DiagText { msg: copy_str(msg), code: "bracket", source: "hema" })
+        reported += 1u64
+    }
+}
+
+/// Run lightweight built-in diagnostics on `d` and install them into `d.lsp_diags`.
+/// Returns true if the diagnostic count or contents changed (so the caller knows to redraw).
+fn run_local_diagnostics(mut d: Doc) -> bool {
+    if d.blank || d.term != 0u64 || is_readonly_doc(d) || d.text.len() > DIAG_MAX_BYTES {
+        let had = !d.lsp_diags.is_empty()
+        if had {
+            d.lsp_diags.clear()
+            d.lsp_diag_msgs.clear()
+            d.lsp_errs = 0u64
+            d.lsp_warns = 0u64
+        }
+        d.diag_ver = d.lsp_ver
+        return had
+    }
+    let spans: Vec<DiagSpan> = []
+    let msgs: Vec<DiagText> = []
+    diagnose_conflicts(d, mut spans, mut msgs)
+    if d.lang == .Json {
+        diagnose_json(d, mut spans, mut msgs)
+    } else if checks_brackets(d.lang) {
+        diagnose_brackets(d, mut spans, mut msgs)
+    }
+    let changed = spans.len() != d.lsp_diags.len()
+    if !changed {
+        let k: u64 = 0
+        while k < spans.len() {
+            let a = spans[k]
+            let b = d.lsp_diags[k]
+            if a.line != b.line || a.start != b.start || a.end != b.end || a.sev != b.sev {
+                changed = true
+                break
+            }
+            k += 1u64
+        }
+    }
+    set_doc_diags(mut d, move spans, move msgs)
+    d.diag_ver = d.lsp_ver
+    changed
+}

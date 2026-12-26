@@ -154,6 +154,8 @@ pub struct Doc {
     /// Precomputed counts for O(1) status bar display.
     lsp_errs: u64 = 0
     lsp_warns: u64 = 0
+    /// `lsp_ver` when built-in micro-diagnostics last ran (`u64.MAX` = never).
+    diag_ver: u64 = 18446744073709551615
 }
 
 fn copy_str(a: str) -> str {

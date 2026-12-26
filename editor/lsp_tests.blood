@@ -108,3 +108,69 @@ pub fn test_hover_toggle_on_diag_and_word() {
     hover_toggle(mut s)
     assert !s.hover.open
 }
+
+pub fn test_keywords_and_symbol_autocomplete() {
+    let s = new_state()
+    s.docs[0u64] = new_doc("main.go", "package main\nfunc helperFunc() {}\nfunc main() { he }")
+    s.docs[0u64].caret = s.docs[0u64].text.len() - 2u64
+    s.docs[0u64].anchor = s.docs[0u64].caret
+    comp_open(mut s)
+    assert s.comp_ui.open
+    let found_sym = false
+    for it in s.comp_ui.items {
+        if it.label == "helperFunc" && it.kind == .Function { found_sym = true }
+    }
+    assert found_sym
+    comp_close(mut s)
+
+    let kws: Vec<CompItem> = []
+    collect_keywords(.Go, "fu", mut kws)
+    assert kws.len() == 1u64
+    assert kws[0u64].label == "func"
+    assert kws[0u64].kind == .Keyword
+}
+
+pub fn test_open_tab_autocomplete_and_doc_hover() {
+    let s = new_state()
+    s.docs[0u64] = new_doc("a.go", "// Greets a user nicely.\nfunc greetUser(name string) {}\n")
+    s.docs.push(new_doc("b.go", "func main() { gr }"))
+    s.cur = 1u64
+    s.docs[1u64].caret = s.docs[1u64].text.len() - 2u64
+    s.docs[1u64].anchor = s.docs[1u64].caret
+    comp_open(mut s)
+    assert s.comp_ui.open
+    let found_tab = false
+    for it in s.comp_ui.items {
+        if it.label == "greetUser" { found_tab = true }
+    }
+    assert found_tab
+    comp_close(mut s)
+
+    // Hover on symbol declared with doc comment in another open tab.
+    s.cur = 0u64
+    s.docs[0u64].caret = 33u64
+    s.docs[0u64].anchor = 33u64
+    hover_toggle(mut s)
+    assert s.hover.open
+    assert s.hover.title.starts_with("func greetUser")
+    assert s.hover.body == "Greets a user nicely."
+}
+
+pub fn test_local_diagnostics_json_brackets_conflicts() {
+    // 1. JSON syntax error
+    let dj = new_doc("cfg.json", "{\n  \"a\": 1,\n  \"b\": \n}")
+    assert run_local_diagnostics(mut dj)
+    assert dj.lsp_errs == 1u64
+    assert dj.diag_ver == dj.lsp_ver
+
+    // 2. Unclosed bracket (comments & strings ignored)
+    let db = new_doc("bad.go", "// (\nconst s = \"[\"\nfunc f(a int {\n}")
+    assert run_local_diagnostics(mut db)
+    assert db.lsp_errs == 1u64
+    assert db.lsp_diag_msgs[db.lsp_diags[0u64].msg_idx].code == "bracket"
+
+    // 3. Git conflict markers
+    let dc = new_doc("merge.rs", "<<<<<<< HEAD\nlet x = 1;\n=======\nlet x = 2;\n>>>>>>> main\n")
+    assert run_local_diagnostics(mut dc)
+    assert dc.lsp_errs == 3u64
+}
