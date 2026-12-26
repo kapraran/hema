@@ -433,10 +433,9 @@ fn paint_code_pane(mut v: ui.View<Msg>, s: State, n: u64, top: f32, view_left: u
         if has_diags {
             paint_diags(mut v, s, n, gut, cw, lh, a, row, left, limit, y, mut diag_i)
         }
-        let line_has_inline_diag = false
-        if has_diags && row.end == shown_end(s.docs[n], row.line) {
-            line_has_inline_diag = s.settings.inline_diagnostics && diag_on_line(s.docs[n], row.line) != NONE
-            paint_diag_inline(mut v, s, n, gut, cw, lh, left, limit, row.line, col, y)
+        let allow_blame = active && row.line == caret_line && plain
+        if (has_diags || allow_blame) && row.end == shown_end(s.docs[n], row.line) {
+            paint_line_lens(mut v, s, n, gut, cw, lh, left, limit, row.line, col, y, allow_blame)
         }
         // How many lines are folded away, at the end of their header.
         if has_folds && row.start == a && fold_at_start(s.docs[n], row.line) is .Some(f) {
@@ -449,9 +448,6 @@ fn paint_code_pane(mut v: ui.View<Msg>, s: State, n: u64, top: f32, view_left: u
             }
         }
         if active {
-            if row.line == caret_line && plain && !line_has_inline_diag && row.end == shown_end(s.docs[n], row.line) {
-                paint_blame_ghost(mut v, s, n, gut, cw, lh, left, limit, row.line, col, y)
-            }
             paint_caret(mut v, s, n, gut, cw, a, row, left, y, caret, mono_font)
             for e in s.docs[n].extra { paint_caret(mut v, s, n, gut, cw, a, row, left, y, e.caret, mono_font) }
         }

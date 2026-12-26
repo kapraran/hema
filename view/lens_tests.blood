@@ -1,0 +1,54 @@
+namespace hema
+
+test "line lens priority orders errors before warnings and blame" {
+    let s = new_state()
+    show_doc(mut s, "a.blood", copy_str("let x = 1\n"))
+    s.branch = copy_str("main")
+    s.settings.diagnostics = true
+    s.settings.inline_diagnostics = true
+    s.settings.git_blame = true
+    let msgs: Vec<DiagText> = []
+    let spans: Vec<DiagSpan> = []
+    insert_diag_sorted(mut spans, mut msgs, DiagSpan { line: 0u64, end_line: 0u64, start: 0u64, end: 3u64, sev: .Warning, msg_idx: 0u64 }, DiagText { msg: copy_str("warn msg"), code: copy_str("W1") })
+    insert_diag_sorted(mut spans, mut msgs, DiagSpan { line: 0u64, end_line: 0u64, start: 4u64, end: 5u64, sev: .Error, msg_idx: 0u64 }, DiagText { msg: copy_str("err msg"), code: copy_str("E1") })
+    s.docs[0u64].lsp_diags = move spans
+    s.docs[0u64].lsp_diag_msgs = move msgs
+    s.docs[0u64].blame_lines.push(UNCOMMITTED_IDX)
+
+    let l0 = line_lens_at(s, 0u64, 0u64, true, 0u64)
+    assert l0.kind == .Error
+    assert l0.text == "err msg  [E1]"
+    assert l0.more == 2u64
+    assert l0.total == 3u64
+
+    let l1 = line_lens_at(s, 0u64, 0u64, true, 1u64)
+    assert l1.kind == .Warning
+    assert l1.text == "warn msg  [W1]"
+    assert l1.more == 2u64
+
+    let l2 = line_lens_at(s, 0u64, 0u64, true, 2u64)
+    assert l2.kind == .Blame
+    assert l2.text == "Not committed yet"
+    assert l2.more == 2u64
+
+    let l3 = line_lens_at(s, 0u64, 0u64, true, 3u64)
+    assert l3.kind == .Error
+    assert l3.text == "err msg  [E1]"
+
+    let non_caret = line_lens_at(s, 0u64, 0u64, false, 0u64)
+    assert non_caret.kind == .Error
+    assert non_caret.more == 1u64
+    assert non_caret.total == 2u64
+}
+
+test "lens_format keeps +N suffix when truncating" {
+    let lens = LineLens { kind: .Error, text: copy_str("a very long diagnostic message here"), more: 2u64, total: 3u64 }
+    let out = lens_format(lens, 20u64)
+    assert out.len() > 0u64
+    assert std.bytes.find(out, 0u64, out.len(), "  +2") < out.len()
+}
+
+test "lens_fit respects utf8 boundaries" {
+    let out = lens_fit("ab…cd", 4u64)
+    assert out == "ab…"
+}

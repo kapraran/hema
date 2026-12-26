@@ -1,56 +1,15 @@
 namespace hema
 
-// Who last changed the line, after its text. One run of text, on the caret's line only.
+// Kept as a thin wrapper around the shared inline lens API in `view/lens.blood`.
 
-/// Columns between the text and the author.
-const GHOST_GAP: u64 = 4
-/// Fewer than this and it is left out.
-const GHOST_LEAST: u64 = 8
-
-/// The author line after `line`, cut to `avail` columns; empty when there is nothing to say.
 fn ghost_text(s: State, n: u64, line: u64, avail: u64) -> str {
-    if !s.settings.git_blame || s.branch.len() == 0u64 || s.docs[n].blank || avail < GHOST_LEAST { return copy_str("") }
-    let idx = blame_idx_at_line(s.docs[n], line)
-    if idx == NO_BLAME_IDX { return copy_str("") }
-    let ghost = if idx == UNCOMMITTED_IDX { copy_str("Not committed yet") }
-        else { format_blame_ghost(s.docs[n].blame_commits[idx.to_u64()], s.git.me, s.now_sec, s.settings.git_blame_max_len) }
-    if ghost.len() <= avail { return ghost }
-    let cut = avail - 1u64
-    while cut > 0u64 && is_cont(ghost.byte(cut)) { cut -= 1u64 }
-    "${ghost[0u64..cut]}…"
+    if avail < LENS_LEAST { return copy_str("") }
+    let ghost = blame_lens_raw(s, n, line)
+    if ghost.len() == 0u64 { return ghost }
+    lens_fit(ghost, avail)
 }
 
-/// Paint it in the row at `y`, whose text ends at column `end_col`.
-fn paint_blame_ghost(mut v: ui.View<Msg>, s: State, n: u64, gut: f32, cw: f32, lh: f32, left: u64, limit: u64, line: u64, end_col: u64, y: f32) {
-    let from = end_col + GHOST_GAP
-    if from >= limit || from < left { return }
-    let text = ghost_text(s, n, line, limit - from)
-    if text.len() == 0u64 { return }
-    let th = theme(s.theme)
-    let x = gut + (from - left).to_f32() * cw
-    let font = ui.Font.sized(std.f32.max(s.size - 1.0, 10.5), ui.FACE_MONO)
-    let lit = s.zone == .Ghost || s.blame_card_open
-    if lit { round_fill(mut v, x - 6.0, y + 1.0, v.measure_text(text, font) + 12.0, lh - 2.0, 4.0, ink(raised(th))) }
-    label(mut v, text, x, y, (limit - from + 2u64).to_f32() * cw, lh, ink(if lit { soft(th) } else { faint(th) }), font)
-}
-
-/// Where a press opens the author card, inside the code: left, top and right edge. All 0 without one.
 fn ghost_spot(s: State, cw: f32) -> [f32; 3] {
-    let n = s.cur
-    let none: [f32; 3] = [0.0, 0.0, 0.0]
-    if !s.settings.git_blame || s.branch.len() == 0u64 || !can_edit(s.docs[n]) || s.docs[n].blank || s.docs[n].blame_lines.is_empty() || s.docs[n].anchor != s.docs[n].caret { return none }
-    let l = line_of(s.docs[n], s.docs[n].caret)
-    let end = shown_end(s.docs[n], l)
-    let end_col = column(s.docs[n].text, s.docs[n].lines[l], end, s.docs[n].tab)
-    if end_col + GHOST_GAP < s.docs[n].left { return none }
-    let at = spot_of(s, end, cw)
-    let x = at[0u64] - side_w(s) + GHOST_GAP.to_f32() * cw
-    let pane = pane_box(s, s.pane)
-    let room = (std.f32.max(pane.x + pane.w - side_w(s) - x, 0.0) / cw).to_u64()
-    let text = ghost_text(s, n, l, room)
-    if text.len() == 0u64 { return none }
-    let cols: u64 = 0
-    let bytes: [u8] = text
-    for k in 0..text.len() { if !is_cont(bytes[k]) { cols += 1u64 } }
-    [x, at[1u64] - TAB_H, x + cols.to_f32() * cw]
+    let at = lens_spot(s, cw)
+    [at[0u64], at[1u64], at[2u64]]
 }

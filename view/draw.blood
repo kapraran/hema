@@ -54,8 +54,8 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
     let comp_first = s.comp_ui.first
     let comp_len = s.comp_ui.hits.len()
     let card = card_map(mut v, s, cw)
-    // Where the author after the caret's line and the change marks take a press.
-    let ghost = ghost_spot(s, cw)
+    // Where the inline lens after the caret's line and the change marks take a press.
+    let ghost = lens_spot(s, cw)
     let has_marks = s.settings.git_gutter && !s.docs[n].git_hunks.is_empty() && can_edit(s.docs[n])
     let known_cw = s.cell_w
     let dragging = s.dragging
@@ -267,7 +267,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                         else if unop_hit != NONE { .Send(.UnopenedAction(unop_hit)) }
                         else if readonly && (split_n <= 1u64 || hit_pane == active_pane) { .Take }
                         else if on_mark { .Send(.MarkPick(line)) }
-                        else if on_ghost { .Send(.GhostPick) }
+                        else if on_ghost { if ghost[3u64] > 0.0 && x >= ghost[3u64] { .Send(.LensCycle) } else { .Send(.GhostPick) } }
                         else if px < p_gut && !blank && !ev.mods.cmd && !ev.mods.shift && !ev.mods.opt { .Send(.FoldClick(hit_pane, line)) }
                         else if split_n > 1u64 && hit_pane != active_pane { .Send(.PaneClick(hit_pane, line, col, ev.mods.shift, clicks)) }
                         else if ev.mods.cmd && ev.mods.shift { .Send(.AddCursor(line, col)) }

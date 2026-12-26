@@ -1,0 +1,200 @@
+namespace hema
+
+// Unified inline line lenses (diagnostics and git blame).
+// Every lens uses the same font, spacing, truncation, color weight and hover pill.
+// Priority: Error > Warning > Info > Hint > Blame.
+
+/// Columns between the end of the line's text and the lens.
+const LENS_GAP: u64 = 4
+/// Fewer columns than this and the lens is left out.
+const LENS_LEAST: u64 = 8
+
+@derive(Copy, Eq)
+enum LensKind { Nothing, Error, Warning, Info, Hint, Blame }
+
+struct LineLens {
+    kind: LensKind = .Nothing
+    text: str = ""
+    /// Additional items available on this line (0 when this is the only one).
+    more: u64 = 0
+    /// Total items available on this line.
+    total: u64 = 0
+}
+
+fn lens_font(s: State) -> ui.Font {
+    ui.Font.sized(std.f32.max(s.size - 1.0, 10.5), ui.FACE_MONO)
+}
+
+fn lens_color(th: Theme, kind: LensKind, lit: bool) -> ui.Color {
+    let base = if lit { soft(th) } else { faint(th) }
+    ink(match kind {
+        .Error => mix(base, ALARM_RED, if lit { 155u32 } else { 130u32 })
+        .Warning => mix(base, th.number, if lit { 155u32 } else { 120u32 })
+        .Info => mix(base, th.func, if lit { 155u32 } else { 120u32 })
+        .Hint | .Blame | .Nothing => base
+    })
+}
+
+fn lens_diag_rank(sev: DiagSev) -> u64 {
+    match sev {
+        .Error => 0u64
+        .Warning => 1u64
+        .Info => 2u64
+        .Hint => 3u64
+    }
+}
+
+fn lens_diag_kind(sev: DiagSev) -> LensKind {
+    match sev {
+        .Error => .Error
+        .Warning => .Warning
+        .Info => .Info
+        .Hint => .Hint
+    }
+}
+
+/// Skip count active for `line` (only remembered for the line the user cycled on).
+fn lens_skip_for(s: State, line: u64) -> u64 {
+    if s.lens_line == line { s.lens_skip } else { 0u64 }
+}
+
+/// Truncate `text` to at most `avail` columns on a UTF-8 boundary, appending `…`.
+fn lens_fit(text: str, avail: u64) -> str {
+    if text.len() <= avail { return copy_str(text) }
+    if avail == 0u64 { return copy_str("") }
+    let cut = avail - 1u64
+    while cut > 0u64 && is_cont(text.byte(cut)) { cut -= 1u64 }
+    "${text[0u64..cut]}…"
+}
+
+fn lens_cols(text: str) -> u64 {
+    let cols: u64 = 0
+    let bytes: [u8] = text
+    for k in 0..text.len() { if !is_cont(bytes[k]) { cols += 1u64 } }
+    cols
+}
+
+/// Raw blame text for `line`, or empty when blame is off or unavailable.
+fn blame_lens_raw(s: State, n: u64, line: u64) -> str {
+    if !s.settings.git_blame || s.branch.len() == 0u64 || s.docs[n].blank { return copy_str("") }
+    let idx = blame_idx_at_line(s.docs[n], line)
+    if idx == NO_BLAME_IDX { return copy_str("") }
+    if idx == UNCOMMITTED_IDX { copy_str("Not committed yet") }
+    else { format_blame_ghost(s.docs[n].blame_commits[idx.to_u64()], s.git.me, s.now_sec, s.settings.git_blame_max_len) }
+}
+
+/// Resolve the inline lens to display on `line` (respecting priority and `skip`).
+fn line_lens_at(s: State, n: u64, line: u64, allow_blame: bool, skip: u64) -> LineLens {
+    let empty = LineLens {}
+    let want_diag = s.settings.diagnostics && s.settings.inline_diagnostics && !s.docs[n].lsp_diags.is_empty()
+    let diags = s.docs[n].lsp_diags
+    let d_from: u64 = 0
+    let d_end: u64 = 0
+    let d_count: u64 = 0
+    if want_diag {
+        d_from = diag_lower_bound(diags, line)
+        d_end = d_from
+        while d_end < diags.len() && diags[d_end].line == line {
+            if diags[d_end].msg_idx < s.docs[n].lsp_diag_msgs.len() && s.docs[n].lsp_diag_msgs[diags[d_end].msg_idx].msg.len() > 0u64 {
+                d_count += 1u64
+            }
+            d_end += 1u64
+        }
+    }
+    let has_blame = false
+    let blame_txt = copy_str("")
+    if allow_blame && s.settings.git_blame && s.branch.len() > 0u64 && !s.docs[n].blank && !s.docs[n].blame_lines.is_empty() {
+        blame_txt = blame_lens_raw(s, n, line)
+        has_blame = blame_txt.len() > 0u64
+    }
+    let total = d_count + if has_blame { 1u64 } else { 0u64 }
+    if total == 0u64 { return empty }
+    let target = skip % total
+    let more = if total > 1u64 { total - 1u64 } else { 0u64 }
+    if target < d_count {
+        let seen: u64 = 0
+        for r in 0..4u64 {
+            let j = d_from
+            while j < d_end {
+                let sp = diags[j]
+                if lens_diag_rank(sp.sev) == r && sp.msg_idx < s.docs[n].lsp_diag_msgs.len() {
+                    let info = s.docs[n].lsp_diag_msgs[sp.msg_idx]
+                    if info.msg.len() > 0u64 {
+                        if seen == target {
+                            let txt = if info.code.len() > 0u64 { "${info.msg}  [${info.code}]" } else { copy_str(info.msg) }
+                            return LineLens { kind: lens_diag_kind(sp.sev), text: move txt, more, total }
+                        }
+                        seen += 1u64
+                    }
+                }
+                j += 1u64
+            }
+        }
+    }
+    if has_blame {
+        return LineLens { kind: .Blame, text: move blame_txt, more, total }
+    }
+    empty
+}
+
+/// Format a lens message to fit in `avail` columns, preserving the `  +N` suffix when possible.
+fn lens_format(lens: LineLens, avail: u64) -> str {
+    if avail < LENS_LEAST { return copy_str("") }
+    if lens.more == 0u64 { return lens_fit(lens.text, avail) }
+    let suffix = "  +${lens.more}"
+    let suf_len = suffix.len()
+    if avail <= suf_len + 4u64 { return lens_fit(lens.text, avail) }
+    let main = lens_fit(lens.text, avail - suf_len)
+    "${main}${suffix}"
+}
+
+/// Paint the winning inline lens in the row at `y`, whose text ends at column `end_col`.
+fn paint_line_lens(mut v: ui.View<Msg>, s: State, n: u64, gut: f32, cw: f32, lh: f32, left: u64, limit: u64, line: u64, end_col: u64, y: f32, allow_blame: bool) {
+    let from = end_col + LENS_GAP
+    if from >= limit || from < left { return }
+    let avail = limit - from
+    if avail < LENS_LEAST { return }
+    let lens = line_lens_at(s, n, line, allow_blame, if allow_blame { lens_skip_for(s, line) } else { 0u64 })
+    if lens.kind == .Nothing { return }
+    let text = lens_format(lens, avail)
+    if text.len() == 0u64 { return }
+    let th = theme(s.theme)
+    let x = gut + (from - left).to_f32() * cw
+    let font = lens_font(s)
+    let lit = allow_blame && (s.zone == .Ghost || (s.blame_card_open && lens.kind == .Blame))
+    if lit {
+        round_fill(mut v, x - 6.0, y + 1.0, v.measure_text(text, font) + 12.0, lh - 2.0, 4.0, ink(raised(th)))
+    }
+    label(mut v, text, x, y, (avail + 2u64).to_f32() * cw, lh, lens_color(th, lens.kind, lit), font)
+}
+
+/// Interactive hit-box for the caret line's inline lens: [left, top, right, more_left].
+/// `more_left > 0` marks the start of the clickable `  +N` cycle badge. All 0 when none.
+fn lens_spot(s: State, cw: f32) -> [f32; 4] {
+    let n = s.cur
+    let none: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
+    if !can_edit(s.docs[n]) || s.docs[n].anchor != s.docs[n].caret { return none }
+    let l = line_of(s.docs[n], s.docs[n].caret)
+    let end = shown_end(s.docs[n], l)
+    let end_col = column(s.docs[n].text, s.docs[n].lines[l], end, s.docs[n].tab)
+    if end_col + LENS_GAP < s.docs[n].left { return none }
+    let at = spot_of(s, end, cw)
+    let x = at[0u64] - side_w(s) + LENS_GAP.to_f32() * cw
+    let pane = pane_box(s, s.pane)
+    let room = (std.f32.max(pane.x + pane.w - side_w(s) - x, 0.0) / cw).to_u64()
+    if room < LENS_LEAST { return none }
+    let lens = line_lens_at(s, n, l, true, lens_skip_for(s, l))
+    if lens.kind == .Nothing { return none }
+    let text = lens_format(lens, room)
+    if text.len() == 0u64 { return none }
+    let cols = lens_cols(text)
+    let more_x: f32 = 0.0
+    if lens.more > 0u64 {
+        let suffix = "  +${lens.more}"
+        let suf_cols = suffix.len()
+        if cols > suf_cols {
+            more_x = x + (cols - suf_cols).to_f32() * cw
+        }
+    }
+    [x, at[1u64] - TAB_H, x + cols.to_f32() * cw, more_x]
+}

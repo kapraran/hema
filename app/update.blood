@@ -418,7 +418,28 @@ pub fn update(mut s: State, move msg: Msg) {
         .ChangeActPick(k) => { s.refocus = true; close_palette(mut s); press_act(mut s, k) }
         .PastPick(k) => { s.refocus = true; close_palette(mut s); pick_past(mut s, k) }
         .BarPick(k) => { s.refocus = true; press_bar(mut s, k) }
-        .GhostPick => { s.refocus = true; s.mode = .Edit; toggle_blame_card(mut s) }
+        .GhostPick => {
+            s.refocus = true
+            s.mode = .Edit
+            let l = line_of(s.docs[i], s.docs[i].caret)
+            let lens = line_lens_at(s, i, l, true, lens_skip_for(s, l))
+            match lens.kind {
+                .Blame => toggle_blame_card(mut s)
+                .Error | .Warning | .Info | .Hint => toggle_problems(mut s)
+                .Nothing => {}
+            }
+        }
+        .LensCycle => {
+            s.refocus = true
+            s.mode = .Edit
+            let l = line_of(s.docs[i], s.docs[i].caret)
+            if s.lens_line != l {
+                s.lens_line = l
+                s.lens_skip = 1u64
+            } else {
+                s.lens_skip += 1u64
+            }
+        }
         .MarkPick(vrow) => {
             s.refocus = true
             let was = s.peek.open

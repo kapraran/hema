@@ -264,6 +264,8 @@ pub enum Msg {
     PastPick(u64)
     BarPick(u64)
     GhostPick
+    /// Click on the `+N` suffix of the caret line's inline lens to cycle to the next item.
+    LensCycle
     /// The visual row of the change mark.
     MarkPick(u64)
     /// A press on the open card (`Zone.Card`).
@@ -308,6 +310,9 @@ pub struct State {
     /// Its edge is held down, this far from the pointer.
     side_sizing: bool = false
     side_off: f32 = 0.0
+    /// Which line's inline lens was cycled, and how many steps past priority 0.
+    lens_line: u64 = NONE
+    lens_skip: u64 = 0
     caption: Caption = Caption {}
     /// Every file below the folder, for Ctrl+P.
     index: Vec<str> = []

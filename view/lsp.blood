@@ -65,31 +65,6 @@ fn paint_diags(mut v: ui.View<Msg>, s: State, n: u64, gut: f32, cw: f32, lh: f32
     if row.end == shown_end(s.docs[n], row.line) { diag_i = k }
 }
 
-/// Paint a muted inline diagnostic message after the end of a line (Error Lens style).
-fn paint_diag_inline(mut v: ui.View<Msg>, s: State, n: u64, gut: f32, cw: f32, lh: f32, left: u64, limit: u64, line: u64, end_col: u64, y: f32) {
-    if !s.settings.diagnostics || !s.settings.inline_diagnostics || s.docs[n].lsp_diags.is_empty() { return }
-    let idx = diag_on_line(s.docs[n], line)
-    if idx == NONE { return }
-    let sp = s.docs[n].lsp_diags[idx]
-    if sp.msg_idx >= s.docs[n].lsp_diag_msgs.len() { return }
-    let info = s.docs[n].lsp_diag_msgs[sp.msg_idx]
-    if info.msg.len() == 0u64 { return }
-    let show_col = std.num.max(end_col, left) + 3u64
-    if show_col >= limit { return }
-    let th = theme(s.theme)
-    let x = gut + (show_col - left).to_f32() * cw
-    let max_w = (limit - show_col).to_f32() * cw
-    if max_w < 80.0 { return }
-    let label_txt = if info.code.len() > 0u64 { "${info.msg}  [${info.code}]" } else { copy_str(info.msg) }
-    let color = ink(mix(th.bg, match sp.sev {
-        .Error => ALARM_RED
-        .Warning => th.number
-        .Info => th.func
-        .Hint => dimmed(th)
-    }, 170u32))
-    label(mut v, label_txt, x, y, max_w, lh, color, sans())
-}
-
 /// The list of suggestions in the window: left, top, width and height. What the chosen entry is
 /// stands beside the list, only when there is something to say about one of the entries.
 fn comp_rect(s: State, cw: f32) -> [f32; 4] {
