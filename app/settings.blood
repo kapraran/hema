@@ -56,6 +56,9 @@ const DIRTY_INDENT_GUIDES: u64 = 64
 const DIRTY_GIT_GUTTER: u64 = 128
 const DIRTY_SIDE_WIDE: u64 = 256
 const DIRTY_VIM: u64 = 512
+const DIRTY_DIAGNOSTICS: u64 = 1024
+const DIRTY_HIGHLIGHT_WORD: u64 = 2048
+const DIRTY_LSP_ENABLED: u64 = 4096
 
 fn home_file(name: str) -> str needs { std.sys.Env } {
     if std.sys.Env.var("USERPROFILE") is .Some(home) { "${slashes(home)}/${name}" } else { copy_str(name) }
@@ -235,6 +238,7 @@ fn use_settings(mut s: State, move set: Settings) {
     let new_wide = set.side_wide
     let map_changed = set.minimap != s.settings.minimap
     let git_turned_off = !set.git_gutter && s.settings.git_gutter
+    let diags_turned_off = !set.diagnostics && s.settings.diagnostics
     let new_font = set.font_size
     let new_wrap = set.word_wrap
     let new_side = set.sidebar
@@ -269,6 +273,17 @@ fn use_settings(mut s: State, move set: Settings) {
         while k < s.docs.len() {
             s.docs[k].git_loaded = false
             s.docs[k].git_marks.clear()
+            k += 1u64
+        }
+    }
+    if diags_turned_off && s.lsp_status != .Ready {
+        let k: u64 = 0
+        while k < s.docs.len() {
+            s.docs[k].lsp_diags.clear()
+            s.docs[k].lsp_diag_msgs.clear()
+            s.docs[k].lsp_errs = 0u64
+            s.docs[k].lsp_warns = 0u64
+            s.docs[k].diag_ver = s.docs[k].lsp_ver
             k += 1u64
         }
     }
@@ -335,6 +350,34 @@ fn toggle_git_gutter(mut s: State) {
         }
     }
     s.dirty_settings = s.dirty_settings | DIRTY_GIT_GUTTER
+}
+
+fn toggle_diagnostics(mut s: State) {
+    s.settings.diagnostics = !s.settings.diagnostics
+    if !s.settings.diagnostics && s.lsp_status != .Ready {
+        let k: u64 = 0
+        while k < s.docs.len() {
+            s.docs[k].lsp_diags.clear()
+            s.docs[k].lsp_diag_msgs.clear()
+            s.docs[k].lsp_errs = 0u64
+            s.docs[k].lsp_warns = 0u64
+            s.docs[k].diag_ver = s.docs[k].lsp_ver
+            k += 1u64
+        }
+    } else if s.settings.diagnostics && s.cur < s.docs.len() {
+        s.docs[s.cur].diag_ver = 18446744073709551615
+    }
+    s.dirty_settings = s.dirty_settings | DIRTY_DIAGNOSTICS
+}
+
+fn toggle_highlight_word(mut s: State) {
+    s.settings.highlight_word = !s.settings.highlight_word
+    s.dirty_settings = s.dirty_settings | DIRTY_HIGHLIGHT_WORD
+}
+
+fn toggle_lsp(mut s: State) {
+    s.settings.lsp_enabled = !s.settings.lsp_enabled
+    s.dirty_settings = s.dirty_settings | DIRTY_LSP_ENABLED
 }
 
 /// Read the settings file, or the theme an older Hema remembered when there is none.
@@ -405,6 +448,9 @@ fn settings_text(s: State) -> str {
   \"editor.wordWrap\": ${s.wrap},
   \"editor.autoPairs\": ${s.settings.auto_pairs},
   \"editor.matchBrackets\": ${s.settings.match_brackets},
+  // Built-in JSON, bracket-balance, and merge-conflict checks (no LSP required).
+  \"editor.diagnostics\": ${s.settings.diagnostics},
+  \"editor.highlightWord\": ${s.settings.highlight_word},
   \"editor.vim\": ${s.settings.vim},
   \"editor.trimWhitespace\": ${s.settings.trim_whitespace},
   \"editor.finalNewline\": ${s.settings.final_newline},
@@ -421,7 +467,11 @@ fn settings_text(s: State) -> str {
   // \"auto\" picks PowerShell 7 if installed, else Windows PowerShell. Also: \"pwsh\",
   // \"powershell\", \"cmd\", or any command line such as \"C:\\\\Tools\\\\sh.exe -l\".
   \"terminal.shell\": ${json_quote(s.settings.terminal_shell)},
-  \"terminal.scrollback\": ${s.settings.terminal_scrollback}
+  \"terminal.scrollback\": ${s.settings.terminal_scrollback},
+
+  // Language server support (off by default; zero startup cost when disabled).
+  \"lsp.enabled\": ${s.settings.lsp_enabled},
+  \"lsp.maxFileKb\": ${s.settings.lsp_max_file_kb}
 }
 "
 }
@@ -490,6 +540,15 @@ fn save_dirty_settings(mut s: State) needs { std.sys.Fs, std.sys.Env } {
             }
             if cur.len() > 0u64 && (mask & DIRTY_VIM) != 0u64 {
                 cur = patch_setting(cur, "editor.vim", if s.settings.vim { "true" } else { "false" })
+            }
+            if cur.len() > 0u64 && (mask & DIRTY_DIAGNOSTICS) != 0u64 {
+                cur = patch_setting(cur, "editor.diagnostics", if s.settings.diagnostics { "true" } else { "false" })
+            }
+            if cur.len() > 0u64 && (mask & DIRTY_HIGHLIGHT_WORD) != 0u64 {
+                cur = patch_setting(cur, "editor.highlightWord", if s.settings.highlight_word { "true" } else { "false" })
+            }
+            if cur.len() > 0u64 && (mask & DIRTY_LSP_ENABLED) != 0u64 {
+                cur = patch_setting(cur, "lsp.enabled", if s.settings.lsp_enabled { "true" } else { "false" })
             }
             cur
         }

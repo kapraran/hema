@@ -405,7 +405,7 @@ fn open_save_as(mut s: State) {
 
 // ---- commands ---------------------------------------------------------------
 
-const ACTION_COUNT: u64 = 82
+const ACTION_COUNT: u64 = 85
 
 /// Entry `i` of the command palette: editor actions, then one per color scheme.
 fn command_name(i: u64) -> str {
@@ -492,7 +492,10 @@ fn command_name(i: u64) -> str {
         78u64 => "LSP: Hover Info"
         79u64 => "LSP: Next Diagnostic"
         80u64 => "LSP: Previous Diagnostic"
-        _ => "LSP: Status & Actions…"
+        81u64 => "LSP: Status & Actions…"
+        82u64 => "Preferences: Toggle Diagnostics"
+        83u64 => "Preferences: Toggle Word Highlight"
+        _ => "Preferences: Toggle LSP"
     }
     copy_str(n)
 }
@@ -606,7 +609,10 @@ fn run_command(mut s: State, k: u64) {
         78u64 => hover_toggle(mut s)
         79u64 => jump_diag(mut s, false)
         80u64 => jump_diag(mut s, true)
-        _ => open_choice(mut s, .Lsp)
+        81u64 => open_choice(mut s, .Lsp)
+        82u64 => toggle_diagnostics(mut s)
+        83u64 => toggle_highlight_word(mut s)
+        _ => toggle_lsp(mut s)
     }
 }
 
