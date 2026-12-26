@@ -30,58 +30,21 @@
     <p>a <span class="stamp">stupidly fast</span> native text editor and agent CLI for Windows.<br>
     written entirely in <a href="https://blood-lang.org">Blood</a>. zero Electron, ~54 MB RAM, sub-millisecond frames.</p>
     <p class="note">early version. keep backups of anything you care about.</p>
-    <p class="links"><a href="https://github.com/kapraran/hema/releases/latest">Download</a><a href="guide.html">Guide</a><a href="https://github.com/kapraran/hema">GitHub</a><a href="#speed">Speed</a><a href="#cli">Agent CLI</a></p>
+    <p class="links"><a href="https://github.com/kapraran/hema/releases/latest">Download</a><a href="guide.html">Guide</a><a href="https://github.com/kapraran/hema">GitHub</a><a href="#speed">Speed</a><a href="#features">Features</a><a href="#cli">Agent CLI</a></p>
   </header>
 
   <img class="shot" src="hema.png" width="1486" height="933" alt="Hema in split panes: the folder tree, Blood source with a folded function, and a Markdown preview">
 
-  <div class="highlights" aria-label="Feature highlights">
-    <article class="card">
-      <div class="thumb thumb-lsp" aria-hidden="true">
-        <div class="t-row"><span class="t-ln">14</span><span class="t-kw">let</span> total = add(a, <span class="t-err">b</span>) <span class="t-inline">expected i64, found str  [type_mismatch]</span></div>
-        <div class="t-row"><span class="t-ln">15</span><span class="t-kw">return</span> total</div>
-        <div class="t-bar"><span class="t-dot t-ok"></span>blood <span class="t-dot t-bad"></span>1E 1W <span class="t-sp"></span>Ln 14, Col 20</div>
-      </div>
-      <h3>LSP &amp; live feedback</h3>
-      <p>built-in <code>blood lsp</code> and configurable <code>lsp.servers</code> for any language. squigglies, inline diagnostics, minimap marks, wrapped hover cards, completion and split counts.</p>
-    </article>
-
-    <article class="card">
-      <div class="thumb thumb-split" aria-hidden="true">
-        <div class="t-panes">
-          <div class="t-pane"><span class="t-tab t-on">code.blood</span><span class="t-code">fn draw() { … }</span></div>
-          <div class="t-pane"><span class="t-tab">notes.md</span><span class="t-md"># preview</span><span class="t-code">live sync</span></div>
-        </div>
-        <div class="t-bar">up to 6 nested panes <span class="t-sp"></span>tabs in title bar</div>
-      </div>
-      <h3>Split panes &amp; live preview</h3>
-      <p>side-by-side, stacked or nested panes with drag-to-resize seams. edit Markdown on the left and watch the wrapped preview update in sync on the right.</p>
-    </article>
-
-    <article class="card">
-      <div class="thumb thumb-git" aria-hidden="true">
-        <div class="t-row"><span class="t-g t-add"></span><span class="t-ln">42</span><span class="t-code">push_nav(mut s)</span><span class="t-blame">nikos, 2h ago · fix nav</span></div>
-        <div class="t-row"><span class="t-g t-mod"></span><span class="t-ln">43</span><span class="t-code">lsp_notify_save(mut s, i)</span></div>
-        <div class="t-bar">stage · commit · push · stash <span class="t-sp"></span>revert in place</div>
-      </div>
-      <h3>Git built in</h3>
-      <p>background Git worker so typing never waits. inline blame, clickable change marks with side-by-side old lines, one-click revert and file/line history.</p>
-    </article>
-
-    <article class="card">
-      <div class="thumb thumb-cli" aria-hidden="true">
-        <div class="t-row"><span class="t-p">&gt;</span> hema find "scan_from" --code</div>
-        <div class="t-row"><span class="t-ln">59µs</span><span class="t-code">editor/find.blood:48:k0</span></div>
-        <div class="t-row"><span class="t-p">&gt;</span> hema edit --replace 48:k0..48:k0</div>
-      </div>
-      <h3>Headless Agent CLI</h3>
-      <p>same native engine with no window or GPU. token-budgeted <code>map</code>, lexer-aware SIMD <code>find</code> and hash-anchored atomic <code>edit</code>.</p>
-    </article>
-  </div>
-
   <section id="speed">
     <h2>Really fast</h2>
     <div>
+      <p class="lead">no browser engine, no per-line widgets, no background churn. Hema draws only what is on screen, colours only what it draws, and does nothing while idle.</p>
+      <div class="stats" aria-label="Headline performance numbers">
+        <div class="stat"><strong>0.20 ms</strong><span>scroll frame<br>35× under 144 Hz</span></div>
+        <div class="stat"><strong>2.18 ms</strong><span>open &amp; index<br>60,000 lines (5 MB)</span></div>
+        <div class="stat"><strong>59 µs</strong><span>SIMD search<br>across 5 MB</span></div>
+        <div class="stat"><strong>~54 MB</strong><span>RAM in use<br>zero Electron</span></div>
+      </div>
       <p class="subhead">Editor, on a 5 MB (60,000-line) JS file</p>
       <dl>
         <dt>62 µs</dt><dd>SIMD search across all 5 MB (miss)</dd>
@@ -105,7 +68,57 @@
         <dt>0.59 ms</dt><dd>lexer-filtered <code>--code</code> hit on line 59,999 + enclosing symbol</dd>
         <dt>1.60 ms</dt><dd>outline 60,000 lines with symbol ranges (<code>hema outline</code>)</dd>
       </dl>
-      <p class="small">it draws only what you see, colours only what it draws, and does nothing while idle. medians from <code>blood bench</code> (-O3) on one desktop PC; process start, disk and GPU time not included.</p>
+      <p class="small">medians from <code>blood bench</code> (-O3) on one desktop PC; process start, disk and GPU time not included.</p>
+    </div>
+  </section>
+
+  <section id="features">
+    <h2>Key features</h2>
+    <div>
+      <p class="dim">focused workflows built straight on the same fast core—no plugin tax, no UI lag.</p>
+      <div class="highlights" aria-label="Feature highlights">
+        <article class="card">
+          <div class="thumb thumb-lsp" aria-hidden="true">
+            <div class="t-row"><span class="t-ln">14</span><span class="t-kw">let</span> total = add(a, <span class="t-err">b</span>) <span class="t-inline">expected i64, found str  [type_mismatch]</span></div>
+            <div class="t-row"><span class="t-ln">15</span><span class="t-kw">return</span> total</div>
+            <div class="t-bar"><span class="t-dot t-ok"></span>blood <span class="t-dot t-bad"></span>1E 1W <span class="t-sp"></span>Ln 14, Col 20</div>
+          </div>
+          <h3>LSP &amp; live feedback</h3>
+          <p>built-in <code>blood lsp</code> and configurable <code>lsp.servers</code> for any language. squigglies, inline diagnostics, minimap marks, wrapped hover cards, completion and split counts.</p>
+        </article>
+
+        <article class="card">
+          <div class="thumb thumb-split" aria-hidden="true">
+            <div class="t-panes">
+              <div class="t-pane"><span class="t-tab t-on">code.blood</span><span class="t-code">fn draw() { … }</span></div>
+              <div class="t-pane"><span class="t-tab">notes.md</span><span class="t-md"># preview</span><span class="t-code">live sync</span></div>
+            </div>
+            <div class="t-bar">up to 6 nested panes <span class="t-sp"></span>tabs in title bar</div>
+          </div>
+          <h3>Split panes &amp; live preview</h3>
+          <p>side-by-side, stacked or nested panes with drag-to-resize seams. edit Markdown on the left and watch the wrapped preview update in sync on the right.</p>
+        </article>
+
+        <article class="card">
+          <div class="thumb thumb-git" aria-hidden="true">
+            <div class="t-row"><span class="t-g t-add"></span><span class="t-ln">42</span><span class="t-code">push_nav(mut s)</span><span class="t-blame">nikos, 2h ago · fix nav</span></div>
+            <div class="t-row"><span class="t-g t-mod"></span><span class="t-ln">43</span><span class="t-code">lsp_notify_save(mut s, i)</span></div>
+            <div class="t-bar">stage · commit · push · stash <span class="t-sp"></span>revert in place</div>
+          </div>
+          <h3>Git built in</h3>
+          <p>background Git worker so typing never waits. inline blame, clickable change marks with side-by-side old lines, one-click revert and file/line history.</p>
+        </article>
+
+        <article class="card">
+          <div class="thumb thumb-cli" aria-hidden="true">
+            <div class="t-row"><span class="t-p">&gt;</span> hema find "scan_from" --code</div>
+            <div class="t-row"><span class="t-ln">59µs</span><span class="t-code">editor/find.blood:48:k0</span></div>
+            <div class="t-row"><span class="t-p">&gt;</span> hema edit --replace 48:k0..48:k0</div>
+          </div>
+          <h3>Headless Agent CLI</h3>
+          <p>same native engine with no window or GPU. token-budgeted <code>map</code>, lexer-aware SIMD <code>find</code> and hash-anchored atomic <code>edit</code>.</p>
+        </article>
+      </div>
     </div>
   </section>
 
