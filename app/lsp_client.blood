@@ -1322,7 +1322,7 @@ fn lsp_thread(move share: std.sync.Shared<std.sync.Mutex<LspBox>>, host: u64, in
             std.sync.Shared.with_mutex(share, |mut b| {
                 b.incoming.push(LspEvent { kind: .Failed, title: copy_str(why) })
             })
-            let _ = Con.post_event(host, EV_TERM, 0u64, 0i64, 0i64)
+            wake_ui(host)
             std.sync.Shared.release_mutex(move share)
             return
         }
@@ -1415,14 +1415,14 @@ fn lsp_thread(move share: std.sync.Shared<std.sync.Mutex<LspBox>>, host: u64, in
                 rest.push_bytes(rx.view_of()[off..rx_len])
                 rx = move rest
             }
-            if pushed { let _ = Con.post_event(host, EV_TERM, 0u64, 0i64, 0i64) }
+            if pushed { wake_ui(host) }
         }
     }
     child.abort()
     std.sync.Shared.with_mutex(share, |mut b| {
         b.incoming.push(LspEvent { kind: .Exited, title: copy_str("stopped") })
     })
-    let _ = Con.post_event(host, EV_TERM, 0u64, 0i64, 0i64)
+    wake_ui(host)
     std.sync.Shared.release_mutex(move share)
 }
 

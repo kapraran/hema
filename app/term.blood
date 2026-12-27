@@ -326,7 +326,7 @@ struct Look {
 /// Under the lock: carry out `v.ops`, and copy the screen when it is `seen`.
 fn core_look(mut c: TermCore, mut v: TermView, resize: bool, seen: bool) -> Look {
     let r = Look { out: std.bytes.Bytes.new(), failed: c.failed, shell: c.shell }
-    r.ready = c.shell.console != 0u64
+    r.ready = con_ready(c.shell)
     // Typed before the shell was up: kept until it is.
     if !r.ready { return r }
     if resize { c.term.resize(v.rows, v.cols); v.sel = .None }
@@ -404,7 +404,7 @@ fn look(mut s: State, t: u64, mut l: Live, host: u64) -> bool needs { Con, ui.Wi
     if resize {
         l.rows = s.terms[t].rows
         l.cols = s.terms[t].cols
-        let _ = Con.resize_console(r.shell.console, grid(l.rows, l.cols))
+        con_resize(r.shell, l.rows, l.cols)
     }
     con_write(r.shell.input, r.out.view_of())
     if r.copied.len() > 0u64 {
@@ -440,8 +440,8 @@ fn new_live(s: State, t: u64) -> Live {
 
 /// Where a new shell starts.
 fn term_dir(s: State) -> str needs { std.sys.Env } {
-    if s.no_folder || s.root.len() == 0u64 { return std.sys.Env.var("USERPROFILE") ?? "C:\\" }
-    s.root.replace("/", "\\")
+    if s.no_folder || s.root.len() == 0u64 { return default_shell_cwd() }
+    native_path(s.root)
 }
 
 fn core_close(mut c: TermCore) -> Shellproc {
@@ -467,12 +467,11 @@ fn end_live(move l: Live) -> Shellproc {
 fn reap(mut s: State, mut live: Vec<Live>) -> bool needs { Con } {
     let any = false
     for k in 0..live.len() {
-        if live[k].process == 0u64 || Con.wait_for(live[k].process, 0u32) != 0u32 { continue }
-        let code: u32 = 0
-        let _ = Con.exit_code(live[k].process, mut code)
-        live[k].process = 0u64
-        let d = term_tab(s, live[k].id)
-        if d != NONE { s.docs[d].title = "Ended with ${code}"; any = true }
+        if con_exit_code(live[k].process) is .Some(code) {
+            live[k].process = 0u64
+            let d = term_tab(s, live[k].id)
+            if d != NONE { s.docs[d].title = "Ended with ${code}"; any = true }
+        }
     }
     any
 }

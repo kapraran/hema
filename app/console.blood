@@ -248,9 +248,30 @@ fn core_begin(mut c: TermCore, got: Option<Shellproc>) -> bool {
     false
 }
 
+/// Post a wakeup event to the UI loop from a background thread.
+fn wake_ui(host: u64) needs { Con } {
+    let _ = Con.post_event(host, EV_TERM, 0u64, 0i64, 0i64)
+}
+
+/// Whether `p` holds a live pseudo-console session.
+fn con_ready(p: Shellproc) -> bool { p.console != 0u64 }
+
+/// Resize the pseudo-console grid for `p`.
+fn con_resize(p: Shellproc, rows: u64, cols: u64) needs { Con } {
+    let _ = Con.resize_console(p.console, grid(rows, cols))
+}
+
+/// Non-blocking check for whether `process` has exited, returning its exit code if so.
+fn con_exit_code(process: u64) -> Option<u32> needs { Con } {
+    if process == 0u64 || Con.wait_for(process, 0u32) != 0u32 { return .None }
+    let code: u32 = 0
+    let _ = Con.exit_code(process, mut code)
+    .Some(code)
+}
+
 /// Wake the window unless it has been already, or nobody sees this terminal.
 fn wake(flags: std.sync.Shared<std.sync.Atomic<u64>>, host: u64) needs { Con } {
-    if flag_on(flags, TF_WOKEN) & (TF_WOKEN | TF_HIDDEN) == 0u64 { let _ = Con.post_event(host, EV_TERM, 0u64, 0i64, 0i64) }
+    if flag_on(flags, TF_WOKEN) & (TF_WOKEN | TF_HIDDEN) == 0u64 { wake_ui(host) }
 }
 
 /// What a new terminal's thread needs. A fork may borrow only what outlives every fork, so this

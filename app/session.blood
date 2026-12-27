@@ -312,5 +312,5 @@ fn enter_last_folder(mut s: State) needs { std.sys.Fs, std.sys.Env, Win32 } {
         if last.len() > 0u64 && enter_folder(last) { return }
     }
     s.no_folder = true
-    if std.sys.Env.var("USERPROFILE") is .Some(home) { let _ = enter_folder(home) }
+    if user_home() is .Some(home) { let _ = enter_folder(home) }
 }

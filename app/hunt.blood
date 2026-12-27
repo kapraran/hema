@@ -205,14 +205,14 @@ fn hunt_thread(move share: std.sync.Shared<std.sync.Mutex<HuntBox>>, host: u64) 
                         let part: Vec<Found> = []
                         pour(mut batch, mut part)
                         live = std.sync.Shared.with_mutex(share, |mut b| give_found(mut b, gen, mut part, false, false))
-                        if live && some { let _ = Con.post_event(host, EV_TERM, 0u64, 0i64, 0i64) }
+                        if live && some { wake_ui(host) }
                     }
                 }
                 if live {
                     let capped = total >= MAX_FOUND || bytes >= SEARCH_BYTES
                     let gen = job.gen
                     std.sync.Shared.with_mutex(share, |mut b| { let _ = give_found(mut b, gen, mut batch, true, capped) })
-                    let _ = Con.post_event(host, EV_TERM, 0u64, 0i64, 0i64)
+                    wake_ui(host)
                 }
             }
         }

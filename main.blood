@@ -137,15 +137,15 @@ pub fn main() -> u8 {
                 state.revealed = true
             } else if cloaked > 0u64 {
                 cloaked -= 1u64
-                if cloaked == 0u64 { cloak(Dwm.hwnd(host), false) } else { r.wake_now() }
+                if cloaked == 0u64 { cloak(native_window(host), false) } else { r.wake_now() }
             }
-            if inited && cloaked == 0u64 { place = place_now(Dwm.hwnd(host), place) }
+            if inited && cloaked == 0u64 { place = place_now(native_window(host), place) }
             if inited {
-                // The bar is the window's title bar: tell Windows where it can be dragged by, and
+                // The bar is the window's title bar: tell the OS where it can be dragged by, and
                 // show what the pointer does to the window buttons.
-                let window = Dwm.hwnd(host)
+                let window = native_window(host)
                 let mouse = frame_mouse(window)
-                let caption = Caption { on: framed && has_caption(window), hot: mouse[0u64], zoomed: Frame.is_zoomed(window) != 0i32 }
+                let caption = Caption { on: framed && has_caption(window), hot: mouse[0u64], zoomed: window_is_zoomed(window) }
                 if caption != state.caption {
                     let _ = r.send(mut state, ui.app.MAIN, .Framed(caption), |mut s, move msg, mut cmds| { update(mut s, move msg); perform(mut s, mut cmds, host) })
                 }
@@ -181,12 +181,12 @@ pub fn main() -> u8 {
                     raise_window(window)
                 }
             }
-            if inited && right_press(mut state, Dwm.hwnd(host)) is .Some(at) {
+            if inited && right_press(mut state, native_window(host)) is .Some(at) {
                 let _ = r.send(mut state, ui.app.MAIN, .RightClick(at[0u64], at[1u64]), |mut s, move msg, mut cmds| { update(mut s, move msg); perform(mut s, mut cmds, host) })
             }
             if inited {
                 let mp: [f32; 2] = [0.0, 0.0]
-                let me = middle_event(mut state, Dwm.hwnd(host), mut mp)
+                let me = middle_event(mut state, native_window(host), mut mp)
                 if me == 1u8 {
                     mid_at = mp
                     r.wake_now()
@@ -349,7 +349,7 @@ pub fn main() -> u8 {
                     let _ = r.send(mut state, ui.app.MAIN, .GitReady, |mut s, move msg, mut cmds| { update(mut s, move msg); perform(mut s, mut cmds, host) })
                 }
                 // A pointer that rests on a name asks about it, once.
-                if pointer_at(state, Dwm.hwnd(host)) is .Some(at) {
+                if pointer_at(state, native_window(host)) is .Some(at) {
                     let still = at[0u64] == mouse_at[0u64] && at[1u64] == mouse_at[1u64]
                     let card = if !still { asked = false; leave_name(mut state, at[0u64], at[1u64]) }
                         else if !asked { asked = true; describe_at(mut state, at[0u64], at[1u64]) }
@@ -361,7 +361,7 @@ pub fn main() -> u8 {
                 }
                 let incoming: Vec<str> = []
                 if take_open_requests(mut incoming) {
-                    raise_window(Dwm.hwnd(host))
+                    raise_window(native_window(host))
                     let q: u64 = 0
                     while q < incoming.len() {
                         let tgt = parse_open_target(incoming[q])

@@ -24,13 +24,8 @@ const ZERO_SHA: str = "0000000000000000000000000000000000000000"
 const UNCOMMITTED_IDX: u32 = 4294967294u32
 const NO_BLAME_IDX: u32 = 4294967295u32
 
-/// Current UTC Unix timestamp in seconds (Win32 `GetSystemTimeAsFileTime`, ~2 ns, zero alloc).
-fn unix_now_sec() -> i64 needs { Win32 } {
-    let ft: [u32; 2] = [0u32, 0u32]
-    Win32.system_time_ft(mut ft)
-    let ticks = ft[0u64].to_u64() | (ft[1u64].to_u64() << 32u64)
-    (ticks / 10000000u64).to_i64() - 11644473600i64
-}
+/// Current UTC Unix timestamp in seconds.
+fn unix_now_sec() -> i64 needs { Win32 } { os_unix_now_sec() }
 
 /// How long ago in words: `just now`, `1 hour ago`, `3 days ago`.
 fn format_relative_age(commit_time: i64, now_sec: i64) -> str {

@@ -16,15 +16,7 @@ pub struct Recovered {
     picks: str
 }
 
-fn recovery_dir() -> str needs { std.sys.Env } {
-    if std.sys.Env.var("LOCALAPPDATA") is .Some(local) {
-        return "${slashes(local)}/hema"
-    }
-    if std.sys.Env.var("USERPROFILE") is .Some(home) {
-        return "${slashes(home)}/.hema"
-    }
-    copy_str(".hema")
-}
+fn recovery_dir() -> str needs { std.sys.Env } { app_data_dir() }
 
 fn recovery_file() -> str needs { std.sys.Env } { "${recovery_dir()}/recovery.dat" }
 

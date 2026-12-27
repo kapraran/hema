@@ -1,0 +1,56 @@
+namespace hema
+
+// Cross-platform environment and path foundations.
+//
+// Everything that differs between Windows and macOS starts here. The native OS services still
+// implemented for Windows live in:
+//   - `Win32`  (`app/watch.blood`): cwd, folder watch, Recycle Bin, MoveFileExW, mouse polling,
+//              mutex/window raising, window placement, `GetSystemTimeAsFileTime` (`git_blame.blood`).
+//   - `Shell`  (`app/watch.blood`): Explorer reveal, default app, Open With, browser URL.
+//   - `Dwm`    (`app/snap.blood`, `app/place.blood`): title bar colours, no fade-in, cloak, icon.
+//   - `Frame`  (`app/frame.blood`): borderless title bar subclassing and dropped files.
+//   - `Con`    (`app/console.blood`): ConPTY pseudo-console and shell launch.
+//   - Fonts    (`main.blood` `add_fonts`, `view/paint.blood` `GLYPH_*`).
+//
+// When porting to macOS, swap those modules (and `Ffi.windows` -> `Ffi.macos` in `package.blood`)
+// while the helpers below already fall back cleanly to POSIX `HOME`.
+
+/// The user's home directory (`USERPROFILE` on Windows, `HOME` on macOS/Linux).
+fn user_home() -> Option<str> needs { std.sys.Env } {
+    if std.sys.Env.var("USERPROFILE") is .Some(h) {
+        if h.len() > 0u64 { return .Some(h) }
+    }
+    if std.sys.Env.var("HOME") is .Some(h) {
+        if h.len() > 0u64 { return .Some(h) }
+    }
+    .None
+}
+
+/// Where Hema stores persistent app state (sessions, recovery snapshots, single-instance requests).
+/// Windows: `%LOCALAPPDATA%/hema`.
+/// POSIX/macOS fallback: `$HOME/.hema` (switch to `$HOME/Library/Application Support/hema` on macOS).
+fn app_data_dir() -> str needs { std.sys.Env } {
+    if std.sys.Env.var("LOCALAPPDATA") is .Some(local) {
+        if local.len() > 0u64 { return "${slashes(local)}/hema" }
+    }
+    if user_home() is .Some(home) {
+        return "${slashes(home)}/.hema"
+    }
+    copy_str(".hema")
+}
+
+/// Path to a dotfile inside the user's home directory (for example `.hema.json`).
+fn home_file(name: str) -> str needs { std.sys.Env } {
+    if user_home() is .Some(home) { "${slashes(home)}/${name}" } else { copy_str(name) }
+}
+
+/// Default working directory for a new terminal when no folder is open.
+fn default_shell_cwd() -> str needs { std.sys.Env } {
+    if user_home() is .Some(home) { return home }
+    copy_str("C:\\")
+}
+
+/// Convert forward slashes to the native path separator when launching OS tools or shells.
+fn native_path(path: str) -> str {
+    path.replace("/", "\\")
+}

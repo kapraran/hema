@@ -1,0 +1,21 @@
+namespace hema
+
+test "home_file joins name with forward slash" {
+    provide { std.sys.Host } {
+        let p = home_file(".hema.json")
+        assert p.ends_with(".hema.json")
+        assert !p.contains("\\")
+    }
+}
+
+test "app_data_dir returns non-empty normalized path" {
+    provide { std.sys.Host } {
+        let d = app_data_dir()
+        assert d.len() > 0u64
+        assert !d.contains("\\")
+    }
+}
+
+test "native_path normalizes forward slashes" {
+    assert native_path("a/b/c") == "a\\b\\c"
+}

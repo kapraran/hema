@@ -181,7 +181,7 @@ fn update_thread(move share: std.sync.Shared<std.sync.Mutex<UpdateBox>>, host: u
         b.done = true
         b.busy = false
     })
-    let _ = Con.post_event(host, EV_TERM, 0u64, 0i64, 0i64)
+    wake_ui(host)
     std.sync.Shared.release_mutex(move share)
 }
 
@@ -212,14 +212,10 @@ fn apply_update_done(mut s: State, move res: UpdateInfo) {
     s.update_info = move res
 }
 
-/// Open an HTTPS URL in Windows' default browser.
+/// Open an HTTPS URL in the OS default browser.
 fn open_url(mut s: State, url: str) needs { Shell } {
     if !url.starts_with("https://") { return }
-    let verb = std.sys.utf8_to_utf16_nul("open")
-    let target = std.sys.utf8_to_utf16_nul(url)
-    let none = std.sys.utf8_to_utf16_nul("")
-    let dir = std.sys.utf8_to_utf16_nul(".")
-    if Shell.execute(0u64, verb[..], target[..], none[..], dir[..], 1i32) <= 32u64 {
+    if !os_open_url(url) {
         s.note = copy_str("Could not open link in browser")
     }
 }

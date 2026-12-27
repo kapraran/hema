@@ -143,9 +143,7 @@ fn rename_entry_op(mut s: State, old_rel: str, raw_name: str) needs { std.sys.Fs
         return
     }
     let is_dir = target_is_dir(s, old_rel)
-    let from_w = std.sys.utf8_to_utf16_nul(full_path(s.root, old_rel))
-    let to_w = std.sys.utf8_to_utf16_nul(full_path(s.root, new_rel))
-    if Win32.move_file(from_w[..], to_w[..], 0u32) == 0i32 {
+    if !os_rename(full_path(s.root, old_rel), full_path(s.root, new_rel)) {
         s.note = "could not rename ${old_rel}"
         return
     }

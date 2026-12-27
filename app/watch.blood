@@ -123,6 +123,50 @@ extern service Shell {
     fn execute(owner: u64, @ptr verb: [u16], @ptr file: [u16], @ptr args: [u16], @ptr dir: [u16], show: i32) -> u64 = "ShellExecuteW"
 }
 
+/// Rename/move a file or folder atomically within the same volume.
+fn os_rename(from: str, to: str) -> bool needs { Win32 } {
+    let from_w = std.sys.utf8_to_utf16_nul(from)
+    let to_w = std.sys.utf8_to_utf16_nul(to)
+    Win32.move_file(from_w[..], to_w[..], 0u32) != 0i32
+}
+
+/// Show a file or folder selected in the OS file manager.
+fn os_reveal_path(path: str) -> bool needs { Shell } {
+    let verb = std.sys.utf8_to_utf16_nul("open")
+    let program = std.sys.utf8_to_utf16_nul("explorer.exe")
+    let args = std.sys.utf8_to_utf16_nul("/select,\"${path}\"")
+    let dir = std.sys.utf8_to_utf16_nul(".")
+    // ShellExecuteW reports failure as a value of 32 or less.
+    Shell.execute(0u64, verb[..], program[..], args[..], dir[..], 1i32) > 32u64
+}
+
+/// Open a file with the OS default associated application.
+fn os_open_default(path: str) -> bool needs { Shell } {
+    let verb = std.sys.utf8_to_utf16_nul("open")
+    let file = std.sys.utf8_to_utf16_nul(path)
+    let none = std.sys.utf8_to_utf16_nul("")
+    let dir = std.sys.utf8_to_utf16_nul(".")
+    Shell.execute(0u64, verb[..], file[..], none[..], dir[..], 1i32) > 32u64
+}
+
+/// Open the OS "Open With…" dialog for `path`.
+fn os_open_with(path: str) -> bool needs { Shell } {
+    let verb = std.sys.utf8_to_utf16_nul("open")
+    let program = std.sys.utf8_to_utf16_nul("rundll32.exe")
+    let args = std.sys.utf8_to_utf16_nul("shell32.dll,OpenAs_RunDLL ${path}")
+    let dir = std.sys.utf8_to_utf16_nul(".")
+    Shell.execute(0u64, verb[..], program[..], args[..], dir[..], 1i32) > 32u64
+}
+
+/// Open an HTTPS URL in the OS default browser.
+fn os_open_url(url: str) -> bool needs { Shell } {
+    let verb = std.sys.utf8_to_utf16_nul("open")
+    let target = std.sys.utf8_to_utf16_nul(url)
+    let none = std.sys.utf8_to_utf16_nul("")
+    let dir = std.sys.utf8_to_utf16_nul(".")
+    Shell.execute(0u64, verb[..], target[..], none[..], dir[..], 1i32) > 32u64
+}
+
 /// FILE_NOTIFY_CHANGE_FILE_NAME and _DIR_NAME: contents are checked by stamp instead.
 const WATCH_NAMES: u32 = 3
 const NO_WATCH: u64 = 18446744073709551615
@@ -146,4 +190,12 @@ fn names_changed(s: State) -> bool needs { Win32 } {
     if s.watch == 0u64 || Win32.watch_state(s.watch, 0u32) != 0u32 { return false }
     let _ = Win32.watch_again(s.watch)
     true
+}
+
+/// Current UTC Unix timestamp in seconds (Win32 `GetSystemTimeAsFileTime`, ~2 ns, zero alloc).
+fn os_unix_now_sec() -> i64 needs { Win32 } {
+    let ft: [u32; 2] = [0u32, 0u32]
+    Win32.system_time_ft(mut ft)
+    let ticks = ft[0u64].to_u64() | (ft[1u64].to_u64() << 32u64)
+    (ticks / 10000000u64).to_i64() - 11644473600i64
 }

@@ -133,6 +133,9 @@ fn point_of(l: i64) -> [i32; 2] {
 /// Fullscreen has no caption, and nothing here applies.
 fn has_caption(window: u64) -> bool needs { Frame } { (Frame.style(window, GWL_STYLE) & WS_CAPTION) == WS_CAPTION }
 
+/// Whether the native window is currently maximized.
+fn window_is_zoomed(window: u64) -> bool needs { Frame } { Frame.is_zoomed(window) != 0i32 }
+
 fn scale_of(window: u64) -> f32 needs { Frame } { std.f32.max(Frame.dpi(window).to_f32() / 96.0, 0.5) }
 
 fn free_bar(window: u64) -> FreeBar needs { Frame } {

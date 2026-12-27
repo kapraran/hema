@@ -36,7 +36,7 @@ fn absolute_target(raw: str) -> str needs { std.sys.Fs } {
 
 @overflow(wrap) fn user_tag() -> u64 needs { std.sys.Env } {
     let h: u64 = 1469598103934665603u64
-    if std.sys.Env.var("USERPROFILE") is .Some(home) {
+    if user_home() is .Some(home) {
         let i: u64 = 0
         while i < home.len() {
             h = (h ^ home.byte(i).to_u64()) * 1099511628211u64

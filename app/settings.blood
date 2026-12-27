@@ -70,10 +70,6 @@ const DIRTY_HIGHLIGHT_WORD: u64 = 2048
 const DIRTY_DIAGNOSTICS: u64 = 4096
 const DIRTY_RELATIVE_NUMBERS: u64 = 8192
 
-fn home_file(name: str) -> str needs { std.sys.Env } {
-    if std.sys.Env.var("USERPROFILE") is .Some(home) { "${slashes(home)}/${name}" } else { copy_str(name) }
-}
-
 fn settings_file() -> str needs { std.sys.Env } { home_file(".hema.json") }
 
 fn indent_label(m: IndentMode) -> str {

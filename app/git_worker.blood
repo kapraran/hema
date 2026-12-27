@@ -380,7 +380,7 @@ fn git_thread(move share: std.sync.Shared<std.sync.Mutex<GitBox>>, host: u64) ne
             .Some(job) => {
                 let res = run_git_job(job)
                 std.sync.Shared.with_mutex(share, |mut b| b.done.push(move res))
-                let _ = Con.post_event(host, EV_TERM, 0u64, 0i64, 0i64)
+                wake_ui(host)
             }
         }
     }

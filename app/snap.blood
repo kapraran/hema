@@ -9,6 +9,9 @@ extern service Dwm {
     fn set_attribute(hwnd: u64, attribute: u32, value: [u8]) -> i32 = "DwmSetWindowAttribute"
 }
 
+/// The OS native window handle for `host`, or 0 when unavailable.
+fn native_window(host: u64) -> u64 needs { Dwm } { Dwm.hwnd(host) }
+
 const DWMWA_TRANSITIONS_FORCEDISABLED: u32 = 3
 const DWMWA_USE_IMMERSIVE_DARK_MODE: u32 = 20
 const DWMWA_BORDER_COLOR: u32 = 34
