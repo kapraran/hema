@@ -30,7 +30,7 @@ fn paint_top(mut v: ui.View<Msg>, s: State, m: TopMap, th: Theme) {
 fn icon_tip(z: Zone) -> [str; 2] {
     match z {
         .SideToggle => ["Side Bar", "Ctrl+B"]
-        .SideTabs(k) => if k == 0u64 { ["Files", ""] } else { ["Changes", "Ctrl+Shift+G"] }
+        .SideTabs(k) => if k == 0u64 { ["Files", ""] } else if k == 1u64 { ["Changes", "Ctrl+Shift+G"] } else { ["Find in Files", "Ctrl+Shift+F"] }
         _ => ["", ""]
     }
 }
@@ -50,16 +50,17 @@ fn paint_folder(mut v: ui.View<Msg>, s: State, end: f32, th: Theme) {
     label_mid(mut v, GLYPH_DOWN, end - 20.0, 1.0, 12.0, TAB_H, ink(dimmed(th)), glyph(8.0))
 }
 
-/// Files and changes: the one on show is raised.
+/// Files, changes, and find in files: the one on show is raised.
 fn paint_views(mut v: ui.View<Msg>, s: State, m: TopMap, th: Theme) {
-    for k in 0..2u64 {
-        let x = if k == 0u64 { m.files_x } else { m.changes_x }
-        let w = if k == 0u64 { VIEW_BTN } else { m.changes_w }
-        let on = (k == 1u64) == s.side_changes
+    for k in 0..3u64 {
+        let x = if k == 0u64 { m.files_x } else if k == 1u64 { m.changes_x } else { m.search_x }
+        let w = if k == 1u64 { m.changes_w } else { VIEW_BTN }
+        let on = if k == 2u64 { s.hunt.shown } else { !s.hunt.shown && (k == 1u64) == s.side_changes }
         let lit = s.zone == .SideTabs(k)
         if on || lit { round_fill(mut v, x, 5.0, w, TAB_H - 10.0, 7.0, ink(if on { raised(th) } else { hovered(th) })) }
         let fg = ink(if on || lit { th.fg } else { dimmed(th) })
         if k == 0u64 { label_mid(mut v, GLYPH_PAGE, x, 0.0, VIEW_BTN, TAB_H, fg, glyph(13.0)); continue }
+        if k == 2u64 { label_mid(mut v, GLYPH_SEARCH, x, 0.0, VIEW_BTN, TAB_H, fg, glyph(12.5)); continue }
         paint_branch_icon(mut v, x + 8.5, 12.5, fg)
         if s.git.count > 0u64 { label(mut v, "${s.git.count}", x + VIEW_BTN - 4.0, 0.0, w - VIEW_BTN + 4.0, TAB_H, fg, sans()) }
     }

@@ -61,6 +61,7 @@ fn paint_changes(mut v: ui.View<Msg>, s: State, height: f32) {
     let k = (s.change_top / SIDE_ROW).to_u64()
     while k < s.git_rows.len() {
         let y = head + k.to_f32() * SIDE_ROW - s.change_top
+        if y < head { k += 1u64; continue }
         if y > height - CHANGE_FOOT { break }
         let over = s.zone == .Change(k) || s.zone == .ChangeAct(k) || s.zone == .ChangeDiscard(k)
         match s.git_rows[k] {
@@ -230,6 +231,7 @@ fn paint_hunt(mut v: ui.View<Msg>, s: State, height: f32) {
     let k = (s.hunt.top / SIDE_ROW).to_u64()
     while k < s.hunt.rows.len() {
         let y = HUNT_HEAD + k.to_f32() * SIDE_ROW - s.hunt.top
+        if y < HUNT_HEAD { k += 1u64; continue }
         if y > height { break }
         let over = s.zone == .Found(k)
         match s.hunt.rows[k] {
@@ -245,10 +247,19 @@ fn paint_hunt(mut v: ui.View<Msg>, s: State, height: f32) {
     }
     paint_side_scroll(mut v, s, height, side)
     fill(mut v, 0.0, 0.0, side - 1.0, HUNT_HEAD, ink(th.side))
-    let at = ui.Rect.new(8.0, 8.0, side - 16.0, 30.0)
-    let _ = v.paint_rect(ui.PaintRect { at, fill: ink(th.bg), radius: 6.0, border_w: 1.0, border_color: ink(if s.zone == .HuntBox { faint(th) } else { edge(th) }) })
-    label(mut v, s.hunt.q, 18.0, 8.0, side - 36.0, 30.0, ink(th.fg), sans())
-    label(mut v, hunt_status(s), 16.0, 40.0, side - 32.0, SIDE_ROW, ink(dimmed(th)), sans())
+    let q_rect = ui.Rect.new(8.0, 8.0, side - 16.0, 28.0)
+    let _ = v.paint_rect(ui.PaintRect { at: q_rect, fill: ink(th.bg), radius: 6.0, border_w: 1.0, border_color: ink(if s.zone == .HuntBox { faint(th) } else { edge(th) }) })
+    label(mut v, if s.hunt.q.len() > 0u64 { s.hunt.q } else { "Search" }, 18.0, 8.0, side - 36.0, 28.0, ink(if s.hunt.q.len() > 0u64 { th.fg } else { faint(th) }), sans())
+    // Include / exclude filter boxes.
+    let inc_rect = ui.Rect.new(8.0, 40.0, side - 16.0, 24.0)
+    let _ = v.paint_rect(ui.PaintRect { at: inc_rect, fill: ink(th.bg), radius: 5.0, border_w: 1.0, border_color: ink(if s.zone == .HuntFilter(0u64) { faint(th) } else { seam(th) }) })
+    label(mut v, "in", 16.0, 40.0, 18.0, 24.0, ink(dimmed(th)), sans())
+    label(mut v, if s.hunt.include.len() > 0u64 { s.hunt.include } else { "files to include (app/, *.blood)" }, 34.0, 40.0, std.f32.max(side - 50.0, 20.0), 24.0, ink(if s.hunt.include.len() > 0u64 { th.fg } else { faint(th) }), sans())
+    let exc_rect = ui.Rect.new(8.0, 68.0, side - 16.0, 24.0)
+    let _ = v.paint_rect(ui.PaintRect { at: exc_rect, fill: ink(th.bg), radius: 5.0, border_w: 1.0, border_color: ink(if s.zone == .HuntFilter(1u64) { faint(th) } else { seam(th) }) })
+    label(mut v, "ex", 16.0, 68.0, 18.0, 24.0, ink(dimmed(th)), sans())
+    label(mut v, if s.hunt.exclude.len() > 0u64 { s.hunt.exclude } else { "files to exclude (*_tests.blood)" }, 34.0, 68.0, std.f32.max(side - 50.0, 20.0), 24.0, ink(if s.hunt.exclude.len() > 0u64 { th.fg } else { faint(th) }), sans())
+    label(mut v, hunt_status(s), 16.0, 96.0, side - 32.0, 24.0, ink(dimmed(th)), sans())
 }
 
 /// The line of a match, without the path and number its label starts with (`path:N   line`).
@@ -265,6 +276,7 @@ fn paint_past(mut v: ui.View<Msg>, s: State, height: f32) {
     let k = (s.past.top / PAST_ROW).to_u64()
     while k < s.past.commits.len() {
         let y = PAST_HEAD + k.to_f32() * PAST_ROW - s.past.top
+        if y < PAST_HEAD { k += 1u64; continue }
         if y > height { break }
         let on = k == s.past.at
         let hover = s.zone == .Past(k)

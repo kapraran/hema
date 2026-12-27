@@ -607,6 +607,8 @@ fn perform(mut s: State, mut cmds: ui.Cmds<Msg>, host: u64) needs { std.sys.Fs, 
                 .NewFolder => create_folder_op(mut s, tgt, val)
                 .Rename => rename_entry_op(mut s, tgt, val)
                 .Delete => delete_entry_op(mut s, tgt)
+                .HuntInclude => { s.hunt.include = copy_str(val.trim()); rerun_hunt(mut s) }
+                .HuntExclude => { s.hunt.exclude = copy_str(val.trim()); rerun_hunt(mut s) }
                 _ => submit_git_input(mut s, kind, val)
             }
         }

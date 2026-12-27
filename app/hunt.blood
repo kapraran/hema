@@ -4,8 +4,8 @@ namespace hema
 // sidebar until the files or changes are shown again, so typing never waits and the list is not
 // lost on the first result opened.
 
-/// The query box and the count over the matches.
-const HUNT_HEAD: f32 = 66.0
+/// The query box, include/exclude filters, and the count over the matches.
+const HUNT_HEAD: f32 = 122.0
 /// Files searched between two batches.
 const HUNT_BATCH: u64 = 48
 
@@ -34,6 +34,8 @@ pub struct HuntBox {
 
 pub struct Hunt {
     q: str = ""
+    include: str = ""
+    exclude: str = ""
     found: Vec<Found> = []
     rows: Vec<HuntRow> = []
     files: u64 = 0
@@ -48,25 +50,99 @@ pub struct Hunt {
     job: Vec<HuntJob> = []
 }
 
-/// Search for what is in the box, in every file of the folder.
+/// Parse comma/semicolon-separated include or exclude filter patterns.
+fn parse_hunt_filters(spec: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let n = spec.len()
+    let i: u64 = 0
+    while i < n {
+        while i < n && (spec.byte(i) == ',' || spec.byte(i) == ';' || spec.byte(i) == ' ' || spec.byte(i) == 9u8) { i += 1u64 }
+        let a = i
+        while i < n && spec.byte(i) != ',' && spec.byte(i) != ';' { i += 1u64 }
+        let b = i
+        while b > a && (spec.byte(b - 1u64) == ' ' || spec.byte(b - 1u64) == 9u8) { b -= 1u64 }
+        if b > a {
+            let p = slashes(copy_str(spec[a..b]))
+            if p.starts_with("./") { p = copy_str(p[2u64..p.len()]) }
+            while p.len() > 0u64 && p.byte(p.len() - 1u64) == '/' { p = copy_str(p[0u64..p.len() - 1u64]) }
+            if p.len() > 0u64 { out.push(move p) }
+        }
+    }
+    out
+}
+
+/// Relative forward-slash path of `path` under `root`.
+fn hunt_rel_path(root: str, path: str) -> str {
+    let rp = slashes(path)
+    let rr = slashes(root)
+    let rlen = rr.len()
+    if rlen > 0u64 && rr.byte(rlen - 1u64) == '/' { rlen -= 1u64 }
+    if rlen > 0u64 && rp.len() > rlen && rp.byte(rlen) == '/' && rp.starts_with(rr[0u64..rlen]) {
+        return copy_str(rp[rlen + 1u64..rp.len()])
+    }
+    rp
+}
+
+fn hunt_pat_match(pat: str, rel: str, name: str) -> bool {
+    let has_glob = std.bytes.find_byte2(pat, 0u64, pat.len(), '*', '?') < pat.len()
+    let has_slash = std.bytes.find_byte(pat, 0u64, pat.len(), '/') < pat.len()
+    if has_glob {
+        let fuel = IGNORE_FUEL
+        return if has_slash { glob(pat, rel, mut fuel) } else { glob(pat, name, mut fuel) }
+    }
+    if has_slash {
+        return rel == pat || rel.starts_with("${pat}/") || std.bytes.find(rel, 0u64, rel.len(), pat) < rel.len()
+    }
+    name == pat || rel.starts_with("${pat}/") || std.bytes.find(rel, 0u64, rel.len(), "/${pat}/") < rel.len() || std.bytes.find(rel, 0u64, rel.len(), pat) < rel.len()
+}
+
+fn hunt_allowed(rel: str, inc: Vec<str>, exc: Vec<str>) -> bool {
+    let name = base_name(rel)
+    if !inc.is_empty() {
+        let matched = false
+        for p in inc { if hunt_pat_match(p, rel, name) { matched = true; break } }
+        if !matched { return false }
+    }
+    for p in exc { if hunt_pat_match(p, rel, name) { return false } }
+    true
+}
+
+/// Search for what is in the box, in every file of the folder matching include/exclude filters.
 fn start_hunt(mut s: State) needs { std.sys.Fs } {
     let q = copy_str(s.query)
     if q.len() == 0u64 { return }
+    let inc_s = copy_str(s.hunt.include)
+    let exc_s = copy_str(s.hunt.exclude)
     if s.index.is_empty() { index_files(mut s) }
+    let inc = parse_hunt_filters(inc_s)
+    let exc = parse_hunt_filters(exc_s)
     let opts = find_opts(s)
     // Smart case, as in the find box: a capital in the query asks for the case to match.
     if exact_case(q) { opts.exact = true }
     let job = HuntJob { gen: s.hunt.gen + 1u64, q: copy_str(q), opts }
-    for p in s.index { job.paths.push(copy_str(p)) }
+    let filtering = !inc.is_empty() || !exc.is_empty()
+    for p in s.index {
+        if filtering && !hunt_allowed(hunt_rel_path(s.root, p), inc, exc) { continue }
+        job.paths.push(copy_str(p))
+    }
     for d in s.docs {
         if d.path.len() > 0u64 && unsaved(d) { job.open.push(copy_str(d.path)); job.texts.push(copy_str(d.text)) }
     }
     close_palette(mut s)
     let gen = job.gen
-    s.hunt = Hunt { q: move q, gen, shown: true, running: true }
+    s.hunt = Hunt { q: move q, include: move inc_s, exclude: move exc_s, gen, shown: true, running: true }
     s.hunt.job.push(move job)
     s.note = copy_str("")
     if !s.side { toggle_sidebar(mut s) }
+}
+
+/// Re-run the current search with updated include/exclude filters.
+fn rerun_hunt(mut s: State) needs { std.sys.Fs } {
+    if s.hunt.q.len() == 0u64 { s.hunt.shown = true; return }
+    let saved = copy_str(s.query)
+    s.query = copy_str(s.hunt.q)
+    start_hunt(mut s)
+    s.query = move saved
 }
 
 /// Hand a new search to the worker. True when `hunt_thread` must be spawned.
@@ -222,7 +298,14 @@ fn step_hunt(mut s: State, back: bool) {
     open_hunt(mut s, i)
 }
 
-/// Back to the box, with what was searched for.
+/// Open the prompt box to edit the include (`0`) or exclude (`1`) filter.
+fn edit_hunt_filter(mut s: State, which: u64) {
+    let kind = if which == 0u64 { InputKind.HuntInclude } else { InputKind.HuntExclude }
+    let cur = copy_str(if which == 0u64 { s.hunt.include } else { s.hunt.exclude })
+    open_input(mut s, kind, "")
+    s.query = move cur
+    s.seeded = s.query.len() > 0u64
+}
 fn edit_hunt(mut s: State) {
     let q = copy_str(s.hunt.q)
     open_palette(mut s, .Search)

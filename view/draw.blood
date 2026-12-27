@@ -159,6 +159,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                                 .ChangeDiscard(k) => .Send(.ChangeDiscardPick(k))
                                 .Past(k) => .Send(.PastPick(k))
                                 .HuntBox => .Send(.HuntEdit)
+                                .HuntFilter(k) => .Send(.HuntFilterEdit(k))
                                 .Found(k) => .Send(.HuntPick(k))
                                 _ => .Pass
                             }
@@ -453,7 +454,10 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
     let tip = icon_tip(s.zone)
     if menu == .Closed && tip[0u64].len() > 0u64 {
         let w = std.f32.ceil(sans_w(tip[0u64], 0u64, .Text) + if tip[1u64].len() > 0u64 { sans_w(tip[1u64], 0u64, .Text) + 18.0 } else { 0.0 }) + 22.0
-        let at = if s.zone == .SideToggle { tops.toggle } else if s.zone == .SideTabs(0u64) { tops.files_x } else { tops.changes_x }
+        let at = if s.zone == .SideToggle { tops.toggle }
+            else if s.zone == .SideTabs(0u64) { tops.files_x }
+            else if s.zone == .SideTabs(2u64) { tops.search_x }
+            else { tops.changes_x }
         let left = std.f32.max(std.f32.min(at, s.w - w - 4.0), 4.0)
         v.row("tip", ui.Box { h: .Fixed(TAB_H + TIP_H) }) { mut v =>
             v.col("gap", ui.Box { w: .Fixed(left) }) { mut _v => }

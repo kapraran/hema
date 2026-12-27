@@ -72,7 +72,7 @@ const ARMED_QUIT: u64 = 18446744073709551615
 
 @derive(Copy, Eq) pub enum Mode { Edit, Goto, Find, Command, Replace, ReplaceWith, Search, SearchReplace, SearchReplaceWith, ConfirmReplace, Symbol, Browse, Recent, Input, Choose, Help }
 
-@derive(Copy, Eq) pub enum InputKind { NewFile, NewFolder, Rename, Delete, GitCommit, GitAmend, GitStash, GitStashU, GitBranch }
+@derive(Copy, Eq) pub enum InputKind { NewFile, NewFolder, Rename, Delete, GitCommit, GitAmend, GitStash, GitStashU, GitBranch, HuntInclude, HuntExclude }
 
 @derive(Copy, Eq) pub enum Request {
     Nothing, Start, OpenPick, OpenFolder, Save, Copy, Cut, Paste, CopyField, Quit, Search, ReplaceFiles, GotoDef
@@ -153,8 +153,9 @@ const ARMED_QUIT: u64 = 18446744073709551615
     Lsp
     /// The Files (0) and Changes (1) tabs of the sidebar.
     SideTabs(u64)
-    /// The query over the search results, and a row of them.
+    /// The query over the search results, its include/exclude filters, and a row of them.
     HuntBox
+    HuntFilter(u64)
     Found(u64)
     /// A button of the Changes tab (`GIT_BOX` and so on).
     Commit(u64)
@@ -298,6 +299,7 @@ pub enum Msg {
     SideTab(u64)
     /// A click on the query over the results, on one of them, and a batch that came in.
     HuntEdit
+    HuntFilterEdit(u64)
     HuntPick(u64)
     HuntReady
     CommitPick(u64)

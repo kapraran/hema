@@ -196,5 +196,7 @@ fn input_lead(s: State) -> str {
         .GitStash => copy_str("Stash name  ")
         .GitStashU => copy_str("Stash (with new files)  ")
         .GitBranch => copy_str("New branch name  ")
+        .HuntInclude => copy_str("Include files  ")
+        .HuntExclude => copy_str("Exclude files  ")
     }
 }

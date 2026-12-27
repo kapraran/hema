@@ -119,7 +119,11 @@ fn side_zone(m: SideMap, x: f32, y: f32) -> Zone {
             return .Commit(GIT_BOX)
         }
     }
-    if m.view == .Found && y >= 8.0 && y < 38.0 && x >= 8.0 && x < m.wide - 8.0 { return .HuntBox }
+    if m.view == .Found && x >= 8.0 && x < m.wide - 8.0 {
+        if y >= 8.0 && y < 36.0 { return .HuntBox }
+        if y >= 40.0 && y < 64.0 { return .HuntFilter(0u64) }
+        if y >= 68.0 && y < 92.0 { return .HuntFilter(1u64) }
+    }
     if y < m.head { return .Nowhere }
     let row = ((y - m.head + m.top) / m.row_h).to_u64()
     // Below the files a click still counts as one on the sidebar.

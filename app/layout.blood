@@ -169,10 +169,11 @@ fn more_x(st: Strip) -> f32 { st.x + st.room - TAB_MORE }
 @derive(Copy) pub struct TopMap {
     /// Where the folder's name ends (0 when it is not shown), and the side bar button starts.
     name_end: f32 = 0.0
-    /// The Files and Changes buttons beside the name; `changes_w` is 0 when there are none.
+    /// The Files, Changes and Search buttons beside the name; `changes_w` is 0 when there are none.
     files_x: f32 = 0.0
     changes_x: f32 = 0.0
     changes_w: f32 = 0.0
+    search_x: f32 = 0.0
     toggle: f32 = 0.0
     n: u64 = 1
     bars: [Strip; 6] = [Strip {}; 6]
@@ -197,14 +198,16 @@ fn changes_btn_w(s: State) -> f32 {
 /// Where the sidebar view buttons start, or the side bar button when there are none.
 fn views_x(s: State) -> f32 {
     let w = changes_btn_w(s)
-    if w == 0.0 { toggle_x(s) } else { toggle_x(s) - 4.0 - w - VIEW_BTN }
+    if w == 0.0 { toggle_x(s) } else { toggle_x(s) - 4.0 - VIEW_BTN - w - VIEW_BTN }
 }
 
 fn top_map(s: State) -> TopMap { top_map_in(s, pane_boxes(s)) }
 
 fn top_map_in(s: State, boxes: [PaneBox; 6]) -> TopMap {
     let cw = changes_btn_w(s)
-    let m = TopMap { name_end: name_end(s), files_x: views_x(s), changes_x: views_x(s) + VIEW_BTN, changes_w: cw, toggle: toggle_x(s), n: std.num.min(pane_count(s), MAX_PANES) }
+    let vx = views_x(s)
+    let cx = vx + VIEW_BTN
+    let m = TopMap { name_end: name_end(s), files_x: vx, changes_x: cx, changes_w: cw, search_x: cx + cw, toggle: toggle_x(s), n: std.num.min(pane_count(s), MAX_PANES) }
     for p in 0..m.n { m.bars[p] = bar_in(s, p, boxes[p]) }
     m
 }
@@ -225,7 +228,8 @@ fn top_zone(m: TopMap, x: f32, y: f32) -> Zone {
         if x < NAME_X { return if x >= 0.0 { .Title(0u64) } else { .Nowhere } }
         if x < m.name_end { return .Folder }
         if m.changes_w > 0.0 && x >= m.files_x && x < m.changes_x { return .SideTabs(0u64) }
-        if m.changes_w > 0.0 && x >= m.changes_x && x < m.changes_x + m.changes_w { return .SideTabs(1u64) }
+        if m.changes_w > 0.0 && x >= m.changes_x && x < m.search_x { return .SideTabs(1u64) }
+        if m.changes_w > 0.0 && x >= m.search_x && x < m.search_x + VIEW_BTN { return .SideTabs(2u64) }
         if x >= m.toggle && x < m.toggle + TOGGLE_W { return .SideToggle }
     }
     let p = top_pane(m, x, y)
