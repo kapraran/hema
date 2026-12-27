@@ -236,11 +236,18 @@ fn paint_side(mut v: ui.View<Msg>, s: State, height: f32) {
     }
     let has_git = s.branch.len() > 0u64 && s.git.count > 0u64
     let badge_font = ui.Font.sized(11.0, FACE_SANS_BOLD)
+    // A new name being typed has a row of its own; the rows from there on stand one lower.
+    let extra = if name_is_new(s) { s.name_row } else { NONE }
+    let naming = s.typing == .Name
     let k = (s.side_top / SIDE_ROW).to_u64()
+    if extra != NONE && k > extra { k -= 1u64 }
     let i = s.cur
     while k < s.tree.len() {
-        let y = head + k.to_f32() * SIDE_ROW - s.side_top
+        let y = head + (if k >= extra { k + 1u64 } else { k }).to_f32() * SIDE_ROW - s.side_top
         if y > height { break }
+        // Text shows through what is painted over it, so a row under the name or its error is left out.
+        let row = if k >= extra { k + 1u64 } else { k }
+        if naming && (row == s.name_row || (row == s.name_row + 1u64 && s.name_bad.len() > 0u64)) { k += 1u64; continue }
         let x = 12.0 + s.tree[k].depth.to_f32() * 14.0
         let on = s.tree[k].path == s.docs[i].path
         let hover = s.zone is .Side(t) && t == k
@@ -293,8 +300,27 @@ fn paint_side(mut v: ui.View<Msg>, s: State, height: f32) {
         }
         k += 1u64
     }
+    if s.typing == .Name { paint_naming(mut v, s, th, head + s.name_row.to_f32() * SIDE_ROW - s.side_top, side) }
     paint_side_scroll(mut v, s, height, side)
     paint_side_head(mut v, th, side, SIDE_HEAD)
+}
+
+/// The row of the tree with a name being typed, and under it why the name cannot be kept.
+fn paint_naming(mut v: ui.View<Msg>, s: State, th: Theme, y: f32, side: f32) {
+    let x = TREE_X + s.name_depth.to_f32() * TREE_STEP
+    fill(mut v, x - 8.0, y, side - x + 7.0, SIDE_ROW, ink(th.side))
+    let wide = std.f32.max(side - x - 4.0, 40.0)
+    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x - 6.0, y + 1.0, wide, SIDE_ROW - 2.0), fill: ink(th.bg), radius: 5.0, border_w: 1.0, border_color: ink(if s.name_bad.len() > 0u64 { th.removed } else { faint(th) }) })
+    if name_is_new(s) {
+        if s.input_kind == .NewFolder { label_mid(mut v, GLYPH_RIGHT, x - 19.0, y, 12.0, SIDE_ROW, ink(faint(th)), glyph(8.0)) }
+        else { label_mid(mut v, GLYPH_PAGE, x - 20.0, y, 14.0, SIDE_ROW, ink(faint(th)), glyph(11.5)) }
+    }
+    let n = s.name_text.len()
+    if typing_in(s) == .Name { paint_typed(mut v, s, th, s.name_text, 0u64, n, x, y + 4.0, wide - 14.0, SIDE_ROW - 8.0) }
+    else { label(mut v, s.name_text, x, y, wide - 14.0, SIDE_ROW, ink(th.fg), sans()) }
+    if s.name_bad.len() == 0u64 { return }
+    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(8.0, y + SIDE_ROW + 1.0, side - 17.0, SIDE_ROW), fill: ink(panel(th)), radius: 5.0, border_w: 1.0, border_color: ink(edge(th)) })
+    label(mut v, s.name_bad, 16.0, y + SIDE_ROW + 1.0, side - 32.0, SIDE_ROW, ink(th.removed), sans())
 }
 
 /// The scroll bar of whichever view the sidebar shows, bounded inside the scrollable area.
@@ -302,8 +328,7 @@ fn paint_side_scroll(mut v: ui.View<Msg>, s: State, height: f32, side: f32) {
     let most = side_most(s)
     if most <= 0.0 { return }
     let head = side_head(s)
-    let foot = if side_view(s) == .Changes { CHANGE_FOOT } else { 0.0 }
-    let track = std.f32.max(height - head - foot, 28.0)
+    let track = std.f32.max(height - head, 28.0)
     let th = theme(s.theme)
     let tall = std.f32.max(track * track / (most + track), 28.0)
     let y = head + (track - tall) * std.f32.min(side_at(s) / most, 1.0)

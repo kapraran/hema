@@ -215,7 +215,6 @@ fn invitation(s: State) -> str {
             .GitHistory => "History"
             .Stash => "Stashes"
             .StashAction => "Stash"
-            .CommitWay => "Commit"
             .Problem => "Filter problems"
         }
         .Input => ""
@@ -223,9 +222,6 @@ fn invitation(s: State) -> str {
         .Replace => "Text to replace"
         .ReplaceWith => "Replacement"
         .Search => "Text to find in files"
-        .SearchReplace => "Text to replace in files"
-        .SearchReplaceWith => "Replacement (Enter to review)"
-        .ConfirmReplace => ""
         .Browse | .Edit => ""
     }
 }
@@ -240,13 +236,6 @@ fn verdict(s: State) -> str {
             3u64 => copy_str("In selection")
             _ => copy_str("")
         }
-    }
-    if s.mode == .SearchReplaceWith {
-        return if s.found.is_empty() { copy_str("No matches") } else { "${s.found.len()} hits, Enter to review" }
-    }
-    if s.mode == .ConfirmReplace {
-        let files = found_file_count(s)
-        return if files == 1u64 { "${s.found.len()} hits in 1 file" } else { "${s.found.len()} hits in ${files} files" }
     }
     if s.mode == .Goto && s.query.len() > 0u64 && s.query.byte(0u64) == ':' {
         let total = s.docs[s.cur].lines.len()
@@ -371,7 +360,6 @@ fn paint_prompt(mut v: ui.View<Msg>, s: State) {
     // The folder, or the text being replaced, stays in sight ahead of what is typed.
     let lead = if s.mode == .Browse { browse_label(s) }
         else if s.mode == .Input { input_lead(s) }
-        else if s.mode == .SearchReplaceWith || s.mode == .ConfirmReplace { "${short(s.needle)}  →  " }
         else { copy_str("") }
     if lead.len() > 0u64 {
         let lead_max = std.f32.max(wide * 0.48, 80.0)
@@ -446,7 +434,7 @@ fn paint_prompt(mut v: ui.View<Msg>, s: State) {
                 paint_choice_at(mut v, s, text, ROW_X, y, std.f32.max(wide - ROW_X - 18.0 - lw, 60.0), 0u64)
                 label_end(mut v, lno, wide - 18.0 - lw, y, lw, PAL_ROW, ink(dimmed(th)), small)
             }
-            .Search | .SearchReplaceWith | .ConfirmReplace => {
+            .Search => {
                 let fp = s.found[hit].path
                 paint_file_icon(mut v, fp, ROW_PAD - 1.0, y, th)
                 paint_choice_at(mut v, s, s.found[hit].label, ROW_X, y, wide - ROW_X - 18.0, fp.len())

@@ -1,0 +1,223 @@
+namespace hema
+
+// The fields of the sidebar: the commit message, the search and the name of a file. Each keeps its
+// own text and borrows the prompt box's editing (`app/field`) while a key is handled.
+
+/// The field typing goes to now. None once it is out of sight or something floats over it.
+fn typing_in(s: State) -> SideField {
+    if s.typing == .Nothing || s.mode != .Edit || !s.side { return .Nothing }
+    let view = side_view(s)
+    let there = match s.typing {
+        .Commit => view == .Changes
+        .Name => view == .Files
+        .Only => view == .Found && s.hunt.only_on
+        .With => view == .Found && s.hunt.with_on
+        _ => view == .Found
+    }
+    if there { s.typing } else { .Nothing }
+}
+
+fn side_text(s: State, f: SideField) -> str {
+    match f {
+        .Commit => copy_str(s.commit_text)
+        .Search => copy_str(s.hunt.q)
+        .Only => copy_str(s.hunt.only)
+        .With => copy_str(s.hunt.with)
+        .Name => copy_str(s.name_text)
+        .Nothing => copy_str("")
+    }
+}
+
+/// Give field `f` the keyboard, with its text selected or the caret after it.
+fn focus_side(mut s: State, f: SideField, all: bool) {
+    s.typing = f
+    s.side_tail = 0u64
+    s.side_mark = if all { side_text(s, f).len() } else { 0u64 }
+}
+
+/// Lend the prompt box's editing to field `f`, and take it back when called again.
+fn swap_side(mut s: State, f: SideField) {
+    let text = copy_str(s.query)
+    s.query = side_text(s, f)
+    match f {
+        .Commit => s.commit_text = move text
+        .Search => s.hunt.q = move text
+        .Only => s.hunt.only = move text
+        .With => s.hunt.with = move text
+        .Name => s.name_text = move text
+        .Nothing => {}
+    }
+    let tail = s.field_tail
+    s.field_tail = s.side_tail
+    s.side_tail = tail
+    let mark = s.field_mark
+    s.field_mark = s.side_mark
+    s.side_mark = mark
+}
+
+/// Text for the field, typed or pasted. Only a commit message has more than one line.
+fn type_side(mut s: State, t: str) {
+    let f = typing_in(s)
+    if f == .Nothing { return }
+    let clean = ""
+    let k: u64 = 0
+    while k < t.len() {
+        let next = next_char(t, k)
+        let c = t.byte(k)
+        if c != 13u8 && (c != 10u8 || f == .Commit) { clean.push(t[k..next]) }
+        k = next
+    }
+    if clean.len() == 0u64 { return }
+    let seeded = s.seeded
+    s.seeded = false
+    swap_side(mut s, f)
+    field_insert(mut s, clean)
+    swap_side(mut s, f)
+    s.seeded = seeded
+    side_edited(mut s, f)
+}
+
+/// A key that moves in the field or takes something out of it.
+fn edit_side(mut s: State, f: SideField, key: ui.KeyIn, mods: ui.Mods) {
+    let was = side_text(s, f)
+    let seeded = s.seeded
+    s.seeded = false
+    swap_side(mut s, f)
+    let _ = field_key(mut s, key, mods)
+    swap_side(mut s, f)
+    s.seeded = seeded
+    if side_text(s, f) != was { side_edited(mut s, f) }
+}
+
+/// The text of field `f` is no longer what it was.
+fn side_edited(mut s: State, f: SideField) {
+    match f {
+        .Search | .Only => s.hunt.edits += 1u64
+        .Name => s.name_bad = copy_str(if s.name_text.trim().len() == 0u64 || valid_entry_name(s.name_text) { "" } else { BAD_NAME })
+        _ => {}
+    }
+}
+
+/// The Ctrl chords of a field: the clipboard, select all and clear. True for those that would
+/// change the file behind it, which do nothing.
+fn side_chord(mut s: State, f: SideField, key: ui.KeyIn, ch: u32, mods: ui.Mods) -> bool {
+    let c = if ch >= 65u32 && ch <= 90u32 { ch + 32u32 } else { ch }
+    if mods.shift || mods.opt { return false }
+    if c == 118u32 { s.request = .Paste; return true }
+    if c == 117u32 || c == 97u32 || c == 99u32 || c == 120u32 {
+        if c != 117u32 { edit_side(mut s, f, key, mods); return true }
+        s.side_tail = 0u64
+        s.side_mark = side_text(s, f).len()
+        edit_side(mut s, f, ui.KeyIn.Delete, ui.Mods {})
+        return true
+    }
+    c == 122u32 || c == 121u32 || c == 100u32 || c == 106u32 || c == 47u32
+}
+
+/// A key while a field of the sidebar is typed in. False leaves it to the rest of the app.
+fn side_key(mut s: State, key: ui.KeyIn, mods: ui.Mods) -> bool {
+    let f = typing_in(s)
+    if f == .Nothing { return false }
+    if f == .Commit { return commit_key(mut s, key, mods) }
+    let hunting = f != .Name
+    match key {
+        .Escape => { s.typing = .Nothing; s.name_bad = copy_str("") }
+        .Enter => {
+            if !hunting { submit_name(mut s) }
+            else if f == .With { if mods.cmd { press_replace(mut s) } }
+            else if hunt_dirty(s) { s.request = .Search }
+            else { step_hunt(mut s, mods.shift) }
+        }
+        .Space => if !mods.cmd { type_side(mut s, " ") }
+        .Home | .End | .Left | .Right | .Delete | .Backspace => edit_side(mut s, f, key, mods)
+        .Up | .Down => if hunting && !s.hunt.files.is_empty() { step_hunt(mut s, key is .Up) }
+        .Tab => if hunting { next_hunt_field(mut s, f, mods.shift) }
+        .Char { ch } => {
+            if mods.cmd { return side_chord(mut s, f, key, ch, mods) }
+            if !mods.opt { return true }
+            let c = if ch >= 65u32 && ch <= 90u32 { ch + 32u32 } else { ch }
+            if !hunting || (c != 99u32 && c != 119u32 && c != 114u32) { return false }
+            press_hunt_btn(mut s, if c == 99u32 { HUNT_CASE } else if c == 119u32 { HUNT_WORD } else { HUNT_REGEX })
+        }
+        .F { .. } => return false
+        _ => {}
+    }
+    true
+}
+
+/// Put the caret where a press fell, `x` from the start of the text.
+fn aim_side(mut s: State, x: f32) {
+    let t = side_text(s, s.typing)
+    let b: [u8] = t
+    let at: u64 = 0
+    let gone: f32 = 0.0
+    while at < b.len {
+        let w = md_char_w(b[at], .Text) * SANS_PT
+        if gone + w / 2.0 > x { break }
+        gone += w
+        at = next_char(t, at)
+    }
+    s.side_tail = t.len() - at
+    s.side_mark = s.side_tail
+}
+
+// ---- a name in the tree -----------------------------------------------------
+
+const BAD_NAME: str = "A name cannot hold < > : \" | ? *"
+/// How deep the tree indents, and where a name starts past that.
+const TREE_STEP: f32 = 14.0
+const TREE_X: f32 = 31.0
+
+/// Whether the name being typed is for something that is not there yet, which has a row to itself.
+fn name_is_new(s: State) -> bool { s.typing == .Name && s.input_kind != .Rename }
+
+/// Type the name of a new file or folder in `target`, or a new name for `target`, in the tree.
+fn open_name(mut s: State, kind: InputKind, target: str) {
+    close_palette(mut s)
+    if s.no_folder { s.note = copy_str("Open a folder first"); return }
+    show_side(mut s, .Files)
+    s.input_kind = kind
+    s.input_target = copy_str(target)
+    s.name_text = if kind == .Rename { base_name(target) } else { copy_str("") }
+    s.name_bad = copy_str("")
+    focus_side(mut s, .Name, true)
+    // The end of the name stays: it says what kind of file this is.
+    if kind == .Rename && !target_is_dir(s, target) { s.side_tail = s.name_text.len() - stem_len(s.name_text) }
+    s.request = .NameRow
+}
+
+/// Find the row the name stands on again, after the tree has changed.
+fn seat_name(mut s: State) {
+    if s.typing != .Name { return }
+    let new = s.input_kind != .Rename
+    s.name_row = 0u64
+    s.name_depth = 0u64
+    if s.input_target.len() > 0u64 {
+        let at = tree_row(s, s.input_target)
+        if at == NONE { s.typing = .Nothing; return }
+        s.name_row = if new { at + 1u64 } else { at }
+        s.name_depth = s.tree[at].depth + if new { 1u64 } else { 0u64 }
+    }
+}
+
+/// Scroll the row with the name into view.
+fn show_name(mut s: State) {
+    let y = s.name_row.to_f32() * SIDE_ROW
+    let room = body_h(s) - SIDE_HEAD * 2.0 - SIDE_ROW * 2.0
+    if y < s.side_top { s.side_top = y } else if y > s.side_top + room { s.side_top = y - room }
+}
+
+fn tree_row(s: State, path: str) -> u64 {
+    for k in 0..s.tree.len() { if s.tree[k].path == path && !s.tree[k].more { return k } }
+    NONE
+}
+
+fn submit_name(mut s: State) {
+    if s.name_text.trim().len() == 0u64 { s.typing = .Nothing; return }
+    if s.name_bad.len() == 0u64 { s.request = .FileOp }
+}
+
+/// Say why a name was not taken: under its field, or in the status bar when it came from elsewhere.
+fn refuse_name(mut s: State, why: str) {
+    if s.typing == .Name { s.name_bad = copy_str(why) } else { s.note = copy_str(why) }
+}

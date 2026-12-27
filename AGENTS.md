@@ -56,7 +56,7 @@ Every file is `namespace hema`; folders are only for people. `*_tests.blood` sit
 | Where | What |
 |---|---|
 | `main.blood` | `main`, the window loop, the window title |
-| `app/` | `state` (State, Msg, sizes), `update` (the only place messages change state), `keys`, `tabs` (and discard confirmation), `panes`, `grid` (how panes are nested and sized), `drag` (dragging tabs), `palette`, `scroll`, `layout` (geometry, word wrap), `settings` (`.hema.json`, applying `.editorconfig` to tabs), `files` (`load_start`; `perform`: disk, clipboard, window), `session`, `disk` (tabs follow their files), `folder` (open folder, tree), `browse` (Open/Save As picker), `pictures` (loads those of a Markdown preview, and the thread that decodes them), `choose` (status bar pickers), `menu`, `term` (terminal tabs), `console` (the shell behind one, and its thread), `watch` (Win32: folder watch, right button, Explorer), `snap` (no fade-in, title bar colours, window icon), `frame` (the window without a title bar: dragging, window buttons, dropped files) |
+| `app/` | `state` (State, Msg, sizes), `update` (the only place messages change state), `keys`, `tabs` (and discard confirmation), `panes`, `grid` (how panes are nested and sized), `drag` (dragging tabs), `palette`, `scroll`, `layout` (geometry, word wrap), `settings` (`.hema.json`, applying `.editorconfig` to tabs), `files` (`load_start`; `perform`: disk, clipboard, window), `session`, `disk` (tabs follow their files), `folder` (open folder, tree), `sidefield` (the sidebar's text fields), `changes` (Git in the sidebar), `hunt` (find in files), `browse` (Open/Save As picker), `pictures` (loads those of a Markdown preview, and the thread that decodes them), `choose` (status bar pickers), `menu`, `term` (terminal tabs), `console` (the shell behind one, and its thread), `watch` (Win32: folder watch, right button, Explorer), `snap` (no fade-in, title bar colours, window icon), `frame` (the window without a title bar: dragging, window buttons, dropped files) |
 | `editor/` | `doc` (text, line index, lex checkpoints), `edit`, `cursors`, `editorconfig` (rules, globs, found indentation, tidying on save), `find`, `symbols`, `complete`, `pictures` (the pictures and HTML tags in Markdown) |
 | `cli/` | `cli` (headless dispatcher), `hash` (2-char base32 FNV-1a hashlines, workspace walker), `outline` (`outline`, token-budgeted `map`), `read` (batch symbol/range hashline reader), `find` (lexer-aware SIMD search), `edit` (hash-anchored atomic single/batch patches) |
 | `lang/` | `highlight` (Lang, lex_line, Go and Markdown), `scanners` (other languages) |
@@ -87,6 +87,13 @@ Every file is `namespace hema`; folders are only for people. `*_tests.blood` sit
   each message. Widths come from letter widths, since `update` has no renderer to ask.
 - The sidebar is `side_wide` (`ui.sidebarWidth`), dragged by its edge and clamped by `side_fit`. Terminals are refitted
   and the setting is written once, on release.
+- What the sidebar shows is picked by the icons at the start of the status bar (`paint_views` in `view/status`), where
+  later views go too. The top bar over it has one button for the view: `+` for files, `…` for Git.
+- The sidebar's fields (`app/sidefield`: commit message, search, name of a file) are typed in where they stand, never in
+  the palette. `typing_in` says which one has the keyboard.
+- A question about a row stands on that row (`git_ask_at`) and goes away with it. Only questions without a row take the
+  status bar.
+- The renderer draws all text of a node above all its fills. A fill over a row does not hide its text: leave the row out.
 - The minimap marks matches with a plain scan of the lines it shows. Regex matches aren't marked: that would be too slow.
 - Interface text is the sans face and goes through `label`, `label_mid` or `label_end`, which centre it. `PaintText.pin_y`
   centres in the whole node, not in the text's box.
@@ -149,8 +156,8 @@ Every file is `namespace hema`; folders are only for people. `*_tests.blood` sit
   no redraw happens) and restored as dirty tabs on the next launch. A clean exit keeps only the untitled tabs in the
   snapshot: they are work in progress and part of the session (the user's wish), so quitting doesn't ask about them
   (`lost_on_quit`) unless `ui.restoreSession` is off or writing them failed. Closing an untitled tab still asks.
-- Sidebar Delete goes through the Recycle Bin (`SHFileOperationW`, undo allowed); Replace in Files shows hit/file
-  counts in `.ConfirmReplace` mode and only writes on the second Enter.
+- Sidebar Delete asks nothing: it goes through the Recycle Bin (`SHFileOperationW`) and the status bar offers Undo.
+  Replace in Files has its count on the button (`replace_can`), and passes over files left out of the results.
 - One GUI window per user session: `app/instance.blood` holds a `Local\hema-gui-<hash>` mutex and passes second-launch
   paths through `%LOCALAPPDATA%/hema/requests/*.req`, polled on the same 200 ms tick. The first launch opens every
   command-line target (`State.start_open`). CLI commands dispatch before the mutex. A launch without targets still writes an

@@ -74,6 +74,64 @@ fn recycle_path(path: str) -> bool needs { Win32 } {
     Win32.sh_file_operation(mut op) == 0i32
 }
 
+/// What an `$I…` file of the Recycle Bin says: when its entry went there and from where. Windows 10
+/// and later write version 2: version, size and time in 8 bytes each, the length of the path in 4
+/// and then the path in UTF-16 with its NUL.
+fn bin_record(b: Vec<u8>) -> Option<BinRecord> {
+    if b.len() < 30u64 || b[0u64] != 2u8 { return .None }
+    let at: u64 = 0
+    let k: u64 = 0
+    while k < 8u64 { at |= b[16u64 + k].to_u64() << (k * 8u64); k += 1u64 }
+    let n = b[24u64].to_u64() | (b[25u64].to_u64() << 8u64) | (b[26u64].to_u64() << 16u64) | (b[27u64].to_u64() << 24u64)
+    if n < 2u64 || n > 32768u64 || 28u64 + n * 2u64 > b.len() { return .None }
+    let units: Vec<u16> = []
+    k = 0u64
+    while k + 1u64 < n {
+        units.push(b[28u64 + k * 2u64].to_u16() | (b[29u64 + k * 2u64].to_u16() << 8u16))
+        k += 1u64
+    }
+    .Some(BinRecord { at, path: slashes(std.utf16.utf16_to_utf8_lossy(units[..])) })
+}
+
+struct BinRecord { at: u64, path: str }
+
+/// Bring what `recycle_path` last took from `path` back to it. False when it is not in the Recycle
+/// Bin of its drive, or something else stands there by now.
+fn unrecycle_path(path: str) -> bool needs { std.sys.Fs, Win32 } {
+    let whole = slashes(path)
+    if whole.len() < 3u64 || whole.byte(1u64) != ':' { return false }
+    let bin = "${copy_str(whole[0u64..2u64])}/$$Recycle.Bin"
+    let kept = ""
+    let info = ""
+    let newest: u64 = 0
+    for user in entries_of(bin) {
+        let dir = "${bin}/${user.name}"
+        // Other people's folders cannot be read and come back empty.
+        for e in entries_of(dir) {
+            if !e.name.starts_with("$$I") { continue }
+            let file = "${dir}/${e.name}"
+            try {
+                let rec = bin_record(std.sys.Fs.read(file)?) ?? continue
+                if rec.at < newest || !same_path_ci(rec.path, whole) { continue }
+                newest = rec.at
+                kept = "${dir}/$$R${copy_str(e.name[2u64..e.name.len()])}"
+                info = move file
+            } catch {
+                std.sys.IoError { .. } => {}
+            }
+        }
+    }
+    if kept.len() == 0u64 || !os_rename(kept, whole) { return false }
+    // Left behind, it would only list an entry that is no longer in the bin.
+    try { std.sys.Fs.remove(info)? } catch { std.sys.IoError { .. } => {} }
+    true
+}
+
+/// What is in `dir`, or nothing when it cannot be read.
+fn entries_of(dir: str) -> Vec<std.sys.DirEntry> needs { std.sys.Fs } {
+    try { std.sys.Fs.list(dir)? } catch { std.sys.IoError { .. } => { [] } }
+}
+
 /// Where the right button was just pressed, in window points. Blood's Windows shell passes
 /// only the left button on, so this one is read from Windows each time the loop wakes.
 fn right_press(mut s: State, window: u64) -> Option<[f32; 2]> needs { Win32 } {

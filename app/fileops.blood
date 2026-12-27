@@ -87,66 +87,51 @@ fn entry_exists(path: str) -> bool needs { std.sys.Fs } {
 
 fn create_file_op(mut s: State, dir: str, raw_name: str) needs { std.sys.Fs, std.sys.Clock, std.sys.Env } {
     let name = slashes(raw_name.trim())
-    if !valid_entry_name(name) || name.ends_with("/") {
-        s.note = copy_str("invalid file name")
-        return
-    }
+    if !valid_entry_name(name) || name.ends_with("/") { refuse_name(mut s, BAD_NAME); return }
     let rel = join_rel(dir, name)
-    if entry_exists(rel) {
-        s.note = "already exists: ${rel}"
-        return
-    }
+    if entry_exists(rel) { refuse_name(mut s, "${name} already exists here"); return }
     let parent = parent_of_rel(rel)
     try {
         if parent.len() > 0u64 { std.sys.Fs.make_dir_all(parent)? }
         std.sys.write_text(rel, "")?
+        s.typing = .Nothing
         let _ = refresh_tree(mut s)
         open_path(mut s, rel)
         record_recent_file(mut s, rel)
         s.note = "created ${rel}"
     } catch {
-        std.sys.IoError { .. } => { s.note = "could not create ${rel}" }
+        std.sys.IoError { .. } => { refuse_name(mut s, "Could not create it") }
     }
 }
 
 fn create_folder_op(mut s: State, dir: str, raw_name: str) needs { std.sys.Fs } {
     let name = slashes(raw_name.trim())
-    if !valid_entry_name(name) || name.ends_with("/") {
-        s.note = copy_str("invalid folder name")
-        return
-    }
+    if !valid_entry_name(name) || name.ends_with("/") { refuse_name(mut s, BAD_NAME); return }
     let rel = join_rel(dir, name)
-    if entry_exists(rel) {
-        s.note = "already exists: ${rel}"
-        return
-    }
+    if entry_exists(rel) { refuse_name(mut s, "${name} already exists here"); return }
     try {
         std.sys.Fs.make_dir_all(rel)?
+        s.typing = .Nothing
         let _ = refresh_tree(mut s)
         s.note = "created folder ${rel}"
     } catch {
-        std.sys.IoError { .. } => { s.note = "could not create folder ${rel}" }
+        std.sys.IoError { .. } => { refuse_name(mut s, "Could not create it") }
     }
 }
 
 fn rename_entry_op(mut s: State, old_rel: str, raw_name: str) needs { std.sys.Fs, Win32 } {
     let name = slashes(raw_name.trim())
     if !valid_entry_name(name) || name.contains("/") || name.contains("\\") {
-        s.note = copy_str("invalid name")
+        refuse_name(mut s, if valid_entry_name(name) { "A name cannot hold / or \\" } else { BAD_NAME })
         return
     }
     let dir = parent_of_rel(old_rel)
     let new_rel = join_rel(dir, name)
-    if new_rel == old_rel { return }
-    if !same_path_ci(old_rel, new_rel) && entry_exists(new_rel) {
-        s.note = "already exists: ${new_rel}"
-        return
-    }
+    if new_rel == old_rel { s.typing = .Nothing; return }
+    if !same_path_ci(old_rel, new_rel) && entry_exists(new_rel) { refuse_name(mut s, "${name} already exists here"); return }
     let is_dir = target_is_dir(s, old_rel)
-    if !os_rename(full_path(s.root, old_rel), full_path(s.root, new_rel)) {
-        s.note = "could not rename ${old_rel}"
-        return
-    }
+    if !os_rename(full_path(s.root, old_rel), full_path(s.root, new_rel)) { refuse_name(mut s, "Could not rename it"); return }
+    s.typing = .Nothing
     sync_renamed_tabs(mut s, old_rel, new_rel, is_dir)
     if !is_dir {
         let k: u64 = 0
@@ -161,15 +146,50 @@ fn rename_entry_op(mut s: State, old_rel: str, raw_name: str) needs { std.sys.Fs
 
 fn delete_entry_op(mut s: State, rel: str) needs { std.sys.Fs, Win32 } {
     if rel.len() == 0u64 { return }
-    let is_dir = target_is_dir(s, rel)
+    let is_dir = is_folder(rel)
     let whole = full_path(s.root, rel)
+    let inside: u64 = 0
+    if is_dir { count_files(rel, mut inside) }
     if !recycle_path(whole) {
-        s.note = "could not delete ${rel}"
+        s.note = "Could not delete ${base_name(rel)}"
         return
     }
     sync_deleted_tabs(mut s, rel, is_dir)
     let _ = refresh_tree(mut s)
-    s.note = "moved ${rel} to Recycle Bin"
+    s.binned = copy_str(rel)
+    s.binned_dir = is_dir
+    let with = if inside == 0u64 { "" } else if inside >= COUNT_FILES_MOST { " and ${COUNT_FILES_MOST}+ files" } else { " and ${count_of(inside, "file")}" }
+    s.note = "${base_name(rel)}${with} moved to the Recycle Bin"
+}
+
+/// Files in a deleted folder are counted up to here, so that a big one does not hold the window.
+const COUNT_FILES_MOST: u64 = 1000
+
+fn count_files(dir: str, mut n: u64) needs { std.sys.Fs } {
+    for e in entries_of(dir) {
+        if n >= COUNT_FILES_MOST { return }
+        if e.kind is std.sys.FileKind.Dir { count_files("${dir}/${e.name}", mut n) } else { n += 1u64 }
+    }
+}
+
+/// Undo the last delete.
+fn undo_delete(mut s: State) needs { std.sys.Fs, Win32 } {
+    let rel = copy_str(s.binned)
+    if rel.len() == 0u64 { return }
+    s.binned = copy_str("")
+    if !unrecycle_path(full_path(s.root, rel)) {
+        s.note = "Could not put ${base_name(rel)} back. It is in the Recycle Bin"
+        return
+    }
+    let prefix = "${rel}/"
+    let k: u64 = 0
+    while k < s.docs.len() {
+        let p = s.docs[k].path
+        if p == rel || (s.binned_dir && p.starts_with(prefix)) { s.docs[k].gone = false }
+        k += 1u64
+    }
+    let _ = refresh_tree(mut s)
+    s.note = copy_str("Put back")
 }
 
 fn open_input(mut s: State, kind: InputKind, target: str) {
@@ -194,7 +214,5 @@ fn input_lead(s: State) -> str {
         .GitStash => copy_str("Stash name  ")
         .GitStashU => copy_str("Stash (with new files)  ")
         .GitBranch => copy_str("New branch name  ")
-        .HuntInclude => copy_str("Include files  ")
-        .HuntExclude => copy_str("Exclude files  ")
     }
 }

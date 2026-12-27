@@ -351,68 +351,37 @@ fn save_as(mut s: State, chosen: str) needs { std.sys.Fs, std.sys.Env } {
     write_doc(mut s, i)
 }
 
-/// Search the indexed files; unsaved tabs are searched as they are on screen.
-fn search_files(mut s: State) needs { std.sys.Fs, std.sys.Clock } {
-    let timer = std.time.Timer.start()
-    if s.index.is_empty() { index_files(mut s) }
-    s.found.clear()
-    s.hits.clear()
-    s.hit = 0u64
-    let q = copy_str(if s.mode == .SearchReplaceWith { s.needle } else { s.query })
-    let opts = find_opts(s)
-    // Smart case, as in the find box: a capital in the query asks for the case to match.
-    if exact_case(q) { opts.exact = true }
-    let bytes: u64 = 0
-    let k: u64 = 0
-    while k < s.index.len() && s.found.len() < MAX_FOUND && bytes < SEARCH_BYTES {
-        let path = copy_str(s.index[k])
-        let open = false
-        let di: u64 = 0
-        while di < s.docs.len() {
-            if s.docs[di].path == path {
-                search_text_opts(path, s.docs[di].text, q, opts, mut s.found)
-                open = true
-                break
-            }
-            di += 1u64
-        }
-        if !open && !is_binary(path) && !is_image(path) {
-            try {
-                let text = std.sys.Fs.read_text(path)?
-                bytes += text.len()
-                search_text_opts(path, text, q, opts, mut s.found)
-            } catch {
-                // A file that can't be read or isn't text has no matches to report.
-                std.sys.IoError { .. } => {}
-                std.Malformed { .. } => {}
-            }
-        }
-        k += 1u64
+/// The files a replace goes through: those listed, or every one searched when the list stopped
+/// short. What was left out of the list stays as it is.
+fn replace_paths(mut s: State) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    if !s.hunt.capped {
+        for f in s.hunt.files { out.push(copy_str(s.hunt.found[f.from].path)) }
+        return out
     }
-    let j: u64 = 0
-    while j < s.found.len() { s.hits.push(j); j += 1u64 }
-    let ms = timer.elapsed_ns() / 1000000u64
-    let more = if bytes >= SEARCH_BYTES || s.found.len() >= MAX_FOUND { ", stopped at the limit" } else { "" }
-    s.note = "${s.found.len()} matches in ${ms} ms${more}"
+    for p in hunt_paths(mut s) {
+        let left = false
+        for l in s.hunt.left { if l == p { left = true; break } }
+        if !left { out.push(copy_str(p)) }
+    }
+    out
 }
 
-/// Replace all matches of `s.needle` with `s.query` across indexed files, obeying `.editorconfig`.
-fn replace_files(mut s: State) needs { std.sys.Fs, std.sys.Clock } {
-    let timer = std.time.Timer.start()
-    if s.index.is_empty() { index_files(mut s) }
-    let q = copy_str(s.needle)
-    let with = copy_str(s.query)
+/// Replace what the sidebar's search found, obeying `.editorconfig`.
+fn replace_files(mut s: State) needs { std.sys.Fs } {
+    let q = copy_str(s.hunt.q)
+    let with = copy_str(s.hunt.with)
     let opts = find_opts(s)
     if exact_case(q) { opts.exact = true }
-    s.mode = .Edit
     if q.len() == 0u64 { return }
+    let paths = replace_paths(mut s)
     let total_hits: u64 = 0
     let total_files: u64 = 0
     let failed: u64 = 0
     let bytes: u64 = 0
     let k: u64 = 0
-    while k < s.index.len() && bytes < SEARCH_BYTES {
-        let path = copy_str(s.index[k])
+    while k < paths.len() && bytes < SEARCH_BYTES {
+        let path = copy_str(paths[k])
         let open_idx = s.docs.len()
         let di: u64 = 0
         while di < s.docs.len() {
@@ -453,9 +422,10 @@ fn replace_files(mut s: State) needs { std.sys.Fs, std.sys.Clock } {
         }
         k += 1u64
     }
-    let ms = timer.elapsed_ns() / 1000000u64
-    let bad = if failed > 0u64 { ", ${failed} failed" } else { "" }
-    s.note = "replaced ${total_hits} in ${total_files} files${bad} (${ms} ms)"
+    // The list is of what was there before.
+    s.hunt.edits += 1u64
+    s.note = if failed > 0u64 { "Replaced ${total_hits} in ${count_of(total_files, "file")}. ${count_of(failed, "file")} could not be changed" }
+        else { "Replaced ${total_hits} in ${count_of(total_files, "file")}" }
 }
 
 /// Everything the first frame shows: settings, last time's folder and tabs, and the files or
@@ -601,16 +571,25 @@ fn perform(mut s: State, mut cmds: ui.Cmds<Msg>, host: u64) needs { std.sys.Fs, 
         .FileOp => {
             let kind = s.input_kind
             let tgt = copy_str(s.input_target)
-            let val = copy_str(s.query)
+            let val = copy_str(if s.typing == .Name { s.name_text } else { s.query })
             match kind {
                 .NewFile => create_file_op(mut s, tgt, val)
                 .NewFolder => create_folder_op(mut s, tgt, val)
                 .Rename => rename_entry_op(mut s, tgt, val)
                 .Delete => delete_entry_op(mut s, tgt)
-                .HuntInclude => { s.hunt.include = copy_str(val.trim()); rerun_hunt(mut s) }
-                .HuntExclude => { s.hunt.exclude = copy_str(val.trim()); rerun_hunt(mut s) }
                 _ => submit_git_input(mut s, kind, val)
             }
+        }
+        .PutBack => undo_delete(mut s)
+        .NameRow => {
+            // A new entry is typed inside its folder, so that has to be open.
+            if s.input_kind != .Rename && s.input_target.len() > 0u64 {
+                let row = tree_row(s, s.input_target)
+                if row != NONE && !s.tree[row].open { toggle_folder(mut s, row) }
+            }
+            seat_name(mut s)
+            show_name(mut s)
+            focus_editor(mut cmds)
         }
         .LoadHex => load_hex_bytes(mut s)
         .OpenPick => {
@@ -636,11 +615,10 @@ fn perform(mut s: State, mut cmds: ui.Cmds<Msg>, host: u64) needs { std.sys.Fs, 
             s.goto_col = 0u64
             revert_lines(mut s)
         }
-        // Replacing reads them all before it asks, so it cannot leave that to the worker.
-        .Search => if s.mode == .SearchReplaceWith { search_files(mut s) } else { start_hunt(mut s) }
+        .Search => start_hunt(mut s)
         .ReplaceFiles => replace_files(mut s)
         .GotoDef => goto_definition(mut s)
-        .OpenFolder => { let row = s.folder_next; toggle_folder(mut s, row) }
+        .OpenFolder => { let row = s.folder_next; toggle_folder(mut s, row); seat_name(mut s) }
         .Save => {
             save(mut s)
             // An untitled file has nowhere to go yet.
@@ -667,7 +645,7 @@ fn perform(mut s: State, mut cmds: ui.Cmds<Msg>, host: u64) needs { std.sys.Fs, 
         .CompareDisk => compare_disk(mut s)
         .ServerLog => lsp_show_log(mut s, s.target_server)
         .FinishMerge => finish_merge(mut s)
-        .ShowMore => { let row = s.folder_next; show_more(mut s, row) }
+        .ShowMore => { let row = s.folder_next; show_more(mut s, row); seat_name(mut s) }
         .GitDetail => { let text = copy_str(s.git_detail); show_text_tab(mut s, "Git output", text) }
         .ClipWrite => {
             if s.vim.clip.len() > 0u64 {
@@ -705,7 +683,7 @@ fn perform(mut s: State, mut cmds: ui.Cmds<Msg>, host: u64) needs { std.sys.Fs, 
         .CopyField => { let _ = ui.engine.host_clipboard_write(host, s.clip_out) }
         .Paste => {
             if ui.engine.host_clipboard_read(host) is .Some(t) {
-                if typing_commit(s) { type_commit(mut s, t) }
+                if typing_in(s) != .Nothing { type_side(mut s, t) }
                 else if s.mode == .Edit {
                     let k = term_at(s, i)
                     if k != NONE { s.terms[k].sel = .None; s.terms[k].ops.push(.Paste(copy_str(t))) }
@@ -723,6 +701,7 @@ fn perform(mut s: State, mut cmds: ui.Cmds<Msg>, host: u64) needs { std.sys.Fs, 
     }
     // Continue any active Vim macro slice (stops immediately if another request was queued).
     if s.vim.macro_running && s.request == .Nothing { vim_macro_step(mut s) }
+    follow_git(mut s)
     load_pics(mut s)
     flush_images(mut s, host)
     flush_mark(mut s, host)

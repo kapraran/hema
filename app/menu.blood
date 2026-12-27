@@ -24,6 +24,11 @@ const SIDE_DELETE: u64 = 1005
 const SIDE_COPY_REL: u64 = 1006
 const SIDE_OPEN_COPY: u64 = 1007
 const SIDE_OPEN_PREVIEW: u64 = 1008
+/// Entries that only the menu of the Changes tab has.
+const GIT_COMMIT_PUSH: u64 = 1200
+const GIT_AMEND: u64 = 1201
+const GIT_UNDO: u64 = 1202
+const GIT_STASH_ALL: u64 = 1203
 const NONE: u64 = 18446744073709551615
 
 /// Which menu is open.
@@ -33,8 +38,9 @@ const NONE: u64 = 18446744073709551615
     Text
     /// The same over a file git can know about.
     TextGit
-    /// A file of the Changes tab.
+    /// A file of the Changes tab, and all of it, behind the button over the tab.
     Change
+    Git
     Term
     TabTitle
     SideFile
@@ -111,6 +117,7 @@ fn menu_items(m: Menu) -> Vec<u64> {
         .Text => [10u64, 11u64, 12u64, SEP, 51u64, 78u64, 23u64, SEP, 33u64, 32u64]
         .TextGit => [10u64, 11u64, 12u64, SEP, 51u64, 78u64, 23u64, SEP, 102u64, 104u64, 105u64, SEP, 33u64, 32u64]
         .Change => [85u64, SIDE_OPEN, SEP, 86u64, 104u64, SEP, 88u64, SEP, 33u64, 32u64]
+        .Git => [GIT_COMMIT_PUSH, GIT_AMEND, GIT_UNDO, SEP, 96u64, 95u64, 97u64, SEP, 89u64, GIT_STASH_ALL, SEP, 98u64, 99u64, 100u64]
         .Term => [11u64, 12u64, SEP, 71u64, 3u64]
         .TabTitle => [3u64, 34u64, 35u64, SEP, 73u64, 75u64, SEP, 65u64, 66u64, 67u64, SEP, 33u64, SIDE_COPY_REL, 32u64, 31u64]
         .SideFile => [SIDE_OPEN, SIDE_OPEN_COPY, SEP, 85u64, 86u64, 104u64, 88u64, SEP, SIDE_NEW_FILE, SIDE_NEW_FOLDER, SIDE_RENAME, SIDE_DELETE, SEP, 33u64, SIDE_COPY_REL, 32u64]
@@ -217,6 +224,11 @@ fn menu_text(id: u64) -> [str; 2] {
         85u64 => ["Show Changes in File", ""]
         86u64 => ["Stage", ""]
         88u64 => ["Discard Changes…", ""]
+        89u64 => ["Stage All", ""]
+        GIT_COMMIT_PUSH => ["Commit and Push", ""]
+        GIT_AMEND => ["Amend Last Commit…", ""]
+        GIT_UNDO => ["Undo Last Commit", ""]
+        GIT_STASH_ALL => ["Stash All Changes", ""]
         90u64 => ["Commit…", ""]
         92u64 => ["Stash Changes…", ""]
         94u64 => ["Stashes…", ""]
@@ -324,6 +336,9 @@ fn menu_can(s: State, id: u64) -> bool {
         57u64 => !s.panes.is_empty()
         61u64 => !s.recent_folders.is_empty()
         79u64 | 80u64 => !s.docs[c].lsp_diags.is_empty()
+        GIT_COMMIT_PUSH | GIT_STASH_ALL => s.git.count > 0u64 && s.git_busy.len() == 0u64
+        89u64 => !s.git.loose.is_empty()
+        GIT_AMEND | GIT_UNDO => s.git.tip != 0u64 && s.git_busy.len() == 0u64
         90u64 | 92u64 | 94u64 | 95u64 | 96u64 | 97u64 | 98u64 | 99u64 | 100u64 => s.branch.len() > 0u64
         _ => true
     }
@@ -339,6 +354,8 @@ fn entry_text(s: State, id: u64) -> [str; 2] {
     let text = menu_text(id)
     // The file under the menu says which way staging goes.
     if id == GIT_FIRST + 1u64 { text[0u64] = if is_loose(s, s.target) { "Stage" } else { "Unstage" } }
+    if s.menu == .Git && id == 95u64 && s.git.ahead > 0u64 { text[1u64] = "${s.git.ahead}" }
+    if s.menu == .Git && id == 96u64 && s.git.behind > 0u64 { text[1u64] = "${s.git.behind}" }
     if s.menu is .Server(sv) && id == SRV_PRESS && sv < s.lsp_servers.len() {
         text[0u64] = match s.lsp_servers[sv].status { .Ready => "Restart", .Starting => "Stop", _ => "Try Again" }
     }
@@ -427,10 +444,19 @@ fn pick_entry(mut s: State, k: u64) {
     else if id == SIDE_OPEN_COPY { s.open_next = copy_str(s.target); s.open_copy = true; s.request = .OpenPick }
     else if id == SIDE_OPEN_PREVIEW { s.open_next = copy_str(s.target); s.open_copy = true; s.open_md_preview = true; s.request = .OpenPick }
     else if id == SIDE_OPEN_FOLDER { s.open_next = copy_str(s.target); s.request = .SwitchFolder }
-    else if id == SIDE_NEW_FILE { open_input(mut s, .NewFile, target_dir(s, s.target)) }
-    else if id == SIDE_NEW_FOLDER { open_input(mut s, .NewFolder, target_dir(s, s.target)) }
-    else if id == SIDE_RENAME { open_input(mut s, .Rename, copy_str(s.target)) }
-    else if id == SIDE_DELETE { open_input(mut s, .Delete, copy_str(s.target)) }
+    else if id == SIDE_NEW_FILE { open_name(mut s, .NewFile, target_dir(s, s.target)) }
+    else if id == SIDE_NEW_FOLDER { open_name(mut s, .NewFolder, target_dir(s, s.target)) }
+    else if id == SIDE_RENAME { open_name(mut s, .Rename, copy_str(s.target)) }
+    else if id == SIDE_DELETE { delete_entry(mut s, copy_str(s.target)) }
+    else if id == GIT_COMMIT_PUSH {
+        let t = copy_str(s.commit_text.trim())
+        if t.len() == 0u64 { open_commit(mut s) }
+        commit_now(mut s, t)
+        s.push_after = t.len() > 0u64 && s.git_busy.len() > 0u64
+    }
+    else if id == GIT_AMEND { git_do(mut s, .Amend) }
+    else if id == GIT_UNDO { queue_action(mut s, "undo_commit", "", "", "Undoing…") }
+    else if id == GIT_STASH_ALL { stash_all(mut s) }
     else if id == SIDE_COPY_REL { s.request = .CopyRelPath }
     else if id >= FOLDER_FIRST && id < SEP {
         let f = id - FOLDER_FIRST

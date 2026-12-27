@@ -36,17 +36,21 @@ test "the changes tab lists what is staged and what is not, and a click acts on 
     let s = repo_with("one\n", "one\n")
     s.git = some_status()
     lay_changes(mut s)
-    assert s.git_rows.len() == 7u64 && s.git_rows[0u64] == .Head(0u64) && s.git_rows[4u64] == .Head(1u64)
+    assert s.git_rows[0u64] == .Head(SEC_STAGED) && s.git_rows[4u64] == .Head(SEC_LOOSE) && s.git_rows[7u64] == .Head(SEC_STASHES)
     assert commit_label(s) == "Commit 3 staged"
-    assert branch_state(s) == "4 changed, 2 to push, 1 to pull"
-    s.side_changes = true
+    assert branch_state(s) == "2 to push, 1 to pull"
+    s.side_on = .Changes
     let m = side_map(s)
     assert m.view == .Changes
-    let y = change_head(s) + SIDE_ROW * 5.5
+    let y = change_head(s) + git_row_y(s.git_lay, 5u64) + 6.0
     assert side_zone(m, 40.0, y) == .Change(5u64)
     assert side_zone(m, m.wide - 20.0, y) == .ChangeAct(5u64)
     assert side_zone(m, 40.0, COMMIT_Y + 4.0) == .Commit(GIT_BOX)
-    assert side_zone(m, 40.0, change_head(s) + SIDE_ROW * 9.5) == .Nowhere
+    // There is something to pull beside the commit.
+    assert side_zone(m, 40.0, m.head - 14.0) == .Commit(GIT_GO) && side_zone(m, m.wide - 14.0, m.head - 14.0) == .Commit(GIT_SYNC)
+    assert side_zone(m, 40.0, change_head(s) + s.git_lay.end + 4.0) == .Nowhere
+    // Every row is found where it stands.
+    for k in 0..s.git_rows.len() { assert git_row_at(s.git_lay, git_row_y(s.git_lay, k) + 2.0) == k }
     // Staging what is not staged yet.
     update(mut s, .ChangeActPick(5u64))
     assert s.git_jobs.len() == 1u64 && s.git_jobs[0u64].arg1 == "stage" && s.git_jobs[0u64].path == "two.go"
@@ -55,12 +59,70 @@ test "the changes tab lists what is staged and what is not, and a click acts on 
     assert s.menu == .Change && s.target == "two.go"
 }
 
+test "a section folds, and what a row asks is answered on the row" {
+    let s = repo_with("one\n", "one\n")
+    s.git = some_status()
+    s.side_on = .Changes
+    lay_changes(mut s)
+    let n = s.git_rows.len()
+    update(mut s, .ChangePick(0u64))
+    assert s.git_rows.len() == n - 3u64 && s.git_rows[1u64] == .Head(SEC_LOOSE)
+    update(mut s, .ChangePick(0u64))
+    assert s.git_rows.len() == n
+    update(mut s, .ChangeDiscardPick(5u64))
+    assert s.git_ask == .Discard && s.git_ask_at == 5u64 && s.git_jobs.is_empty()
+    let m = side_map(s)
+    let y = m.head + git_row_y(s.git_lay, 5u64) + 6.0
+    assert side_zone(m, m.wide - CHANGE_BTN_PAD - 4.0, y) == .ChangeAct(5u64)
+    assert side_zone(m, m.wide - CHANGE_BTN_PAD - ASK_NO_W - 10.0, y) == .ChangeDiscard(5u64)
+    // Keep.
+    update(mut s, .ChangeActPick(5u64))
+    assert s.git_ask == .Nothing && s.git_jobs.is_empty()
+    update(mut s, .ChangeDiscardPick(5u64))
+    update(mut s, .ChangeDiscardPick(5u64))
+    assert s.git_ask == .Nothing && s.git_jobs.len() == 1u64 && s.git_jobs[0u64].arg1 == "discard"
+    // Another view takes the question away and does not hand it to the bar.
+    update(mut s, .ChangeDiscardPick(5u64))
+    update(mut s, .SideTab(0u64))
+    assert !bar_asks(s)
+    follow_git(mut s)
+    assert s.git_ask == .Nothing
+}
+
+test "a history tab gives the sidebar back" {
+    let s = repo_with("one\n", "one\n")
+    open_past(mut s, "a.go", [CommitInfo { sha: "1", summary: "one", author_time: 1i64 }])
+    assert side_view(s) == .Past
+    update(mut s, .SideTab(0u64))
+    assert s.side && side_view(s) == .Files
+}
+
+test "ages are short beside a name" {
+    assert short_words("3 days ago") == "3d" && short_words("21 seconds ago") == "now" && short_words("2 months ago") == "2mo"
+    assert short_words("5 minutes ago") == "5m" && short_words("1 year, 2 months ago") == "1y" && short_words("") == ""
+    assert short_age(0i64, 7200i64) == "2h" && short_age(0i64, 30i64) == "now" && short_age(0i64, 86400i64 * 60i64) == "2mo"
+}
+
+test "the big button follows the work" {
+    let s = repo_with("one\n", "one\n")
+    s.git = some_status()
+    s.git.staged.clear()
+    assert commit_label(s) == "Commit 4 files" && small_sync(s)
+    s.git.count = 0u64
+    s.git.loose.clear()
+    assert commit_label(s) == "Pull 1 commit" && !small_sync(s) && commit_can(s)
+    s.git.behind = 0u64
+    assert commit_label(s) == "Push 2 commits"
+    s.git.ahead = 0u64
+    assert commit_label(s) == "Nothing to commit" && !commit_can(s)
+}
+
 test "typing goes to the commit message until it is left" {
     let s = repo_with("one\n", "one\n")
     s.git = some_status()
     lay_changes(mut s)
     update(mut s, .Run(90u64))
-    assert s.side_changes && typing_commit(s)
+    assert side_view(s) == .Changes && typing_in(s) == .Commit
     for t in ["fix", ": a", "b"] { update(mut s, .Typed(copy_str(t))) }
     update(mut s, .Key(ui.KeyIn.Space, ui.Mods {}))
     update(mut s, .Typed("x\ny"))

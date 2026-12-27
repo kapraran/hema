@@ -27,8 +27,9 @@ test "the free parts follow the tabs, and never cover one" {
     let b = free_spans(s)
     assert free_at(b, end - 5.0) == NONE && free_at(b, end + 2.0) == 1u64
     assert free_at(b, s.w - 3.0 * WIN_BTN - 1.0) == 1u64
-    // The folder's button and the one that hides the sidebar are not free; what is between them is.
-    assert free_at(b, NAME_X + 5.0) == NONE && free_at(b, toggle_x(s) + 5.0) == NONE && free_at(b, toggle_x(s) - 5.0) == 0u64
+    // The folder's button and the two over the sidebar are not free; what is between them is.
+    assert free_at(b, NAME_X + 5.0) == NONE && free_at(b, toggle_x(s) + 5.0) == NONE && free_at(b, toggle_x(s) - 5.0) == NONE
+    assert act_x(s) < toggle_x(s) && free_at(b, act_x(s) - 2.0) == 0u64
     // Tabs that fill the bar still leave some to drag by.
     for k in 0..30u64 { show_doc(mut s, "file number ${k}.js", "x") }
     update(mut s, .Release)

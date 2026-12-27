@@ -1,11 +1,29 @@
 namespace hema
 
 // Find in files. A worker reads and searches; its matches arrive in batches and stay in the
-// sidebar until the files or changes are shown again, so typing never waits and the list is not
-// lost on the first result opened.
+// sidebar until the search changes, so typing never waits and the list is not lost on the first
+// result opened. The fields are typed in like any other (`app/sidefield`).
 
-/// The query box, include/exclude filters, and the count over the matches.
-const HUNT_HEAD: f32 = 122.0
+/// The fields over the matches: the search, what replaces it and which files, then a line with the
+/// count and the two buttons that open the last two.
+const HUNT_Y: f32 = 8.0
+const HUNT_BOX_H: f32 = 28.0
+const HUNT_STEP: f32 = 34.0
+const HUNT_LINE: f32 = 26.0
+/// The buttons inside the search field and on the line under it, and the one that replaces.
+const HUNT_BTN_W: f32 = 24.0
+const HUNT_ALL_W: f32 = 92.0
+
+const HUNT_CASE: u64 = 0
+const HUNT_WORD: u64 = 1
+const HUNT_REGEX: u64 = 2
+const HUNT_ONLY: u64 = 3
+const HUNT_WITH: u64 = 4
+const HUNT_ALL: u64 = 5
+
+/// How long typing rests before a search starts.
+const HUNT_REST_NS: u64 = 150000000
+
 /// Files searched between two batches.
 const HUNT_BATCH: u64 = 48
 
@@ -29,21 +47,43 @@ pub struct HuntBox {
     busy: bool = false
 }
 
-/// A row of the list: the name over the first match of a file, or a match.
+/// A row of the list: a file (its place in `Hunt.files`), or a match.
 @derive(Copy, Eq) pub enum HuntRow { File(u64), Hit(u64) }
 
+/// A file with matches: the lines `[from, to)` of `Hunt.found`, how many matches they hold, and
+/// whether they are folded away.
+@derive(Copy) pub struct HuntFile {
+    from: u64 = 0
+    to: u64 = 0
+    n: u64 = 0
+    shut: bool = false
+}
+
 pub struct Hunt {
+    /// What the fields hold: the search, which files, and what replaces it.
     q: str = ""
-    include: str = ""
-    exclude: str = ""
+    only: str = ""
+    with: str = ""
+    only_on: bool = false
+    with_on: bool = false
+    /// Counts changes to the search, and how many of them the results stand for.
+    edits: u64 = 0
+    ran: u64 = 0
+    /// How the results were searched for.
+    opts: SearchOpts = SearchOpts {}
     found: Vec<Found> = []
     rows: Vec<HuntRow> = []
-    files: u64 = 0
+    files: Vec<HuntFile> = []
+    /// Matches in all of them.
+    total: u64 = 0
+    /// Files taken off the list, which a replace leaves alone too.
+    left: Vec<str> = []
     /// The match last opened.
     at: u64 = NONE
     top: f32 = 0.0
-    shown: bool = false
     running: bool = false
+    /// What is listed is from the search before.
+    fresh: bool = false
     capped: bool = false
     gen: u64 = 0
     /// Waiting for the worker to take it.
@@ -107,43 +147,62 @@ fn hunt_allowed(rel: str, inc: Vec<str>, exc: Vec<str>) -> bool {
     true
 }
 
-/// Search for what is in the box, in every file of the folder matching include/exclude filters.
-fn start_hunt(mut s: State) needs { std.sys.Fs } {
-    let q = copy_str(s.query)
-    if q.len() == 0u64 { return }
-    let inc_s = copy_str(s.hunt.include)
-    let exc_s = copy_str(s.hunt.exclude)
+/// The files a search looks in: those of the folder that the filter lets through. A name with `!`
+/// in front leaves files out.
+fn hunt_paths(mut s: State) -> Vec<str> needs { std.sys.Fs } {
     if s.index.is_empty() { index_files(mut s) }
-    let inc = parse_hunt_filters(inc_s)
-    let exc = parse_hunt_filters(exc_s)
-    let opts = find_opts(s)
-    // Smart case, as in the find box: a capital in the query asks for the case to match.
-    if exact_case(q) { opts.exact = true }
-    let job = HuntJob { gen: s.hunt.gen + 1u64, q: copy_str(q), opts }
-    let filtering = !inc.is_empty() || !exc.is_empty()
+    let inc: Vec<str> = []
+    let exc: Vec<str> = []
+    if s.hunt.only_on {
+        for p in parse_hunt_filters(s.hunt.only) {
+            if p.byte(0u64) != '!' { inc.push(copy_str(p)) } else if p.len() > 1u64 { exc.push(copy_str(p[1u64..p.len()])) }
+        }
+    }
+    let out: Vec<str> = []
     for p in s.index {
-        if filtering && !hunt_allowed(hunt_rel_path(s.root, p), inc, exc) { continue }
-        job.paths.push(copy_str(p))
+        if (!inc.is_empty() || !exc.is_empty()) && !hunt_allowed(hunt_rel_path(s.root, p), inc, exc) { continue }
+        out.push(copy_str(p))
     }
-    for d in s.docs {
-        if d.path.len() > 0u64 && unsaved(d) { job.open.push(copy_str(d.path)); job.texts.push(copy_str(d.text)) }
-    }
-    close_palette(mut s)
-    let gen = job.gen
-    s.hunt = Hunt { q: move q, include: move inc_s, exclude: move exc_s, gen, shown: true, running: true }
-    s.hunt.job.push(move job)
-    s.note = copy_str("")
-    if !s.side { toggle_sidebar(mut s) }
+    out
 }
 
-/// Re-run the current search with updated include/exclude filters.
-fn rerun_hunt(mut s: State) needs { std.sys.Fs } {
-    if s.hunt.q.len() == 0u64 { s.hunt.shown = true; return }
-    let saved = copy_str(s.query)
-    s.query = copy_str(s.hunt.q)
-    start_hunt(mut s)
-    s.query = move saved
+/// Search for what is in the field. What was found last stays until the first matches are in.
+fn start_hunt(mut s: State) needs { std.sys.Fs } {
+    s.hunt.ran = s.hunt.edits
+    s.hunt.gen += 1u64
+    let opts = find_opts(s)
+    // Smart case, as in the find box: a capital in the query asks for the case to match.
+    if exact_case(s.hunt.q) { opts.exact = true }
+    s.hunt.opts = opts
+    // An empty search still goes to the worker: it stops the one before.
+    let job = HuntJob { gen: s.hunt.gen, q: copy_str(s.hunt.q), opts }
+    if s.hunt.q.len() > 0u64 {
+        job.paths = hunt_paths(mut s)
+        for d in s.docs {
+            if d.path.len() > 0u64 && unsaved(d) { job.open.push(copy_str(d.path)); job.texts.push(copy_str(d.text)) }
+        }
+        s.hunt.running = true
+        s.hunt.fresh = true
+    } else { clear_found(mut s) }
+    s.hunt.job.clear()
+    s.hunt.job.push(move job)
 }
+
+fn clear_found(mut s: State) {
+    s.hunt.found.clear()
+    s.hunt.files.clear()
+    s.hunt.rows.clear()
+    s.hunt.left.clear()
+    s.hunt.at = NONE
+    s.hunt.top = 0.0
+    s.hunt.total = 0u64
+    s.hunt.capped = false
+    s.hunt.running = false
+    s.hunt.fresh = false
+}
+
+/// Whether the results are not those of what the fields say now.
+fn hunt_dirty(s: State) -> bool { s.hunt.edits != s.hunt.ran }
 
 /// Hand a new search to the worker. True when `hunt_thread` must be spawned.
 fn give_hunt(mut b: HuntBox, mut jobs: Vec<HuntJob>) -> bool {
@@ -239,26 +298,153 @@ fn hunt_file(job: HuntJob, path: str, mut out: Vec<Found>) -> u64 needs { std.sy
 
 /// Lay a batch under what is there.
 fn add_found(mut s: State, mut got: Vec<Found>) {
+    if s.hunt.fresh { clear_found(mut s) }
     let from = s.hunt.found.len()
     pour(mut got, mut s.hunt.found)
     for i in from..s.hunt.found.len() {
         if i == 0u64 || s.hunt.found[i].path != s.hunt.found[i - 1u64].path {
-            s.hunt.rows.push(.File(i))
-            s.hunt.files += 1u64
+            s.hunt.rows.push(.File(s.hunt.files.len()))
+            s.hunt.files.push(HuntFile { from: i, to: i })
         }
+        let f = s.hunt.files.len() - 1u64
+        let n = s.hunt.found[i].n
+        s.hunt.files[f].to = i + 1u64
+        s.hunt.files[f].n += n
+        s.hunt.total += n
         s.hunt.rows.push(.Hit(i))
     }
 }
 
-/// The line over the matches.
-fn hunt_status(s: State) -> str {
-    let n = s.hunt.found.len()
-    if s.hunt.running { "Searching… ${n} so far" }
-    else if n == 0u64 { copy_str("Nothing found") }
-    else if s.hunt.capped { "First ${n}, narrow the search" }
-    else if s.hunt.files == 1u64 { "${n} in 1 file" }
-    else { "${n} in ${s.hunt.files} files" }
+/// Build the rows again, after a file was folded or left out.
+fn lay_hunt(mut s: State) {
+    s.hunt.rows.clear()
+    for f in 0..s.hunt.files.len() {
+        s.hunt.rows.push(.File(f))
+        let file = s.hunt.files[f]
+        if file.shut { continue }
+        for i in file.from..file.to { s.hunt.rows.push(.Hit(i)) }
+    }
+    s.hunt.top = std.f32.min(s.hunt.top, std.f32.max(s.hunt.rows.len().to_f32() * SIDE_ROW + hunt_head(s.hunt.only_on, s.hunt.with_on) + SIDE_HEAD - body_h(s), 0.0))
 }
+
+/// The line over the matches. Empty while there is nothing to search for.
+fn hunt_status(s: State) -> str {
+    if s.hunt.q.len() == 0u64 { return copy_str("") }
+    let n = s.hunt.total
+    if s.hunt.running && (n == 0u64 || s.hunt.fresh) { copy_str("Searching…") }
+    else if n == 0u64 {
+        // Nothing has been asked for yet.
+        if hunt_dirty(s) { copy_str("") } else if s.hunt.only_on && s.hunt.only.trim().len() > 0u64 { copy_str("No matches in these files") } else { copy_str("No matches") }
+    }
+    else if s.hunt.capped { "First ${count_of(n, "match")}" }
+    else { "${n} ${if n == 1u64 { "match" } else { "matches" }} in ${count_of(s.hunt.files.len(), "file")}" }
+}
+
+// ---- the fields -------------------------------------------------------------
+
+/// Room above the results with these fields open.
+fn hunt_head(only: bool, with: bool) -> f32 { hunt_line_y(only, with) + HUNT_LINE + 4.0 }
+
+/// Where the field that replaces, the one for the files and the line with the count start.
+fn hunt_only_y(with: bool) -> f32 { HUNT_Y + HUNT_STEP + if with { HUNT_STEP } else { 0.0 } }
+fn hunt_line_y(only: bool, with: bool) -> f32 { hunt_only_y(with) + if only { HUNT_STEP } else { 0.0 } }
+
+/// Which field of the sidebar `.HuntField(k)` is.
+fn hunt_field(k: u64) -> SideField { if k == 0u64 { .Search } else if k == 1u64 { .With } else { .Only } }
+
+fn hunt_zone(m: SideMap, x: f32, y: f32) -> Zone {
+    let end = m.wide - 8.0
+    if x < 8.0 || x >= end { return .Nowhere }
+    if y >= HUNT_Y && y < HUNT_Y + HUNT_BOX_H {
+        let from = end - 4.0 - HUNT_BTN_W * 3.0
+        return if x >= from && x < end - 4.0 { .HuntBtn(((x - from) / HUNT_BTN_W).to_u64()) } else { .HuntField(0u64) }
+    }
+    let with_y = HUNT_Y + HUNT_STEP
+    if m.with && y >= with_y && y < with_y + HUNT_BOX_H {
+        return if x >= end - HUNT_ALL_W { .HuntBtn(HUNT_ALL) } else if x < end - HUNT_ALL_W - 6.0 { .HuntField(1u64) } else { .Nowhere }
+    }
+    let only_y = hunt_only_y(m.with)
+    if m.only && y >= only_y && y < only_y + HUNT_BOX_H { return .HuntField(2u64) }
+    let line_y = hunt_line_y(m.only, m.with)
+    if y < line_y || y >= line_y + HUNT_LINE || x < end - HUNT_BTN_W * 2.0 { return .Nowhere }
+    if x < end - HUNT_BTN_W { .HuntBtn(HUNT_ONLY) } else { .HuntBtn(HUNT_WITH) }
+}
+
+fn hunt_btn_on(s: State, k: u64) -> bool {
+    match k {
+        HUNT_CASE => s.find_case
+        HUNT_WORD => s.find_word
+        HUNT_REGEX => s.find_regex
+        HUNT_ONLY => s.hunt.only_on
+        HUNT_WITH => s.hunt.with_on
+        _ => false
+    }
+}
+
+fn press_hunt_btn(mut s: State, k: u64) {
+    match k {
+        HUNT_CASE => s.find_case = !s.find_case
+        HUNT_WORD => s.find_word = !s.find_word
+        HUNT_REGEX => s.find_regex = !s.find_regex
+        HUNT_ONLY => {
+            s.hunt.only_on = !s.hunt.only_on
+            focus_side(mut s, if s.hunt.only_on { .Only } else { .Search }, false)
+            // Without a filter it changes nothing.
+            if s.hunt.only.trim().len() == 0u64 { return }
+        }
+        HUNT_WITH => {
+            s.hunt.with_on = !s.hunt.with_on
+            focus_side(mut s, if s.hunt.with_on { .With } else { .Search }, false)
+            return
+        }
+        _ => { press_replace(mut s); return }
+    }
+    if s.typing == .Nothing { focus_side(mut s, .Search, false) }
+    s.hunt.edits += 1u64
+}
+
+/// Tab goes round the fields that are open.
+fn next_hunt_field(mut s: State, f: SideField, back: bool) {
+    let order: [SideField; 3] = [.Search, .With, .Only]
+    let there = [true, s.hunt.with_on, s.hunt.only_on]
+    let k: u64 = if f == .Search { 0u64 } else if f == .With { 1u64 } else { 2u64 }
+    for _ in 0..3u64 {
+        k = (k + if back { 2u64 } else { 1u64 }) % 3u64
+        if there[k] { focus_side(mut s, order[k], true); return }
+    }
+}
+
+/// Bring up the search, with the field that replaces when `with` (`Ctrl+Shift+F`, `Ctrl+Shift+H`).
+fn open_search(mut s: State, with: bool) {
+    let i = s.cur
+    let a = sel_from(s.docs[i])
+    let b = sel_to(s.docs[i])
+    let picked = if s.docs[i].term == 0u64 && a < b && b - a <= SEED_MAX && !s.docs[i].text[a..b].contains("\n") { copy_str(s.docs[i].text[a..b]) } else { copy_str("") }
+    close_palette(mut s)
+    show_side(mut s, .Found)
+    if with { s.hunt.with_on = true }
+    if picked.len() > 0u64 && picked != s.hunt.q { search_for(mut s, picked) } else { focus_side(mut s, .Search, true) }
+}
+
+/// Search every file for `q`.
+fn search_for(mut s: State, q: str) {
+    show_side(mut s, .Found)
+    s.hunt.q = copy_str(q)
+    s.hunt.edits += 1u64
+    focus_side(mut s, .Search, true)
+}
+
+/// Whether what is listed can be replaced: it is what the fields say, and all of it is there.
+fn replace_can(s: State) -> bool { s.hunt.total > 0u64 && !s.hunt.running && !hunt_dirty(s) }
+
+fn press_replace(mut s: State) { if replace_can(s) { s.request = .ReplaceFiles } }
+
+/// What the button that replaces says. Past the limit there is no telling how many there are.
+fn replace_label(s: State) -> str {
+    if s.hunt.total == 0u64 { copy_str("Replace") } else if s.hunt.capped { copy_str("Replace all") } else { "Replace ${s.hunt.total}" }
+}
+
+// ---- the results ------------------------------------------------------------
 
 /// Open match `i` and keep the list.
 fn open_hunt(mut s: State, i: u64) {
@@ -270,21 +456,57 @@ fn open_hunt(mut s: State, i: u64) {
     s.goto_col = 0u64
     s.open_preview = true
     s.request = .OpenPick
-    // Keep its row in view.
+    // Keep its row in view, unfolding its file.
+    for f in 0..s.hunt.files.len() {
+        if s.hunt.files[f].shut && i >= s.hunt.files[f].from && i < s.hunt.files[f].to { s.hunt.files[f].shut = false; lay_hunt(mut s) }
+    }
     let k: u64 = 0
     while k < s.hunt.rows.len() && s.hunt.rows[k] != .Hit(i) { k += 1u64 }
     let y = k.to_f32() * SIDE_ROW
-    let room = std.f32.max(body_h(s) - HUNT_HEAD - SIDE_ROW, SIDE_ROW)
+    let room = std.f32.max(body_h(s) - hunt_head(s.hunt.only_on, s.hunt.with_on) - SIDE_ROW, SIDE_ROW)
     if y < s.hunt.top { s.hunt.top = std.f32.max(y - SIDE_ROW, 0.0) }
     else if y > s.hunt.top + room { s.hunt.top = y - room }
 }
 
-/// A click on row `k`.
+/// A click on row `k`: a file folds, a match opens.
 fn press_hunt(mut s: State, k: u64) {
     if k >= s.hunt.rows.len() { return }
     match s.hunt.rows[k] {
-        .File(i) => open_hunt(mut s, i)
+        .File(f) => { s.hunt.files[f].shut = !s.hunt.files[f].shut; lay_hunt(mut s) }
         .Hit(i) => open_hunt(mut s, i)
+    }
+}
+
+/// Take the file on row `k` off the list. On a match the button is not there.
+fn drop_found(mut s: State, k: u64) {
+    if k >= s.hunt.rows.len() { return }
+    match s.hunt.rows[k] {
+        .Hit(_) => press_hunt(mut s, k)
+        .File(f) => {
+            // More of them may be on the way.
+            if s.hunt.running { return }
+            let gone = s.hunt.files[f]
+            s.hunt.left.push(copy_str(s.hunt.found[gone.from].path))
+            let found: Vec<Found> = []
+            for i in 0..s.hunt.found.len() {
+                if i >= gone.from && i < gone.to { continue }
+                let hit = s.hunt.found[i]
+                found.push(Found { path: copy_str(hit.path), line: hit.line, label: copy_str(hit.label), n: hit.n })
+            }
+            let count = gone.to - gone.from
+            let files: Vec<HuntFile> = []
+            for j in 0..s.hunt.files.len() {
+                if j == f { continue }
+                let file = s.hunt.files[j]
+                if j > f { file.from -= count; file.to -= count }
+                files.push(file)
+            }
+            s.hunt.found = move found
+            s.hunt.files = move files
+            s.hunt.total -= gone.n
+            if s.hunt.at != NONE { if s.hunt.at >= gone.to { s.hunt.at -= count } else if s.hunt.at >= gone.from { s.hunt.at = NONE } }
+            lay_hunt(mut s)
+        }
     }
 }
 
@@ -296,19 +518,4 @@ fn step_hunt(mut s: State, back: bool) {
         else if back { (s.hunt.at + n - 1u64) % n }
         else { (s.hunt.at + 1u64) % n }
     open_hunt(mut s, i)
-}
-
-/// Open the prompt box to edit the include (`0`) or exclude (`1`) filter.
-fn edit_hunt_filter(mut s: State, which: u64) {
-    let kind = if which == 0u64 { InputKind.HuntInclude } else { InputKind.HuntExclude }
-    let cur = copy_str(if which == 0u64 { s.hunt.include } else { s.hunt.exclude })
-    open_input(mut s, kind, "")
-    s.query = move cur
-    s.seeded = s.query.len() > 0u64
-}
-fn edit_hunt(mut s: State) {
-    let q = copy_str(s.hunt.q)
-    open_palette(mut s, .Search)
-    s.query = move q
-    s.seeded = true
 }

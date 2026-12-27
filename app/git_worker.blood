@@ -15,8 +15,15 @@ namespace hema
     FileDiff
     StashDiff
     Status
+    /// For the sections of the Changes tab: the last commits, the files of one, those of a file.
+    BranchLog
+    CommitFiles
+    OwnLog
     Action
 }
+
+/// How many commits a section of the Changes tab lists.
+const SECTION_LOG: u64 = 50
 
 pub struct GitJob {
     id: u64 = 0
@@ -52,6 +59,7 @@ pub struct GitDone {
     name_a: str = ""
     name_b: str = ""
     commits: Vec<CommitInfo> = []
+    files: Vec<ChangedFile> = []
     blame_lines: Vec<u32> = []
     stashes: Vec<StashEntry> = []
     status: GitStatus = GitStatus {}
@@ -356,6 +364,21 @@ fn run_git_job(job: GitJob) -> GitDone needs { std.sys.Process, std.sys.Fs } {
             out.ok = true
         }
         .Status => git_status_job(job.print, mut out)
+        .BranchLog | .OwnLog => {
+            let args: Vec<str> = ["log", "-n", "${SECTION_LOG}", "--format=%H%x09%h%x09%an%x09%at%x09%s"]
+            if job.kind == .OwnLog { args.push("--follow"); args.push("--"); args.push(copy_str(job.path)) }
+            let res = run_git_args(args, wait)
+            // Before the first commit there is no log, which is no failure.
+            if res[0u64].len() > 0u64 { parse_git_log(res[1u64], mut out.commits) }
+            out.ok = true
+        }
+        .CommitFiles => {
+            // A merge is compared with the branch it went into.
+            let res = run_git_args(["show", "-m", "--first-parent", "--name-status", "--format=", "-z", "--relative", copy_str(job.arg1)], wait)
+            out.text = copy_str(job.arg1)
+            if res[0u64].len() > 0u64 { parse_names(res[1u64], mut out.files) }
+            out.ok = true
+        }
         .StashDiff => {
             // arg1 = stash ref (e.g. "stash@{0}")
             let res = run_git_args(["stash", "show", "-p", copy_str(job.arg1)], wait)
@@ -444,10 +467,20 @@ fn apply_git_done(mut s: State, done: Vec<GitDone>) -> bool needs { std.sys.Fs, 
             continue
         }
         any = true
+        if r.kind == .BranchLog { s.git_commits = move r.commits; lay_changes(mut s); continue }
+        if r.kind == .OwnLog {
+            // Another file may be in front by now.
+            if r.path == s.own_path { s.own_commits = move r.commits; s.own_ready = true; lay_changes(mut s) }
+            continue
+        }
+        if r.kind == .CommitFiles {
+            if r.text == s.git_part { s.git_parts = move r.files; s.git_parts_ready = true; lay_changes(mut s) }
+            continue
+        }
         // A job that said "loading" is over.
         if r.kind != .Head && r.kind != .Blame { s.git_busy = copy_str("") }
         match r.kind {
-            .Status => {}
+            .Status | .BranchLog | .CommitFiles | .OwnLog => {}
             .Head => {
                 let idx = doc_by_vid(s, r.doc_vid)
                 if idx == NONE { continue }
@@ -527,7 +560,7 @@ fn apply_git_done(mut s: State, done: Vec<GitDone>) -> bool needs { std.sys.Fs, 
                 if r.ok {
                     s.git_failed = copy_str("")
                     s.git_fix = .Nothing
-                    if r.committed { s.commit_text = copy_str(""); s.commit_on = false }
+                    if r.committed { s.commit_text = copy_str(""); s.side_tail = 0u64; s.side_mark = 0u64; if s.typing == .Commit { s.typing = .Nothing } }
                     after_action(mut s, r)
                     if r.committed && s.push_after { s.push_after = false; git_do(mut s, .Push) }
                     if r.part { diff_after_part(mut s, r.path) }

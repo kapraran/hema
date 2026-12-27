@@ -4,7 +4,7 @@ namespace hema
 // A pick wins over the file name, `.editorconfig` and the settings, and is kept in the session.
 
 /// What the prompt box offers in `.Choose` mode.
-@derive(Copy, Eq) pub enum Choice { Indent, Ending, Lang, Branch, DiffTab, GitHub, GitHistory, Stash, StashAction, CommitWay, Problem }
+@derive(Copy, Eq) pub enum Choice { Indent, Ending, Lang, Branch, DiffTab, GitHub, GitHistory, Stash, StashAction, Problem }
 
 const LANG_COUNT: u64 = 35
 const LANGS: [Lang; 35] = [
@@ -41,7 +41,6 @@ fn choice_count(s: State, c: Choice) -> u64 {
         .GitHistory => s.git_log.len()
         .Stash => s.stashes.len()
         .StashAction => STASH_ACT_COUNT
-        .CommitWay => 3u64
         .Problem => s.problems.len()
     }
 }
@@ -71,7 +70,6 @@ fn choice_label(s: State, c: Choice, k: u64) -> str {
         .GitHistory => if k < s.git_log.len() { copy_str(s.git_log[k].summary) } else { copy_str("") }
         .Stash => if k < s.stashes.len() { stash_name(s.stashes[k]) } else { copy_str("") }
         .StashAction => stash_act_label(k)
-        .CommitWay => copy_str(match k { 0u64 => "Commit and push", 1u64 => "Amend last commit", _ => "Undo last commit" })
         .Problem => problem_label(s, k)
     }
 }
@@ -103,7 +101,7 @@ fn choice_now(s: State) -> u64 {
             .Branch => k < s.branches.len() && s.branches[k] == s.branch
             // The first one at or below the caret.
             .Problem => k < s.problems.len() && s.problems[k].path == d.path && s.problems[k].line >= line_of(d, d.caret)
-            .DiffTab | .GitHub | .GitHistory | .Stash | .StashAction | .CommitWay => false
+            .DiffTab | .GitHub | .GitHistory | .Stash | .StashAction => false
         }
         if same { return k }
         k += 1u64
@@ -253,15 +251,6 @@ fn choose(mut s: State, k: u64) {
         }
         .StashAction => run_stash_action(mut s, k)
         .Problem => go_to_problem(mut s, k)
-        .CommitWay => {
-            if k == 0u64 {
-                let t = copy_str(s.commit_text.trim())
-                if t.len() == 0u64 { s.commit_on = true }
-                s.push_after = t.len() > 0u64
-                commit_now(mut s, t)
-            } else if k == 1u64 { git_do(mut s, .Amend) }
-            else { queue_action(mut s, "undo_commit", "", "", "Undoing…") }
-        }
     }
 }
 

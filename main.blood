@@ -93,6 +93,9 @@ pub fn main() -> u8 {
         // Find in files (spawns only when a search is asked for).
         let hunt_box = std.sync.Shared.new_mutex(HuntBox {})
         let hunting = false
+        // The last change to the text searched for, and when it was made.
+        let hunt_seen = state.hunt.edits
+        let hunt_at: u64 = 0
         // Lazy background GitHub update checker (spawns only when requested).
         let update_box = std.sync.Shared.new_mutex(UpdateBox {})
         let update_busy = false
@@ -260,6 +263,16 @@ pub fn main() -> u8 {
                 if !done.is_empty() && apply_git_done(mut state, done) {
                     let _ = r.send(mut state, ui.app.MAIN, .GitReady, |mut s, move msg, mut cmds| { update(mut s, move msg); perform(mut s, mut cmds, host) })
                 }
+            }
+            // The sidebar's search runs once typing in it has rested.
+            if state.hunt.edits != hunt_seen {
+                hunt_seen = state.hunt.edits
+                hunt_at = clock.elapsed_ns()
+                if hunt_dirty(state) { r.set_idle_wait_ms(40u64) }
+            }
+            if hunt_dirty(state) && clock.elapsed_ns() - hunt_at >= HUNT_REST_NS {
+                let _ = r.send(mut state, ui.app.MAIN, .HuntNow, |mut s, move msg, mut cmds| { update(mut s, move msg); perform(mut s, mut cmds, host) })
+                r.set_idle_wait_ms(250u64)
             }
             if inited && !state.hunt.job.is_empty() {
                 let more: Vec<HuntJob> = []

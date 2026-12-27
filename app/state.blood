@@ -8,8 +8,9 @@ const TAB_H: f32 = 38.0
 /// and how wide it stays with the sidebar hidden.
 const NAME_X: f32 = 40.0
 const TOGGLE_W: f32 = 30.0
-/// The buttons that switch the sidebar between files and changes.
+/// The icon buttons over the sidebar and at the left of the status bar, and where the latter start.
 const VIEW_BTN: f32 = 28.0
+const VIEW_X: f32 = 6.0
 /// Height of the name shown under an icon button.
 const TIP_H: f32 = 26.0
 const BLOCK_W: f32 = 78.0
@@ -70,9 +71,13 @@ const MAP_ROW: f32 = 3.0
 /// `State.armed` when the thing waiting for a second press is quitting.
 const ARMED_QUIT: u64 = 18446744073709551615
 
-@derive(Copy, Eq) pub enum Mode { Edit, Goto, Find, Command, Replace, ReplaceWith, Search, SearchReplace, SearchReplaceWith, ConfirmReplace, Symbol, Browse, Recent, Input, Choose, Help }
+@derive(Copy, Eq) pub enum Mode { Edit, Goto, Find, Command, Replace, ReplaceWith, Search, Symbol, Browse, Recent, Input, Choose, Help }
 
-@derive(Copy, Eq) pub enum InputKind { NewFile, NewFolder, Rename, Delete, GitCommit, GitAmend, GitStash, GitStashU, GitBranch, HuntInclude, HuntExclude }
+@derive(Copy, Eq) pub enum InputKind { NewFile, NewFolder, Rename, Delete, GitCommit, GitAmend, GitStash, GitStashU, GitBranch }
+
+/// The fields of the sidebar: the commit message, what to search for, in which files, what to put in
+/// its place, and the name of a file in the tree.
+@derive(Copy, Eq) pub enum SideField { Nothing, Commit, Search, Only, With, Name }
 
 @derive(Copy, Eq) pub enum Request {
     Nothing, Start, OpenPick, OpenFolder, Save, Copy, Cut, Paste, CopyField, Quit, Search, ReplaceFiles, GotoDef
@@ -97,6 +102,10 @@ const ARMED_QUIT: u64 = 18446744073709551615
     Reload, Sync, Reveal, CopyPath, CopyRelPath
     /// Execute a sidebar file operation (`input_kind`, `input_target`, `query`).
     FileOp
+    /// Bring `State.binned` back from the Recycle Bin.
+    PutBack
+    /// Unfold the folder a new name goes in, and find the row it stands on.
+    NameRow
     /// Load up to `HEX_CAP` bytes into the active tab for virtualized hex peek.
     LoadHex
     /// Open the current file externally (default app or Windows "Open With…" picker).
@@ -151,12 +160,18 @@ const ARMED_QUIT: u64 = 18446744073709551615
     Branch
     /// The problem count in the status bar.
     Lsp
-    /// The Files (0) and Changes (1) tabs of the sidebar.
+    /// The icons in the status bar that switch the sidebar: Files (0), Changes (1) and Search (2).
     SideTabs(u64)
-    /// The query over the search results, its include/exclude filters, and a row of them.
-    HuntBox
-    HuntFilter(u64)
+    /// The button over the sidebar for the view on show: a new file, or the Git menu.
+    SideAct
+    /// A field of the search (`HUNT_Q` and so on), one of its buttons, a row of the results, and the
+    /// button that takes a file out of them.
+    HuntField(u64)
+    HuntBtn(u64)
     Found(u64)
+    FoundDrop(u64)
+    /// The field in the tree that names a file.
+    NameField
     /// A button of the Changes tab (`GIT_BOX` and so on).
     Commit(u64)
     /// A row of the Changes tab, and the word at its end that stages or unstages it.
@@ -297,11 +312,15 @@ pub enum Msg {
     LspPick
     /// Clicks on what the zones of the same names stand for.
     SideTab(u64)
-    /// A click on the query over the results, on one of them, and a batch that came in.
-    HuntEdit
-    HuntFilterEdit(u64)
+    SideActPick
+    /// Press in a field of the sidebar: which, how far from the start of its text, click count.
+    FieldPress(SideField, f32, u32)
+    HuntPress(u64)
     HuntPick(u64)
+    HuntDrop(u64)
+    /// A batch of results came in, and typing in the search has paused.
     HuntReady
+    HuntNow
     CommitPick(u64)
     ChangePick(u64)
     ChangeActPick(u64)
@@ -534,14 +553,41 @@ pub struct State {
     git_fix: GitFix = .Nothing
     /// All that the failed command said, for the Details button.
     git_detail: str = ""
-    /// The sidebar shows the changes, how far down, and the commit message being typed.
-    side_changes: bool = false
+    /// Which view the sidebar shows, and how far down the changes are.
+    side_on: SideView = .Files
     change_top: f32 = 0.0
     commit_text: str = ""
-    commit_on: bool = false
-    /// The caret and selection of the message, as distances from its end.
-    commit_tail: u64 = 0
-    commit_mark: u64 = 0
+    /// The field of the sidebar that typing goes to, with its caret and selection as distances from
+    /// the end of its text.
+    typing: SideField = .Nothing
+    side_tail: u64 = 0
+    side_mark: u64 = 0
+    /// The name typed in the tree, the row it stands on, how deep, and what is wrong with it.
+    /// `input_kind` and `input_target` say what it is for.
+    name_text: str = ""
+    name_row: u64 = 0
+    name_depth: u64 = 0
+    name_bad: str = ""
+    /// What Undo brings back from the Recycle Bin, and what the bar says went there.
+    binned: str = ""
+    binned_dir: bool = false
+    /// The sections of the Changes tab that are unfolded, and where each one's rows are.
+    git_open: [bool; 5] = [true, true, false, false, false]
+    git_lay: GitLay = GitLay {}
+    /// The last commits of the branch, for the tip they were read at.
+    git_commits: Vec<CommitInfo> = []
+    git_commits_tip: u64 = 0
+    /// The unfolded commit and its files.
+    git_part: str = ""
+    git_parts: Vec<ChangedFile> = []
+    git_parts_ready: bool = false
+    /// The commits of the current file, and the file and tip they are for.
+    own_path: str = ""
+    own_tip: u64 = 0
+    own_commits: Vec<CommitInfo> = []
+    own_ready: bool = false
+    /// The row that asks before something is thrown away, `NONE` when the red bar does.
+    git_ask_at: u64 = NONE
     /// Push once the commit under way is made.
     push_after: bool = false
     /// Find in files and what it found, shown in the sidebar.

@@ -34,8 +34,9 @@ pub struct GitStatus {
     me: str = ""
 }
 
-/// A row of the Changes tab: the head of a list, or an entry of it.
-@derive(Copy, Eq) pub enum ChangeRow { Head(u64), Staged(u64), Loose(u64), Kept(u64) }
+/// A row of the Changes tab: the head of a section, an entry of it (a file, a stash, a commit, a file
+/// of the unfolded commit, a commit of the current file), or the words for a section without any.
+@derive(Copy, Eq) pub enum ChangeRow { Head(u64), Staged(u64), Loose(u64), Kept(u64), Commit(u64), Part(u64), Own(u64), Empty(u64) }
 
 /// What the red bar asks about.
 @derive(Copy, Eq) pub enum GitAsk { Nothing, Discard, DropStash, AbortMerge }
@@ -50,6 +51,8 @@ pub struct Past {
     commits: Vec<CommitInfo> = []
     at: u64 = 0
     top: f32 = 0.0
+    /// It has the sidebar while its tab is in front, until another view is asked for.
+    shown: bool = false
     /// The job whose answer it waits for. Any other is for a commit already left.
     want: u64 = 0
 }
@@ -154,6 +157,25 @@ fn parse_numstat(raw: str, mut files: Vec<ChangedFile>) {
     }
 }
 
+/// Read `git show --name-status -z`: a letter, then the name; a renamed file has its old name first.
+fn parse_names(raw: str, mut out: Vec<ChangedFile>) {
+    let n = raw.len()
+    let p: u64 = 0
+    while p < n {
+        let e = std.bytes.find_byte(raw, p, n, 0u8)
+        if e == p { p += 1u64; continue }
+        let kind = raw.byte(p)
+        let a = std.num.min(e + 1u64, n)
+        let b = std.bytes.find_byte(raw, a, n, 0u8)
+        if kind == 'R' || kind == 'C' {
+            a = std.num.min(b + 1u64, n)
+            b = std.bytes.find_byte(raw, a, n, 0u8)
+        }
+        if b > a { keep_changed(mut out, raw[a..b], kind) }
+        p = b + 1u64
+    }
+}
+
 /// Run several git commands side by side. The answers come in the same order, empty where one failed.
 fn run_git_all(sets: Vec<Vec<str>>) -> Vec<str> needs { std.sys.Process } {
     let cmds: Vec<std.sys.Command> = []
@@ -234,16 +256,47 @@ fn add_dirs(mut all: Vec<str>, path: str) {
     }
 }
 
-/// The rows of the Changes tab.
+/// The rows of the Changes tab and where its sections are. A section that does not apply is left out.
 fn lay_changes(mut s: State) {
     s.git_rows.clear()
-    if !s.git.staged.is_empty() { s.git_rows.push(.Head(0u64)) }
-    for k in 0..s.git.staged.len() { s.git_rows.push(.Staged(k)) }
-    if !s.git.loose.is_empty() { s.git_rows.push(.Head(1u64)) }
-    for k in 0..s.git.loose.len() { s.git_rows.push(.Loose(k)) }
-    if !s.stashes.is_empty() { s.git_rows.push(.Head(2u64)) }
-    for k in 0..s.stashes.len() { s.git_rows.push(.Kept(k)) }
+    let lay = GitLay {}
+    let y: f32 = 0.0
+    for sec in 0..5u64 {
+        if (sec == SEC_STAGED && s.git.staged.is_empty()) || (sec == SEC_LOOSE && s.git.loose.is_empty()) { continue }
+        if !s.git.ready || (sec == SEC_OWN && s.own_path.len() == 0u64) { continue }
+        let from = s.git_rows.len()
+        s.git_rows.push(.Head(sec))
+        if s.git_open[sec] {
+            match sec {
+                SEC_STAGED => for k in 0..s.git.staged.len() { s.git_rows.push(.Staged(k)) }
+                SEC_LOOSE => for k in 0..s.git.loose.len() { s.git_rows.push(.Loose(k)) }
+                SEC_STASHES => for k in 0..s.stashes.len() { s.git_rows.push(.Kept(k)) }
+                SEC_COMMITS => for k in 0..s.git_commits.len() {
+                    s.git_rows.push(.Commit(k))
+                    if s.git_part.len() == 0u64 || s.git_commits[k].sha != s.git_part { continue }
+                    for f in 0..s.git_parts.len() { s.git_rows.push(.Part(f)) }
+                    if s.git_parts.is_empty() { s.git_rows.push(.Empty(SEC_PARTS)) }
+                }
+                _ => for k in 0..s.own_commits.len() { s.git_rows.push(.Own(k)) }
+            }
+            if s.git_rows.len() == from + 1u64 { s.git_rows.push(.Empty(sec)) }
+        }
+        let rows = s.git_rows.len() - from
+        lay.id[lay.n] = sec
+        lay.first[lay.n] = from
+        lay.rows[lay.n] = rows
+        lay.y[lay.n] = y
+        lay.n += 1u64
+        y += SECTION_H + (rows - 1u64).to_f32() * SIDE_ROW + if rows > 1u64 { SECTION_GAP } else { 0.0 }
+    }
+    lay.end = y
+    s.git_lay = lay
     s.change_top = std.f32.min(s.change_top, change_most(s))
+    // What a row asks about may have moved, or gone.
+    if s.git_ask != .Nothing && s.git_ask_at != NONE {
+        s.git_ask_at = ask_row(s)
+        if s.git_ask_at == NONE { disarm_git(mut s) }
+    }
 }
 
 /// Another folder is open: nothing known about the last one's repository holds.
@@ -252,11 +305,21 @@ fn forget_git(mut s: State) {
     s.changed_dirs.clear()
     s.stashes.clear()
     s.git_rows.clear()
+    s.git_lay = GitLay {}
     s.git_log.clear()
+    s.git_commits.clear()
+    s.git_commits_tip = 0u64
+    s.git_part = copy_str("")
+    s.git_parts.clear()
+    s.own_path = copy_str("")
+    s.own_commits.clear()
+    s.own_tip = 0u64
+    s.own_ready = false
+    s.binned = copy_str("")
     s.past = Past {}
     s.change_top = 0.0
     s.git_busy = copy_str("")
-    s.commit_on = false
+    s.typing = .Nothing
     clear_failure(mut s)
     disarm_git(mut s)
     // An answer still on its way is about the old folder.

@@ -225,10 +225,8 @@ fn press_card(mut s: State, k: u64) {
 
 /// Look for `word` in every file of the folder.
 fn find_uses(mut s: State, word: str) {
-    open_palette(mut s, .Search)
-    s.query = copy_str(word)
-    s.seeded = true
-    s.request = .Search
+    close_palette(mut s)
+    search_for(mut s, word)
 }
 
 // ---- a change beside its mark -----------------------------------------------

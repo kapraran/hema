@@ -212,10 +212,18 @@ fn stage_file(mut s: State, path: str) {
     if !unsaved_in_way(mut s, path) { queue_action(mut s, "stage", path, "", "Staging…") }
 }
 
-/// A new file has nothing to go back to: it goes to the recycle bin, which asks by itself.
+/// Send `path` to the Recycle Bin. The status bar has a button that brings it back.
+fn delete_entry(mut s: State, path: str) {
+    close_palette(mut s)
+    s.input_kind = .Delete
+    s.input_target = copy_str(path)
+    s.request = .FileOp
+}
+
+/// A new file has nothing to go back to: it goes to the Recycle Bin.
 /// A staged new (`A`) file is unstaged instead of running `git checkout HEAD`.
 fn ask_discard(mut s: State, path: str) {
-    for f in s.git.loose { if f.path == path && f.kind == '?' { open_input(mut s, .Delete, path); return } }
+    for f in s.git.loose { if f.path == path && f.kind == '?' { delete_entry(mut s, path); return } }
     for f in s.git.staged {
         if f.path == path && f.kind == 'A' {
             queue_action(mut s, "unstage", path, "", "Unstaging…")
@@ -224,6 +232,7 @@ fn ask_discard(mut s: State, path: str) {
     }
     s.git_ask = .Discard
     s.git_ask_arg = copy_str(path)
+    s.git_ask_at = ask_row(s)
 }
 
 /// The red bar's button.
@@ -244,15 +253,22 @@ fn git_answer(mut s: State, yes: bool) {
 fn disarm_git(mut s: State) {
     s.git_ask = .Nothing
     s.git_ask_arg = copy_str("")
+    s.git_ask_at = NONE
 }
 
-/// What the buttons of the status bar are for now.
-@derive(Copy, Eq) pub enum BarKind { Nothing, Ask, Fix, Tab, Quit, Changed, Overwrite, Gone, Merge }
+/// What the buttons of the status bar are for now. `Binned` is no warning: it offers to undo.
+@derive(Copy, Eq) pub enum BarKind { Nothing, Ask, Fix, Tab, Quit, Changed, Overwrite, Gone, Merge, Binned }
+
+/// Whether the bar asks. A question about a row that is on screen stands on that row, and goes
+/// with it (`follow_git`).
+fn bar_asks(s: State) -> bool { s.git_ask != .Nothing && s.git_ask_at == NONE }
 
 fn bar_kind(s: State) -> BarKind {
     if s.armed == ARMED_QUIT { return .Quit }
     if s.armed != 0u64 { return .Tab }
-    if s.git_ask != .Nothing { return .Ask }
+    if bar_asks(s) { return .Ask }
+    // Before the tab of the deleted file says that it is gone.
+    if s.binned.len() > 0u64 { return .Binned }
     if s.docs[s.cur].gone { return .Gone }
     if s.docs[s.cur].conflict { return if s.overwrite == s.cur + 1u64 { .Overwrite } else { .Changed } }
     if s.settings.vim && s.vim.line_on { return .Nothing }
@@ -262,6 +278,7 @@ fn bar_kind(s: State) -> BarKind {
 fn bar_count(s: State, kind: BarKind) -> u64 {
     match kind {
         .Nothing => 0u64
+        .Binned => 1u64
         .Ask | .Gone | .Merge => 2u64
         .Fix => 1u64 + (if s.git_fix == .Nothing { 0u64 } else { 1u64 }) + (if s.git_detail.len() > 0u64 { 1u64 } else { 0u64 })
         .Tab | .Quit | .Changed | .Overwrite => 3u64
@@ -284,6 +301,7 @@ fn bar_button(s: State, kind: BarKind, k: u64) -> str {
         .Changed => match k { 0u64 => "Compare", 1u64 => "Use theirs", _ => "Keep mine" }
         .Overwrite => match k { 0u64 => "Compare", 1u64 => "Use theirs", _ => "Overwrite" }
         .Gone => if k == 0u64 { "Save it again" } else { "Close" }
+        .Binned => "Undo"
         .Nothing => ""
     }
 }
@@ -325,7 +343,8 @@ fn press_bar(mut s: State, k: u64) {
             if k == 0u64 { s.request = .Save }
             else { let i = s.cur; drop_tab(mut s, i) }
         }
-        .Merge => if k == 0u64 { s.request = .FinishMerge } else { s.git_ask = .AbortMerge }
+        .Binned => s.request = .PutBack
+        .Merge => if k == 0u64 { s.request = .FinishMerge } else { s.git_ask = .AbortMerge; s.git_ask_at = NONE }
         .Nothing => {}
     }
 }
@@ -438,7 +457,7 @@ fn open_git_input(mut s: State, kind: InputKind) {
     close_cards(mut s)
     comp_close(mut s)
     sig_close(mut s)
-    s.commit_on = false
+    s.typing = .Nothing
     s.input_kind = kind
     s.input_target = copy_str("")
     s.query = copy_str("")
@@ -493,7 +512,7 @@ fn run_stash_action(mut s: State, k: u64) {
         }
         1u64 => queue_action(mut s, "stash_apply", "", name, "Applying…")
         2u64 => queue_action(mut s, "stash_pop", "", name, "Applying…")
-        _ => { s.git_ask = .DropStash; s.git_ask_arg = move name }
+        _ => { s.git_ask = .DropStash; s.git_ask_arg = move name; s.git_ask_at = ask_row(s) }
     }
 }
 

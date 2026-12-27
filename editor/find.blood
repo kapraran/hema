@@ -11,6 +11,22 @@ pub struct Found {
     pub path: str
     pub line: u64
     pub label: str
+    /// How many matches the line has.
+    pub n: u64 = 1
+}
+
+/// How many matches of `q` start in `[from, end)`, which is what is left of a line after one.
+fn more_matches(t: str, from: u64, end: u64, q: str, opts: SearchOpts, piv: u64) -> u64 {
+    let n: u64 = 0
+    let i = from
+    while i < end {
+        if scan_match(t, i, end, q, opts, piv) is .Some(m) {
+            if m.caret > end { break }
+            n += 1u64
+            i = if m.caret > i { m.caret } else { next_char(t, i) }
+        } else { break }
+    }
+    n
 }
 
 /// Options controlling find & replace matching.
@@ -291,6 +307,7 @@ fn search_text_opts(path: str, text: str, q: str, opts: SearchOpts, mut out: Vec
         let m = scan_match(text, i, n, q, opts, piv)
         if m is .None { break }
         let hit = if m is .Some(x) { x.anchor } else { n }
+        let past = if m is .Some(x) { std.num.max(x.caret, hit + 1u64) } else { n }
         if hit >= n { break }
         while start < hit {
             let nl = std.bytes.find_byte(text, start, hit, 10u8)
@@ -303,7 +320,7 @@ fn search_text_opts(path: str, text: str, q: str, opts: SearchOpts, mut out: Vec
         while a < end && (text.byte(a) == 9u8 || text.byte(a) == 32u8) { a += 1u64 }
         let b = std.num.min(end, a + 80u64)
         while b > a && b < n && is_cont(text.byte(b)) { b -= 1u64 }
-        out.push(Found { path: copy_str(path), line, label: "${path}:${line + 1u64}   ${text[a..b]}" })
+        out.push(Found { path: copy_str(path), line, label: "${path}:${line + 1u64}   ${text[a..b]}", n: 1u64 + more_matches(text, past, end, q, opts, piv) })
         if end >= n { break }
         line += 1u64
         start = end + 1u64
@@ -446,7 +463,8 @@ fn search_text(path: str, text: str, q: str, mut out: Vec<Found>) {
         while a < end && (text.byte(a) == 9u8 || text.byte(a) == 32u8) { a += 1u64 }
         let b = std.num.min(end, a + 80u64)
         while b > a && b < n && is_cont(text.byte(b)) { b -= 1u64 }
-        out.push(Found { path: copy_str(path), line, label: "${path}:${line + 1u64}   ${text[a..b]}" })
+        let more = more_matches(text, hit + q.len(), end, q, SearchOpts { exact: true }, pivot(q))
+        out.push(Found { path: copy_str(path), line, label: "${path}:${line + 1u64}   ${text[a..b]}", n: 1u64 + more })
         if end >= n { break }
         line += 1u64
         start = end + 1u64

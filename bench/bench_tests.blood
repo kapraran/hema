@@ -723,10 +723,24 @@ fn frames(mut b: std.perf.Bencher, s: State) -> u64 {
 /// The editor with the author after the line, change marks and the branch's counts.
 pub fn bench_frame_git(mut b: std.perf.Bencher) -> u64 { let s = in_git(); frames(mut b, s) }
 
-/// The Changes tab over 2,000 changed files.
+/// The sidebar's Git view over 2,000 changed files.
 pub fn bench_frame_changes(mut b: std.perf.Bencher) -> u64 {
     let s = in_git()
-    s.side_changes = true
+    s.side_on = .Changes
+    frames(mut b, s)
+}
+
+/// The sidebar's search with 200 lines found in 40 files.
+pub fn bench_frame_found(mut b: std.perf.Bencher) -> u64 {
+    let s = in_git()
+    s.side_on = .Found
+    s.hunt.q = copy_str("handler")
+    let got: Vec<Found> = []
+    for k in 0..200u64 {
+        let path = "src/module${k / 5u64}/file.js"
+        got.push(Found { path: copy_str(path), line: k, label: "${path}:${k + 1u64}   export function handler${k}(req, res) {" })
+    }
+    add_found(mut s, mut got)
     frames(mut b, s)
 }
 

@@ -70,7 +70,7 @@ fn field_delete(mut s: State, back: bool, word: bool) {
 
 /// The keys that edit the field. False leaves the key to the box.
 fn field_key(mut s: State, key: ui.KeyIn, mods: ui.Mods) -> bool {
-    if mods.opt || s.mode == .ConfirmReplace { return false }
+    if mods.opt { return false }
     let n = s.query.len()
     let at = field_caret(s)
     let r = field_range(s)
@@ -115,8 +115,6 @@ fn swap_fields(mut s: State) {
     let to: Mode = match s.mode {
         .Replace => .ReplaceWith
         .ReplaceWith => .Replace
-        .SearchReplace => .SearchReplaceWith
-        .SearchReplaceWith => .SearchReplace
         _ => return
     }
     let other = copy_str(s.needle)
@@ -125,8 +123,5 @@ fn swap_fields(mut s: State) {
     s.mode = to
     s.seeded = false
     field_reset(mut s)
-    if to == .ReplaceWith || to == .SearchReplaceWith { s.sought = copy_str(s.needle) }
-    // Results found for the text as it was are not results for what it becomes.
-    if to == .SearchReplace { s.hits.clear(); s.found.clear() }
-    if to == .SearchReplaceWith && s.needle.len() > 0u64 && s.hits.is_empty() { s.request = .Search }
+    if to == .ReplaceWith { s.sought = copy_str(s.needle) }
 }

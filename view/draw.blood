@@ -43,8 +43,11 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
     let marks = status_marks(mut v, s, width)
     let branch_w = status_branch_w(mut v, s)
     let lsp_w = status_lsp_w(mut v, s)
-    let lsp_x: f32 = if branch_w > 0.0 { branch_w + 10.0 } else { 8.0 }
-    let bar = bar_map(mut v, s, width)
+    let lsp_x = status_lsp_x(s, branch_w)
+    let branch_x = status_shift(s) + 6.0
+    let views = views_map(s)
+    let bar = bar_map(mut v, s, width, status_text_x(s, branch_w, lsp_w))
+    let name_x = TREE_X + s.name_depth.to_f32() * TREE_STEP
     let palette = s.mode != .Edit
     let comp_on = s.comp_ui.open && !s.comp_ui.hits.is_empty()
     let comp_box: [f32; 4] = if comp_on { comp_rect(s, cw) } else { [0.0, 0.0, 0.0, 0.0] }
@@ -104,7 +107,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                         .Title(_) => .Send(.ShowMenu(.Bar(0u64)))
                         .Folder => .Send(.ShowMenu(.Folders(folders)))
                         .SideToggle => .Send(.Run(0u64))
-                        .SideTabs(k) => .Send(.SideTab(k))
+                        .SideAct => .Send(.SideActPick)
                         z => if strip_press(tops, z, ev.x, ev.y, clicks) is .Some(m) { .Send(m) } else { .Take }
                     }
                     .Up { .. } => if held { .Send(.Release) } else { .Pass }
@@ -152,15 +155,16 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                             if on_sbar { return .Send(.SideBarDown(y)) }
                             match side_zone(smap, ev.x, y) {
                                 .Side(row) => .Send(.Side(row, clicks))
-
+                                .NameField => .Send(.FieldPress(.Name, ev.x - name_x, clicks))
                                 .Commit(k) => .Send(.CommitPick(k))
                                 .Change(k) => .Send(.ChangePick(k))
                                 .ChangeAct(k) => .Send(.ChangeActPick(k))
                                 .ChangeDiscard(k) => .Send(.ChangeDiscardPick(k))
                                 .Past(k) => .Send(.PastPick(k))
-                                .HuntBox => .Send(.HuntEdit)
-                                .HuntFilter(k) => .Send(.HuntFilterEdit(k))
+                                .HuntField(k) => .Send(.FieldPress(hunt_field(k), ev.x - SIDE_TEXT_X, clicks))
+                                .HuntBtn(k) => .Send(.HuntPress(k))
                                 .Found(k) => .Send(.HuntPick(k))
+                                .FoundDrop(k) => .Send(.HuntDrop(k))
                                 _ => .Pass
                             }
                         }
@@ -173,7 +177,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                             else if side_grab { .Send(.SideBarDrag(y)) }
                             else {
                                 let z: Zone = if on_edge { .SideEdge } else if on_sbar { .SideBar } else { side_zone(smap, ev.x, y) }
-                                if z is .Side(row) && row >= smap.rows { z = .Nowhere }
+                                if z is .Side(row) && row + (if smap.name_new { 1u64 } else { 0u64 }) >= smap.rows { z = .Nowhere }
                                 if z != zone { .Send(.Over(z)) } else { .Pass }
                             }
                         }
@@ -379,14 +383,15 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                     _ => .Pass
                 }
             }
-            let on_branch = branch_w > 0.0 && ev.x >= 6.0 && ev.x < 6.0 + branch_w
+            let on_view = view_at(views, ev.x)
+            let on_branch = branch_w > 0.0 && ev.x >= branch_x && ev.x < branch_x + branch_w
             let on_lsp = lsp_w > 0.0 && ev.x >= lsp_x && ev.x < lsp_x + lsp_w
             let k: u64 = if ev.x < marks[0u64] || ev.x >= marks[4u64] { NONE } else if ev.x < marks[1u64] { 0u64 } else if ev.x < marks[2u64] { 1u64 } else if ev.x < marks[3u64] { 2u64 } else { 3u64 }
             match ev.kind {
                 // The caret's place goes to a line (command 5).
-                .Down { .. } => if on_branch { .Send(.BranchPick) } else if on_lsp { .Send(.LspPick) } else if k == NONE { .Pass } else if k == 0u64 { .Send(.Run(5u64)) } else { .Send(.StatusPick(if k == 1u64 { .Indent } else if k == 2u64 { .Ending } else { .Lang })) }
+                .Down { .. } => if on_view != NONE { .Send(.SideTab(on_view)) } else if on_branch { .Send(.BranchPick) } else if on_lsp { .Send(.LspPick) } else if k == NONE { .Pass } else if k == 0u64 { .Send(.Run(5u64)) } else { .Send(.StatusPick(if k == 1u64 { .Indent } else if k == 2u64 { .Ending } else { .Lang })) }
                 .Move => {
-                    let z: Zone = if on_branch { .Branch } else if on_lsp { .Lsp } else if k == NONE { .Nowhere } else { .Status(k) }
+                    let z: Zone = if on_view != NONE { .SideTabs(on_view) } else if on_branch { .Branch } else if on_lsp { .Lsp } else if k == NONE { .Nowhere } else { .Status(k) }
                     if z != zone { .Send(.Over(z)) } else { .Pass }
                 }
                 .Leave => if zone != .Nowhere { .Send(.Over(.Nowhere)) } else { .Pass }
@@ -451,18 +456,16 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
             }
         }
     }
-    let tip = icon_tip(s.zone)
+    let tip = icon_tip(s)
     if menu == .Closed && tip[0u64].len() > 0u64 {
         let w = std.f32.ceil(sans_w(tip[0u64], 0u64, .Text) + if tip[1u64].len() > 0u64 { sans_w(tip[1u64], 0u64, .Text) + 18.0 } else { 0.0 }) + 22.0
-        let at = if s.zone == .SideToggle { tops.toggle }
-            else if s.zone == .SideTabs(0u64) { tops.files_x }
-            else if s.zone == .SideTabs(2u64) { tops.search_x }
-            else { tops.changes_x }
-        let left = std.f32.max(std.f32.min(at, s.w - w - 4.0), 4.0)
-        v.row("tip", ui.Box { h: .Fixed(TAB_H + TIP_H) }) { mut v =>
+        let at = tip_place(s, tops)
+        let left = std.f32.max(std.f32.min(at[0u64], s.w - w - 4.0), 4.0)
+        let top = std.f32.min(at[1u64], s.h - TIP_H)
+        v.row("tip", ui.Box { h: .Fixed(top + TIP_H) }) { mut v =>
             v.col("gap", ui.Box { w: .Fixed(left) }) { mut _v => }
             v.col("drop", ui.Box { w: .Fixed(w), h: .Fill }) { mut v =>
-                v.col("space", ui.Box { h: .Fixed(TAB_H) }) { mut _v => }
+                v.col("space", ui.Box { h: .Fixed(top) }) { mut _v => }
                 v.col("panel", ui.Box { h: .Fixed(TIP_H), style: over }) { mut v => paint_tip(mut v, tip, w, th) }
             }
         }

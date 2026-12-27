@@ -13,7 +13,11 @@ fn paint_top(mut v: ui.View<Msg>, s: State, m: TopMap, th: Theme) {
     round_fill(mut v, 12.0, 10.0, 18.0, 18.0, 5.0, ink(ICON_RED))
     label_mid(mut v, "α", 12.0, 9.0, 18.0, 18.0, ink(0xfff5f3), ui.Font.sized(14.0, FACE_SANS_BOLD))
     if s.side { paint_folder(mut v, s, m.name_end, th) }
-    if m.changes_w > 0.0 { paint_views(mut v, s, m, th) }
+    if m.act > 0.0 {
+        let lit = s.zone == .SideAct || s.menu == .Git
+        if lit { round_fill(mut v, m.act, 5.0, VIEW_BTN, TAB_H - 10.0, 7.0, ink(hovered(th))) }
+        label_mid(mut v, if side_view(s) == .Files { GLYPH_ADD } else { GLYPH_MORE }, m.act, 0.0, VIEW_BTN, TAB_H, ink(if lit { th.fg } else { dimmed(th) }), glyph(12.0))
+    }
     let lit = s.zone == .SideToggle
     let at = m.toggle
     if lit { round_fill(mut v, at, 5.0, TOGGLE_W, TAB_H - 10.0, 7.0, ink(hovered(th))) }
@@ -27,11 +31,43 @@ fn paint_top(mut v: ui.View<Msg>, s: State, m: TopMap, th: Theme) {
 }
 
 /// The name and shortcut of the icon button under the pointer, both empty elsewhere.
-fn icon_tip(z: Zone) -> [str; 2] {
-    match z {
+fn icon_tip(s: State) -> [str; 2] {
+    match s.zone {
         .SideToggle => ["Side Bar", "Ctrl+B"]
-        .SideTabs(k) => if k == 0u64 { ["Files", ""] } else if k == 1u64 { ["Changes", "Ctrl+Shift+G"] } else { ["Find in Files", "Ctrl+Shift+F"] }
+        .SideAct => if side_view(s) == .Files { ["New File", ""] } else { ["More Git Commands", ""] }
+        .SideTabs(k) => if k == 0u64 { ["Files", "Ctrl+Shift+E"] } else if k == 1u64 { ["Changes", "Ctrl+Shift+G"] } else { ["Search", "Ctrl+Shift+F"] }
+        .HuntBtn(k) => match k {
+            HUNT_CASE => ["Match Case", "Alt+C"]
+            HUNT_WORD => ["Whole Word", "Alt+W"]
+            HUNT_REGEX => ["Regex", "Alt+R"]
+            HUNT_ONLY => ["Only Some Files", ""]
+            HUNT_WITH => ["Replace", "Ctrl+Shift+H"]
+            _ => ["", ""]
+        }
+        .ChangeAct(k) => if s.git_ask_at == k { ["", ""] } else { [change_act(s, k), ""] }
+        .ChangeDiscard(k) => if s.git_ask_at == k { ["", ""] } else { [change_other(s, k), ""] }
+        .FoundDrop(k) => if k < s.hunt.rows.len() && s.hunt.rows[k] is .File(_) { ["Leave This File Out", ""] } else { ["", ""] }
         _ => ["", ""]
+    }
+}
+
+/// Where the tip starts, in window points: under what it names, or over it in the status bar.
+fn tip_place(s: State, m: TopMap) -> [f32; 2] {
+    let end = side_w(s) - CHANGE_BTN_PAD - CHANGE_BTN_W
+    match s.zone {
+        .SideToggle => [m.toggle, TAB_H]
+        .SideAct => [m.act, TAB_H]
+        .SideTabs(k) => { let at = views_map(s); [at[std.num.min(k, 2u64)], s.h - STATUS_H - TIP_H - 2.0] }
+        .HuntBtn(k) => {
+            if k <= HUNT_REGEX { return [side_w(s) - 12.0 - (3u64 - k).to_f32() * HUNT_BTN_W, TAB_H + HUNT_Y + HUNT_BOX_H + 2.0] }
+            [side_w(s) - 8.0 - HUNT_BTN_W * (if k == HUNT_ONLY { 2.0 } else { 1.0 }), TAB_H + hunt_line_y(s.hunt.only_on, s.hunt.with_on) + HUNT_LINE]
+        }
+        .ChangeAct(k) | .ChangeDiscard(k) => {
+            let tall = if k < s.git_rows.len() && s.git_rows[k] is .Head(_) { SECTION_H } else { SIDE_ROW }
+            [end, TAB_H + change_head(s) + git_row_y(s.git_lay, k) - s.change_top + tall]
+        }
+        .FoundDrop(k) => [end, TAB_H + side_head(s) + (k + 1u64).to_f32() * SIDE_ROW - s.hunt.top]
+        _ => [0.0, TAB_H]
     }
 }
 
@@ -48,22 +84,6 @@ fn paint_folder(mut v: ui.View<Msg>, s: State, end: f32, th: Theme) {
     let name = if s.no_folder { copy_str(NO_FOLDER) } else { base_name(s.root) }
     label(mut v, name, NAME_X + 8.0, 0.0, end - NAME_X - 28.0, TAB_H, ink(th.fg), ui.Font.sized(SANS_PT, FACE_SANS_BOLD))
     label_mid(mut v, GLYPH_DOWN, end - 20.0, 1.0, 12.0, TAB_H, ink(dimmed(th)), glyph(8.0))
-}
-
-/// Files, changes, and find in files: the one on show is raised.
-fn paint_views(mut v: ui.View<Msg>, s: State, m: TopMap, th: Theme) {
-    for k in 0..3u64 {
-        let x = if k == 0u64 { m.files_x } else if k == 1u64 { m.changes_x } else { m.search_x }
-        let w = if k == 1u64 { m.changes_w } else { VIEW_BTN }
-        let on = if k == 2u64 { s.hunt.shown } else { !s.hunt.shown && (k == 1u64) == s.side_changes }
-        let lit = s.zone == .SideTabs(k)
-        if on || lit { round_fill(mut v, x, 5.0, w, TAB_H - 10.0, 7.0, ink(if on { raised(th) } else { hovered(th) })) }
-        let fg = ink(if on || lit { th.fg } else { dimmed(th) })
-        if k == 0u64 { label_mid(mut v, GLYPH_PAGE, x, 0.0, VIEW_BTN, TAB_H, fg, glyph(13.0)); continue }
-        if k == 2u64 { label_mid(mut v, GLYPH_SEARCH, x, 0.0, VIEW_BTN, TAB_H, fg, glyph(12.5)); continue }
-        paint_branch_icon(mut v, x + 8.5, 12.5, fg)
-        if s.git.count > 0u64 { label(mut v, "${s.git.count}", x + VIEW_BTN - 4.0, 0.0, w - VIEW_BTN + 4.0, TAB_H, fg, sans()) }
-    }
 }
 
 /// Pane `p`'s tabs, laid out as `st`. The first pane stands for the whole editor when it is not split.

@@ -5,9 +5,9 @@ namespace hema
 
 fn cursor_for(z: Zone) -> ui.PointerCursor {
     match z {
-        .Code => ui.PointerCursor.Text
+        .Code | .HuntField(_) | .NameField => ui.PointerCursor.Text
         .Gutter | .Tab(_, _) | .TabClose(_, _) | .More(_) | .Side(_) | .Row | .Title(_) | .Folder | .SideToggle | .Flag(_) | .Hello(_) | .Unopened(_) | .Status(_) | .Branch | .Lsp
-            | .Ghost | .Mark | .Bar(_) | .SideTabs(_) | .HuntBox | .HuntFilter(_) | .Found(_) | .Change(_) | .ChangeAct(_) | .ChangeDiscard(_) | .Past(_) => ui.PointerCursor.Pointer
+            | .Ghost | .Mark | .Bar(_) | .SideTabs(_) | .SideAct | .HuntBtn(_) | .Found(_) | .FoundDrop(_) | .Change(_) | .ChangeAct(_) | .ChangeDiscard(_) | .Past(_) => ui.PointerCursor.Pointer
         .Commit(k) => if k == GIT_BOX { ui.PointerCursor.Text } else { ui.PointerCursor.Pointer }
         .Diff(_, _) => ui.PointerCursor.Pointer
         .Card(k) => if k == NONE { ui.PointerCursor.Default } else { ui.PointerCursor.Pointer }
@@ -163,9 +163,10 @@ pub fn update(mut s: State, move msg: Msg) {
         .Typed(t) => {
             // A message lasts until the next key or click.
             s.note = copy_str("")
+            s.binned = copy_str("")
             close_menu(mut s)
             if s.mode != .Edit { type_query(mut s, t) }
-            else if typing_commit(s) { type_commit(mut s, t) }
+            else if typing_in(s) != .Nothing { type_side(mut s, t) }
             else if s.docs[i].term != 0u64 { let k = term_at(s, i); if k != NONE { term_text(mut s, k, t) } }
             else if vim_typed(mut s, t) {}
             else if can_edit(s.docs[i]) {
@@ -183,6 +184,7 @@ pub fn update(mut s: State, move msg: Msg) {
             let dropped = s.drop != .Nowhere && k is .Escape
             let_go(mut s)
             s.note = copy_str("")
+            s.binned = copy_str("")
             if !dropped { key_press(mut s, k, m) }
         }
         .Wheel(dy) => { close_cards(mut s); scroll_by(mut s, dy) }
@@ -501,18 +503,28 @@ pub fn update(mut s: State, move msg: Msg) {
         .GitReady | .UpdateReady => {}
         .SideTab(k) => {
             s.refocus = true
-            close_palette(mut s)
-            if k == 2u64 {
-                if s.hunt.q.len() > 0u64 { edit_hunt(mut s) } else { open_palette(mut s, .Search) }
-            } else {
-                s.hunt.shown = false
-                if (k == 1u64) != s.side_changes { toggle_changes(mut s) }
-            }
+            press_view(mut s, k)
         }
-        .HuntEdit => { s.refocus = true; edit_hunt(mut s) }
-        .HuntFilterEdit(k) => { s.refocus = true; edit_hunt_filter(mut s, k) }
+        .SideActPick => { s.refocus = true; close_palette(mut s); press_side_act(mut s) }
+        .FieldPress(f, x, clicks) => {
+            s.refocus = true
+            // A name is only typed while its field is there.
+            if f == .Name && s.typing != .Name { return }
+            if f != .Name { close_palette(mut s) }
+            focus_side(mut s, f, clicks > 1u32)
+            if clicks < 2u32 { aim_side(mut s, x) }
+        }
+        .HuntPress(k) => {
+            s.refocus = true
+            let was = s.typing
+            close_palette(mut s)
+            s.typing = was
+            press_hunt_btn(mut s, k)
+        }
         .HuntPick(k) => { s.refocus = true; close_palette(mut s); press_hunt(mut s, k) }
+        .HuntDrop(k) => { s.refocus = true; close_palette(mut s); drop_found(mut s, k) }
         .HuntReady => {}
+        .HuntNow => s.request = .Search
         .CommitPick(k) => { s.refocus = true; close_palette(mut s); press_commit(mut s, k) }
         .ChangePick(k) => { s.refocus = true; close_palette(mut s); press_change(mut s, k) }
         .ChangeActPick(k) => { s.refocus = true; close_palette(mut s); press_act(mut s, k) }

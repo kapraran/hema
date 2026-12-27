@@ -35,7 +35,7 @@ fn status_path(root: str, path: str) -> str {
 /// ends. All at `width` when the bar shows something else.
 fn status_marks(mut v: ui.View<Msg>, s: State, width: f32) -> [f32; 5] {
     let d = s.docs[s.cur]
-    if d.blank || !can_edit(d) || d.view_mode != .Source || bar_taken(s) || s.git_failed.len() > 0u64 { return [width, width, width, width, width] }
+    if d.blank || !can_edit(d) || d.view_mode != .Source || bar_taken(s) || s.git_failed.len() > 0u64 || s.binned.len() > 0u64 { return [width, width, width, width, width] }
     let end = width - 6.0
     let lang = end - v.measure_text(d.lang.label(), sans()) - (if lsp_trouble(s) { 36.0 } else { 20.0 })
     // A narrow window gives up the line ending first, then the indentation.
@@ -85,7 +85,40 @@ fn lsp_starting(s: State) -> bool {
 
 /// The whole bar shows a warning, a question or Vim's command line.
 fn bar_taken(s: State) -> bool {
-    s.armed != 0u64 || s.git_ask != .Nothing || s.docs[s.cur].conflict || s.docs[s.cur].gone || (s.settings.vim && s.vim.line_on)
+    if s.armed != 0u64 || bar_asks(s) || (s.settings.vim && s.vim.line_on) { return true }
+    s.binned.len() == 0u64 && (s.docs[s.cur].conflict || s.docs[s.cur].gone)
+}
+
+/// How far the buttons of the views push what follows them.
+fn status_shift(s: State) -> f32 { let m = views_map(s); if m[3u64] > 0.0 { m[3u64] + 3.0 } else { 0.0 } }
+
+fn status_lsp_x(s: State, branch_w: f32) -> f32 { status_shift(s) + if branch_w > 0.0 { branch_w + 10.0 } else { 8.0 } }
+
+/// Where the message starts, past the branch and the problems.
+fn status_text_x(s: State, branch_w: f32, lsp_w: f32) -> f32 {
+    if lsp_w > 0.0 { status_lsp_x(s, branch_w) + lsp_w + 10.0 } else { status_shift(s) + if branch_w > 0.0 { branch_w + 14.0 } else { 16.0 } }
+}
+
+/// Files, changes and search: the one on show is raised.
+fn paint_views(mut v: ui.View<Msg>, s: State, th: Theme) {
+    let m = views_map(s)
+    if m[3u64] <= 0.0 { return }
+    let views: [SideView; 3] = [.Files, .Changes, .Found]
+    let now = side_view(s)
+    for k in 0..3u64 {
+        let x = m[k]
+        let w = m[k + 1u64] - x
+        if w <= 0.0 { continue }
+        let on = s.side && now == views[k]
+        let lit = s.zone == .SideTabs(k)
+        if on || lit { round_fill(mut v, x + 1.0, 3.0, w - 2.0, STATUS_H - 5.0, 4.0, ink(if on { raised(th) } else { hovered(th) })) }
+        let fg = ink(if on || lit { th.fg } else { dimmed(th) })
+        if k == 1u64 {
+            paint_branch_icon(mut v, x + 8.5, 6.5, fg)
+            if s.git.count > 0u64 { label(mut v, "${s.git.count}", x + VIEW_BTN - 5.0, 0.0, w - VIEW_BTN + 4.0, STATUS_H, fg, sans()) }
+        } else { label_mid(mut v, if k == 0u64 { GLYPH_PAGE } else { GLYPH_SEARCH }, x, 0.0, w, STATUS_H, fg, glyph(12.0)) }
+    }
+    if s.branch.len() > 0u64 { fill(mut v, m[3u64] + 4.0, 7.0, 1.0, STATUS_H - 13.0, ink(edge(th))) }
 }
 
 /// Buttons of the bar, left to right, against its right end: the left edge and width of each.
@@ -95,9 +128,15 @@ fn bar_taken(s: State) -> bool {
     wide: [f32; 3] = [0.0, 0.0, 0.0]
 }
 
-fn bar_map(mut v: ui.View<Msg>, s: State, width: f32) -> BarMap {
+fn bar_map(mut v: ui.View<Msg>, s: State, width: f32, text_x: f32) -> BarMap {
     let m = BarMap { kind: bar_kind(s) }
     if m.kind == .Nothing { return m }
+    if m.kind == .Binned {
+        // Undo stands right after what it undoes.
+        m.wide[0u64] = std.f32.round(v.measure_text(bar_button(s, m.kind, 0u64), sans())) + 20.0
+        m.at[0u64] = std.f32.min(text_x + std.f32.ceil(v.measure_text(s.note, sans())) + 12.0, width - 6.0 - m.wide[0u64])
+        return m
+    }
     let x = width - 6.0
     let k = bar_count(s, m.kind)
     while k > 0u64 {
@@ -117,7 +156,7 @@ fn bar_at(m: BarMap, x: f32) -> u64 {
 }
 
 fn paint_bar(mut v: ui.View<Msg>, s: State, m: BarMap, th: Theme) {
-    let red = m.kind != .Fix && m.kind != .Merge
+    let red = m.kind != .Fix && m.kind != .Merge && m.kind != .Binned
     for k in 0..3u64 {
         if m.wide[k] <= 0.0 { continue }
         let lit = s.zone == .Bar(k)
@@ -162,7 +201,7 @@ fn paint_branch_icon(mut v: ui.View<Msg>, x: f32, y: f32, fg: ui.Color) {
 /// Width of the branch button on the left of the bar, 0 without one.
 fn status_branch_w(mut v: ui.View<Msg>, s: State) -> f32 {
     if s.branch.len() == 0u64 || bar_taken(s) { return 0.0 }
-    let wide = v.measure_text(s.branch, sans()) + 36.0
+    let wide = v.measure_text(s.branch, sans()) + 18.0
     let state = branch_state(s)
     if state.len() > 0u64 { wide + v.measure_text(state, sans()) + 12.0 } else { wide }
 }
@@ -170,16 +209,17 @@ fn status_branch_w(mut v: ui.View<Msg>, s: State) -> f32 {
 fn paint_branch_chip(mut v: ui.View<Msg>, s: State, bw: f32, th: Theme, base_color: ui.Color) {
     let hover = s.zone == .Branch
     let active = s.mode == .Choose && (s.choosing == .GitHub || s.choosing == .Branch)
+    let left = status_shift(s) + 6.0
     if hover || active {
-        round_fill(mut v, 6.0, 3.0, bw - 2.0, STATUS_H - 5.0, 4.0, ink(if active { raised(th) } else { hovered(th) }))
+        round_fill(mut v, left, 3.0, bw - 2.0, STATUS_H - 5.0, 4.0, ink(if active { raised(th) } else { hovered(th) }))
     }
     let fg = if hover || active { ink(th.fg) } else { base_color }
-    paint_branch_icon(mut v, 13.0, 6.5, fg)
-    label(mut v, s.branch, 28.0, 0.0, bw - 30.0, STATUS_H, fg, sans())
+    let wide = v.measure_text(s.branch, sans())
+    label(mut v, s.branch, left + 8.0, 0.0, wide + 4.0, STATUS_H, fg, sans())
     let state = branch_state(s)
     if state.len() > 0u64 {
-        let x = 40.0 + v.measure_text(s.branch, sans())
-        label(mut v, state, x, 0.0, bw - x + 6.0, STATUS_H, ink(faint(th)), sans())
+        let x = 20.0 + wide
+        label(mut v, state, left + x, 0.0, bw - x, STATUS_H, ink(faint(th)), sans())
     }
 }
 
@@ -232,7 +272,7 @@ fn paint_lsp_chip(mut v: ui.View<Msg>, s: State, d: Doc, x: f32, w: f32, th: The
 fn paint_status(mut v: ui.View<Msg>, s: State, width: f32, marks: [f32; 5], branch_w: f32, lsp_w: f32, bar: BarMap) {
     let th = theme(s.theme)
     let n = s.cur
-    if bar.kind != .Nothing && bar.kind != .Fix && bar.kind != .Merge {
+    if bar.kind != .Nothing && bar.kind != .Fix && bar.kind != .Merge && bar.kind != .Binned {
         fill(mut v, 0.0, 0.0, width, STATUS_H, ink(ALARM_RED))
         label(mut v, bar_words(s, bar.kind), 16.0, 0.0, std.f32.max(bar.at[0u64] - 28.0, 40.0), STATUS_H, ink(0xffffff), sans())
         paint_bar(mut v, s, bar, th)
@@ -245,15 +285,14 @@ fn paint_status(mut v: ui.View<Msg>, s: State, width: f32, marks: [f32; 5], bran
         label(mut v, "${prefix}${s.vim.line}", 16.0, 0.0, width - 32.0, STATUS_H, ink(th.fg), ui.Font.sized(12.0, ui.FACE_MONO))
         return
     }
-    let left_x: f32 = 16.0
-    if branch_w > 0.0 {
-        paint_branch_chip(mut v, s, branch_w, th, color)
-        left_x = branch_w + 14.0
-    }
-    if lsp_w > 0.0 {
-        let chip_x = if branch_w > 0.0 { branch_w + 10.0 } else { 8.0 }
-        paint_lsp_chip(mut v, s, s.docs[n], chip_x, lsp_w, th, color)
-        left_x = chip_x + lsp_w + 10.0
+    paint_views(mut v, s, th)
+    if branch_w > 0.0 { paint_branch_chip(mut v, s, branch_w, th, color) }
+    if lsp_w > 0.0 { paint_lsp_chip(mut v, s, s.docs[n], status_lsp_x(s, branch_w), lsp_w, th, color) }
+    let left_x = status_text_x(s, branch_w, lsp_w)
+    if bar.kind == .Binned {
+        label(mut v, s.note, left_x, 0.0, std.f32.max(bar.at[0u64] - left_x - 8.0, 20.0), STATUS_H, ink(th.fg), sans())
+        paint_bar(mut v, s, bar, th)
+        return
     }
     if bar.kind == .Merge {
         label(mut v, bar_words(s, bar.kind), left_x + 2.0, 0.0, std.f32.max(bar.at[0u64] - left_x - 14.0, 40.0), STATUS_H, ink(th.fg), sans())

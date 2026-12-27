@@ -169,11 +169,8 @@ fn more_x(st: Strip) -> f32 { st.x + st.room - TAB_MORE }
 @derive(Copy) pub struct TopMap {
     /// Where the folder's name ends (0 when it is not shown), and the side bar button starts.
     name_end: f32 = 0.0
-    /// The Files, Changes and Search buttons beside the name; `changes_w` is 0 when there are none.
-    files_x: f32 = 0.0
-    changes_x: f32 = 0.0
-    changes_w: f32 = 0.0
-    search_x: f32 = 0.0
+    /// The button for what the view on show does (0 when it has none), left of the side bar button.
+    act: f32 = 0.0
     toggle: f32 = 0.0
     n: u64 = 1
     bars: [Strip; 6] = [Strip {}; 6]
@@ -185,29 +182,40 @@ fn toggle_x(s: State) -> f32 { block_w(s) - TOGGLE_W - 6.0 }
 fn name_end(s: State) -> f32 {
     if !s.side { return 0.0 }
     let wide = if s.no_folder { sans_w(NO_FOLDER, 0u64, .Bold) } else { sans_w(s.root, name_from(s.root), .Bold) }
-    std.f32.min(NAME_X + std.f32.ceil(wide) + 34.0, views_x(s) - 4.0)
+    std.f32.min(NAME_X + std.f32.ceil(wide) + 34.0, act_x(s) - 4.0)
 }
 
-/// Width of the Changes button with its count, 0 without a repository.
-fn changes_btn_w(s: State) -> f32 {
-    if !s.side || s.branch.len() == 0u64 { return 0.0 }
-    if s.git.count == 0u64 { return VIEW_BTN }
-    VIEW_BTN + std.f32.ceil(sans_w("${s.git.count}", 0u64, .Text)) + 4.0
+/// Whether the view on show has a button over the sidebar: a new file, or the Git menu.
+fn has_act(s: State) -> bool {
+    if !s.side || s.no_folder { return false }
+    let view = side_view(s)
+    view == .Files || view == .Changes
 }
 
-/// Where the sidebar view buttons start, or the side bar button when there are none.
-fn views_x(s: State) -> f32 {
-    let w = changes_btn_w(s)
-    if w == 0.0 { toggle_x(s) } else { toggle_x(s) - 4.0 - VIEW_BTN - w - VIEW_BTN }
+/// Where that button starts, or the side bar button when there is none.
+fn act_x(s: State) -> f32 { if has_act(s) { toggle_x(s) - VIEW_BTN - 2.0 } else { toggle_x(s) } }
+
+/// The buttons of the status bar that bring up a view of the sidebar: where Files, Changes and
+/// Search start, and where Search ends. Changes has no width without a repository.
+fn views_map(s: State) -> [f32; 4] {
+    if bar_taken(s) { return [0.0, 0.0, 0.0, 0.0] }
+    let changes = VIEW_X + VIEW_BTN
+    let search = changes + if s.branch.len() == 0u64 { 0.0 }
+        else if s.git.count == 0u64 { VIEW_BTN }
+        else { VIEW_BTN + std.f32.ceil(sans_w("${s.git.count}", 0u64, .Text)) + 4.0 }
+    [VIEW_X, changes, search, search + VIEW_BTN]
+}
+
+/// The view button under `x`, or `NONE`.
+fn view_at(m: [f32; 4], x: f32) -> u64 {
+    for k in 0..3u64 { if x >= m[k] && x < m[k + 1u64] { return k } }
+    NONE
 }
 
 fn top_map(s: State) -> TopMap { top_map_in(s, pane_boxes(s)) }
 
 fn top_map_in(s: State, boxes: [PaneBox; 6]) -> TopMap {
-    let cw = changes_btn_w(s)
-    let vx = views_x(s)
-    let cx = vx + VIEW_BTN
-    let m = TopMap { name_end: name_end(s), files_x: vx, changes_x: cx, changes_w: cw, search_x: cx + cw, toggle: toggle_x(s), n: std.num.min(pane_count(s), MAX_PANES) }
+    let m = TopMap { name_end: name_end(s), act: if has_act(s) { act_x(s) } else { 0.0 }, toggle: toggle_x(s), n: std.num.min(pane_count(s), MAX_PANES) }
     for p in 0..m.n { m.bars[p] = bar_in(s, p, boxes[p]) }
     m
 }
@@ -227,9 +235,7 @@ fn top_zone(m: TopMap, x: f32, y: f32) -> Zone {
     if y < TAB_H {
         if x < NAME_X { return if x >= 0.0 { .Title(0u64) } else { .Nowhere } }
         if x < m.name_end { return .Folder }
-        if m.changes_w > 0.0 && x >= m.files_x && x < m.changes_x { return .SideTabs(0u64) }
-        if m.changes_w > 0.0 && x >= m.changes_x && x < m.search_x { return .SideTabs(1u64) }
-        if m.changes_w > 0.0 && x >= m.search_x && x < m.search_x + VIEW_BTN { return .SideTabs(2u64) }
+        if m.act > 0.0 && x >= m.act && x < m.act + VIEW_BTN { return .SideAct }
         if x >= m.toggle && x < m.toggle + TOGGLE_W { return .SideToggle }
     }
     let p = top_pane(m, x, y)
@@ -247,7 +253,7 @@ fn top_zone(m: TopMap, x: f32, y: f32) -> Zone {
 fn free_spans(s: State) -> FreeBar {
     if s.menu != .Closed { return FreeBar {} }
     let out = FreeBar {}
-    if s.side { put_span(mut out, 0u64, pack_span(name_end(s) + 1.0, views_x(s))) }
+    if s.side { put_span(mut out, 0u64, pack_span(name_end(s) + 1.0, act_x(s))) }
     for p in 0..std.num.min(pane_count(s), MAX_PANES) {
         let st = bar(s, p)
         // Only what is in the window's own bar.
@@ -325,7 +331,7 @@ fn lists(m: Mode) -> bool { m == .Goto || m == .Command || m == .Symbol || m == 
 
 /// Rows the open palette lists.
 fn pal_rows(s: State) -> u64 {
-    if !lists(s.mode) && s.mode != .Search && s.mode != .SearchReplaceWith && s.mode != .ConfirmReplace { return 0u64 }
+    if !lists(s.mode) && s.mode != .Search { return 0u64 }
     if s.mode == .Goto && s.query.len() > 0u64 && s.query.byte(0u64) == ':' { return 0u64 }
     std.num.min(s.hits.len(), pal_fit(s))
 }

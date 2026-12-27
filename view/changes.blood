@@ -1,6 +1,7 @@
 namespace hema
 
-// Paints the sidebar's tabs, the changes and a file's commits. Only rows in view are drawn.
+// Paints the sidebar's views of Git and of the search, and its text fields. Only rows in view are
+// drawn.
 
 /// The strip over the rows, painted after them: they scroll away under it.
 fn paint_side_head(mut v: ui.View<Msg>, th: Theme, side: f32, tall: f32) {
@@ -42,224 +43,333 @@ fn change_badge_color(th: Theme, kind: u8) -> u32 {
     else { th.number }
 }
 
-/// A small square icon button in the Changes sidebar.
-fn change_icon_btn(mut v: ui.View<Msg>, th: Theme, icon: str, x: f32, y: f32, hover: bool, danger: bool) {
-    if hover { round_fill(mut v, x, y + 3.0, CHANGE_BTN_W, SIDE_ROW - 6.0, 4.0, ink(raised(th))) }
+/// A small icon button at the end of a row `tall` high.
+fn change_icon_btn(mut v: ui.View<Msg>, th: Theme, icon: str, x: f32, y: f32, tall: f32, hover: bool, danger: bool) {
+    if hover { round_fill(mut v, x, y + tall / 2.0 - 10.0, CHANGE_BTN_W, 20.0, 4.0, ink(picked(th))) }
     let color = if hover && danger { th.removed } else if hover { th.fg } else { dimmed(th) }
-    label_mid(mut v, icon, x, y, CHANGE_BTN_W, SIDE_ROW, ink(color), glyph(11.0))
+    label_mid(mut v, icon, x, y, CHANGE_BTN_W, tall, ink(color), glyph(11.0))
 }
 
-fn paint_changes(mut v: ui.View<Msg>, s: State, height: f32) {
-    let th = theme(s.theme)
-    let side = side_w(s)
-    let right = side - 16.0
-    let shown = copy_str(s.docs[s.cur].diff_path)
-    let shown_staged = s.docs[s.cur].view_mode == .Diff && s.docs[s.cur].diff_of == .Staged
-    let head = change_head(s)
-    let head_font = ui.Font.sized(11.5, FACE_SANS_BOLD)
-    let count_font = ui.Font.sized(10.5, FACE_SANS_BOLD)
-    let k = (s.change_top / SIDE_ROW).to_u64()
-    while k < s.git_rows.len() {
-        let y = head + k.to_f32() * SIDE_ROW - s.change_top
-        if y < head { k += 1u64; continue }
-        if y > height - CHANGE_FOOT { break }
-        let over = s.zone == .Change(k) || s.zone == .ChangeAct(k) || s.zone == .ChangeDiscard(k)
-        match s.git_rows[k] {
-            .Head(g) => {
-                let name = if g == 0u64 { "Staged" } else if g == 1u64 { "Not staged" } else { "Stashes" }
-                let count = if g == 0u64 { s.git.staged.len() } else if g == 1u64 { s.git.loose.len() } else { s.stashes.len() }
-                let stripe = if g == 0u64 { th.added } else if g == 1u64 { th.number } else { faint(th) }
-                round_fill(mut v, 8.0, y + 2.0, side - 16.0, SIDE_ROW - 4.0, 5.0, ink(mix(th.side, th.fg, 16u32)))
-                round_fill(mut v, 12.0, y + 7.0, 2.5, SIDE_ROW - 14.0, 1.5, ink(stripe))
-                let tw = v.measure_text(name, head_font)
-                label(mut v, name, 20.0, y, tw + 4.0, SIDE_ROW, ink(soft(th)), head_font)
-                let ct = "${count}"
-                let cw = std.f32.max(v.measure_text(ct, count_font) + 10.0, 18.0)
-                round_fill(mut v, 20.0 + tw + 6.0, y + 5.0, cw, SIDE_ROW - 10.0, 4.0, ink(mix(th.side, th.fg, 28u32)))
-                label_mid(mut v, ct, 20.0 + tw + 6.0, y + 5.0, cw, SIDE_ROW - 10.0, ink(dimmed(th)), count_font)
-                let bx = side - CHANGE_BTN_PAD - CHANGE_BTN_W
-                if g == 0u64 {
-                    change_icon_btn(mut v, th, GLYPH_MINUS, bx, y, s.zone == .ChangeAct(k), false)
-                } else if g == 1u64 {
-                    change_icon_btn(mut v, th, GLYPH_ADD, bx, y, s.zone == .ChangeAct(k), false)
-                }
-            }
-            .Staged(f) => paint_changed(mut v, s, th, s.git.staged[f], k, y, side, over, s.git.staged[f].path == shown && shown_staged, mix(th.side, th.added, 72u32), true)
-            .Loose(f) => paint_changed(mut v, s, th, s.git.loose[f], k, y, side, over, s.git.loose[f].path == shown && !shown_staged, mix(th.side, th.number, 72u32), false)
-            .Kept(f) => {
-                if over { round_fill(mut v, 8.0, y + 1.0, side - 16.0, SIDE_ROW - 2.0, 6.0, ink(hovered(th))) }
-                fill(mut v, 12.5, y, 1.5, SIDE_ROW, ink(seam(th)))
-                label(mut v, stash_name(s.stashes[f]), 22.0, y, right - 30.0, SIDE_ROW, ink(if over { th.fg } else { soft(th) }), sans())
-            }
-        }
-        k += 1u64
-    }
-    if s.git.ready && s.git_rows.is_empty() {
-        label_mid(mut v, "Working tree clean", 8.0, head + 18.0, side - 16.0, SIDE_ROW, ink(faint(th)), sans())
-    }
-    // The rows scroll away under these.
-    fill(mut v, 0.0, 0.0, side - 1.0, head - 6.0, ink(th.side))
-    paint_side_head(mut v, th, side, head - 2.0)
-    paint_composer(mut v, s, th, side)
-    let busy = s.git_busy.len() > 0u64
-    // What there is to send and fetch.
-    let y = height - CHANGE_FOOT
-    fill(mut v, 0.0, y, side - 1.0, CHANGE_FOOT, ink(th.side))
-    let w = side - 16.0 - COMMIT_WAYS_W - 6.0
-    side_button(mut v, th, sync_label(s), 8.0, y + 8.0, w, 30.0, s.zone == .Commit(GIT_SYNC), !busy)
-    side_button(mut v, th, "…", side - 8.0 - COMMIT_WAYS_W, y + 8.0, COMMIT_WAYS_W, 30.0, s.zone == .Commit(GIT_MORE), !busy)
-    paint_side_scroll(mut v, s, height, side)
+/// What a row under the pointer or on show stands on.
+fn row_back(mut v: ui.View<Msg>, th: Theme, y: f32, side: f32, on: bool, over: bool) {
+    if on || over { round_fill(mut v, 8.0, y + 1.0, side - 16.0, SIDE_ROW - 2.0, 6.0, ink(if on { raised(th) } else { hovered(th) })) }
 }
 
-/// The message and the buttons that commit it, in one box. Only the lines in view are drawn.
+// ---- fields -----------------------------------------------------------------
+
+/// The text of the field with the keyboard, from byte `a` to `e` of `text`: what is selected, and
+/// the caret. A line longer than its room is moved to keep the caret in sight.
+fn paint_typed(mut v: ui.View<Msg>, s: State, th: Theme, text: str, a: u64, e: u64, x: f32, y: f32, room: f32, tall: f32) {
+    let n = text.len()
+    let caret = n - std.num.min(s.side_tail, n)
+    let other = n - std.num.min(s.side_mark, n)
+    let lo = std.num.min(caret, other)
+    let hi = std.num.max(caret, other)
+    let here = caret >= a && caret <= e
+    let from = a
+    while here && from < caret && v.measure_text(text[from..caret], sans()) > room {
+        from = std.num.min(from + 8u64, caret)
+        while from < caret && is_cont(text.byte(from)) { from += 1u64 }
+    }
+    if lo < hi && lo <= e && hi > from {
+        let x0 = std.f32.min(v.measure_text(text[from..std.num.max(lo, from)], sans()), room)
+        let x1 = std.f32.min(v.measure_text(text[from..std.num.min(hi, e)], sans()), room)
+        fill(mut v, x + x0, y, x1 - x0, tall, ink(picked(th)))
+    }
+    label(mut v, text[from..e], x, y, room, tall, ink(th.fg), sans())
+    if here { fill(mut v, x + v.measure_text(text[from..caret], sans()), y + 1.0, 1.5, tall - 2.0, ink(th.accent)) }
+}
+
+fn paint_field_box(mut v: ui.View<Msg>, th: Theme, x: f32, y: f32, w: f32, h: f32, live: bool) {
+    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, y, w, h), fill: ink(th.bg), radius: 6.0, border_w: 1.0, border_color: ink(if live { faint(th) } else { edge(th) }) })
+}
+
+/// A field of one line, `w` wide with `room` for its text. `hint` stands in it while it is empty.
+fn paint_side_field(mut v: ui.View<Msg>, s: State, th: Theme, f: SideField, hint: str, y: f32, w: f32, room: f32) {
+    let live = typing_in(s) == f
+    paint_field_box(mut v, th, 8.0, y, w, HUNT_BOX_H, live)
+    let text = side_text(s, f)
+    if text.len() == 0u64 { label(mut v, hint, SIDE_TEXT_X + if live { 4.0 } else { 0.0 }, y, room, HUNT_BOX_H, ink(faint(th)), sans()) }
+    let top = y + 5.0
+    let tall = HUNT_BOX_H - 10.0
+    if live { paint_typed(mut v, s, th, text, 0u64, text.len(), SIDE_TEXT_X, top, room, tall) }
+    else { label(mut v, text, SIDE_TEXT_X, top, room, tall, ink(th.fg), sans()) }
+}
+
+/// The message box and the buttons under it.
 fn paint_composer(mut v: ui.View<Msg>, s: State, th: Theme, side: f32) {
     let wide = side - 16.0
     let tall = commit_box_h(s)
-    let at = ui.Rect.new(8.0, COMMIT_Y, wide, tall)
-    let _ = v.paint_rect(ui.PaintRect { at, fill: ink(th.bg), radius: 6.0, border_w: 1.0, border_color: ink(if s.commit_on { faint(th) } else { edge(th) }) })
+    let live = typing_in(s) == .Commit
+    paint_field_box(mut v, th, 8.0, COMMIT_Y, wide, tall, live)
     let room = wide - 22.0
     let text = copy_str(s.commit_text)
     let n = text.len()
-    let caret = n - std.num.min(s.commit_tail, n)
-    let other = n - std.num.min(s.commit_mark, n)
-    let from_sel = std.num.min(caret, other)
-    let to_sel = std.num.max(caret, other)
-    let rows = ((tall - 12.0 - COMMIT_BAR) / COMMIT_LINE).to_u64()
+    let caret = n - std.num.min(s.side_tail, n)
+    let rows = ((tall - 12.0) / COMMIT_LINE).to_u64()
     // The line with the caret is always one of those in view.
     let caret_row: u64 = 0
-    for k in 0..caret { if text.byte(k) == 10u8 { caret_row += 1u64 } }
+    if live { for k in 0..caret { if text.byte(k) == 10u8 { caret_row += 1u64 } } }
     let skip = if caret_row + 1u64 > rows { caret_row + 1u64 - rows } else { 0u64 }
     let a: u64 = 0
     for _k in 0..skip { a = std.num.min(std.bytes.find_byte(text, a, n, 10u8) + 1u64, n) }
-    if n == 0u64 { label(mut v, "Commit message", if s.commit_on { 22.0 } else { 18.0 }, COMMIT_Y + 6.0, room, COMMIT_LINE, ink(faint(th)), sans()) }
     let y = COMMIT_Y + 6.0
+    if n == 0u64 { label(mut v, "Commit message", SIDE_TEXT_X + if live { 4.0 } else { 0.0 }, y, room, COMMIT_LINE, ink(faint(th)), sans()) }
     for _row in 0..rows {
         let e = std.bytes.find_byte(text, a, n, 10u8)
-        let here = caret >= a && caret <= e
-        // The line being typed scrolls sideways to keep its caret in sight.
-        let from = a
-        while here && from < caret && v.measure_text(text[from..caret], sans()) > room {
-            from = std.num.min(from + 8u64, caret)
-            while from < caret && is_cont(text.byte(from)) { from += 1u64 }
-        }
-        if s.commit_on && from_sel < to_sel && from_sel <= e && to_sel > from {
-            let x0 = v.measure_text(text[from..std.num.max(from_sel, from)], sans())
-            let x1 = v.measure_text(text[from..std.num.min(to_sel, e)], sans())
-            fill(mut v, 18.0 + x0, y, std.f32.min(x1, room) - std.f32.min(x0, room), COMMIT_LINE, ink(picked(th)))
-        }
-        label(mut v, text[from..e], 18.0, y, room, COMMIT_LINE, ink(th.fg), sans())
-        if s.commit_on && here { fill(mut v, 18.0 + v.measure_text(text[from..caret], sans()), y + 2.0, 2.0, COMMIT_LINE - 4.0, ink(th.accent)) }
+        if live { paint_typed(mut v, s, th, text, a, e, SIDE_TEXT_X, y, room, COMMIT_LINE) }
+        else { label(mut v, text[a..e], SIDE_TEXT_X, y, room, COMMIT_LINE, ink(th.fg), sans()) }
         if e >= n { break }
         a = e + 1u64
         y += COMMIT_LINE
     }
-    let by = COMMIT_Y + tall - COMMIT_BAR + 3.0
-    // How long the summary line is, once it is longer than Git shows well.
-    let first = std.bytes.find_byte(text, 0u64, n, 10u8)
-    if first > 50u64 { label_end(mut v, "${first}", side - 44.0, COMMIT_Y + 6.0, 28.0, COMMIT_LINE, ink(th.number), sans()) }
-    let has_msg = s.commit_text.trim().len() > 0u64
-    let can = s.git.count > 0u64 && s.git_busy.len() == 0u64
-    let ways = side - 14.0 - COMMIT_WAYS_W
-    let go: f32 = 14.0
-    let go_w = std.f32.max(ways - 6.0 - go, 40.0)
+    let by = COMMIT_Y + tall + COMMIT_GAP
+    let small = small_sync(s)
+    let go_w = if small { wide - COMMIT_SYNC_W - COMMIT_GAP } else { wide }
+    let can = commit_can(s)
     let lit = s.zone == .Commit(GIT_GO)
-    let btn_fill = if !can { hovered(th) }
-        else if has_msg { mix(th.bg, th.accent, if lit { 76u32 } else { 52u32 }) }
-        else if lit { mix(th.side, th.fg, 40u32) }
-        else { raised(th) }
-    let btn_edge = if can && has_msg { mix(th.bg, th.accent, if lit { 140u32 } else { 100u32 }) } else { btn_fill }
-    let btn_ink = if !can { faint(th) } else if has_msg { th.fg } else { soft(th) }
-    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(go, by, go_w, COMMIT_BTN), fill: ink(btn_fill), radius: 5.0, border_w: 1.0, border_color: ink(btn_edge) })
-    label_mid(mut v, commit_label(s), go, by, go_w, COMMIT_BTN, ink(btn_ink), sans())
-    side_button(mut v, th, "▾", ways, by, COMMIT_WAYS_W, COMMIT_BTN, s.zone == .Commit(GIT_WAYS), s.git_busy.len() == 0u64)
+    let back = if !can { hovered(th) } else { mix(th.bg, th.accent, if lit { 110u32 } else { 84u32 }) }
+    round_fill(mut v, 8.0, by, go_w, COMMIT_BTN, 6.0, ink(back))
+    label_mid(mut v, commit_label(s), 8.0, by, go_w, COMMIT_BTN, ink(if can { th.fg } else { faint(th) }), sans())
+    if small {
+        let name = if git_sync(s) == .Pull { "↓ ${s.git.behind}" } else { "↑ ${s.git.ahead}" }
+        side_button(mut v, th, name, side - 8.0 - COMMIT_SYNC_W, by, COMMIT_SYNC_W, COMMIT_BTN, s.zone == .Commit(GIT_SYNC), s.git_busy.len() == 0u64)
+    }
 }
 
-fn paint_changed(mut v: ui.View<Msg>, s: State, th: Theme, f: ChangedFile, k: u64, y: f32, side: f32, over: bool, on: bool, guide: u32, staged: bool) {
-    let right = side - 16.0
-    if on || over { round_fill(mut v, 8.0, y + 1.0, side - 16.0, SIDE_ROW - 2.0, 6.0, ink(if on { raised(th) } else { hovered(th) })) }
-    fill(mut v, 12.5, y, 1.5, SIDE_ROW, ink(guide))
-    let end = right
+// ---- the changes ------------------------------------------------------------
+
+fn paint_changes(mut v: ui.View<Msg>, s: State, height: f32) {
+    let th = theme(s.theme)
+    let side = side_w(s)
+    let head = change_head(s)
+    let m = s.git_lay
+    for j in 0..m.n {
+        let y = head + m.y[j] - s.change_top
+        if y > height { break }
+        // Text shows through what is painted over it, so a row half under the button is left out.
+        if y >= head { paint_section(mut v, s, th, m.id[j], m.first[j], y, side) }
+        let gone = (head - y - SECTION_H) / SIDE_ROW
+        let k = 1u64 + if gone > 0.0 { std.f32.ceil(gone).to_u64() } else { 0u64 }
+        while k < m.rows[j] {
+            let at = y + SECTION_H + (k - 1u64).to_f32() * SIDE_ROW
+            if at > height { break }
+            paint_git_row(mut v, s, th, m.first[j] + k, at, side)
+            k += 1u64
+        }
+    }
+    // The rows scroll away under these.
+    paint_side_head(mut v, th, side, head)
+    paint_composer(mut v, s, th, side)
+    paint_side_scroll(mut v, s, height, side)
+}
+
+/// The head of a section: a line over it, whether it is open, its name and how much it holds.
+fn paint_section(mut v: ui.View<Msg>, s: State, th: Theme, sec: u64, k: u64, y: f32, side: f32) {
+    let over = is_over(s, k)
+    fill(mut v, 0.0, y, side - 1.0, 1.0, ink(edge(th)))
+    label_mid(mut v, if s.git_open[sec] { GLYPH_DOWN } else { GLYPH_RIGHT }, 12.0, y, 12.0, SECTION_H, ink(if over { th.fg } else { dimmed(th) }), glyph(8.0))
+    let name = if sec == SEC_STAGED { "Staged" } else if sec == SEC_LOOSE { "Changes" } else if sec == SEC_STASHES { "Stashes" } else if sec == SEC_COMMITS { "Commits" } else { "This file" }
+    let bold = ui.Font.sized(SANS_PT, FACE_SANS_BOLD)
+    let end = 30.0 + v.measure_text(name, bold)
+    label(mut v, name, 30.0, y, end - 26.0, SECTION_H, ink(th.fg), bold)
+    let count = if sec == SEC_STAGED { "${s.git.staged.len()}" }
+        else if sec == SEC_LOOSE { "${s.git.loose.len()}" }
+        else if sec == SEC_STASHES { if s.stashes.is_empty() { copy_str("") } else { "${s.stashes.len()}" } }
+        else if sec == SEC_COMMITS { if s.git.ahead > 0u64 { "${s.git.ahead} to push" } else { copy_str("") } }
+        else { base_name(s.own_path) }
+    let btn = side - CHANGE_BTN_PAD - CHANGE_BTN_W
+    label(mut v, count, end + 8.0, y, std.f32.max(btn - end - 12.0, 10.0), SECTION_H, ink(dimmed(th)), sans())
+    if change_act(s, k).len() > 0u64 { change_icon_btn(mut v, th, if sec == SEC_STAGED { GLYPH_MINUS } else { GLYPH_ADD }, btn, y, SECTION_H, s.zone == .ChangeAct(k), false) }
+}
+
+fn is_over(s: State, k: u64) -> bool { s.zone == .Change(k) || s.zone == .ChangeAct(k) || s.zone == .ChangeDiscard(k) }
+
+fn paint_git_row(mut v: ui.View<Msg>, s: State, th: Theme, k: u64, y: f32, side: f32) {
+    if k >= s.git_rows.len() { return }
+    if s.git_ask != .Nothing && s.git_ask_at == k { paint_ask(mut v, s, th, k, y, side); return }
+    let over = is_over(s, k)
+    let d = s.docs[s.cur]
+    let diff = d.view_mode == .Diff
+    match s.git_rows[k] {
+        .Head(_) => {}
+        .Staged(f) => paint_changed(mut v, s, th, s.git.staged[f], k, y, side, over, diff && d.diff_of == .Staged && d.diff_path == s.git.staged[f].path)
+        .Loose(f) => paint_changed(mut v, s, th, s.git.loose[f], k, y, side, over, diff && d.diff_of != .Staged && d.diff_path == s.git.loose[f].path)
+        .Kept(f) => {
+            row_back(mut v, th, y, side, false, over)
+            let end = side - 16.0
+            if over {
+                let bx = side - CHANGE_BTN_PAD - CHANGE_BTN_W
+                let dx = bx - CHANGE_BTN_GAP - CHANGE_BTN_W
+                change_icon_btn(mut v, th, GLYPH_UNDO, dx, y, SIDE_ROW, s.zone == .ChangeDiscard(k), false)
+                change_icon_btn(mut v, th, GLYPH_BIN, bx, y, SIDE_ROW, s.zone == .ChangeAct(k), true)
+                end = dx - 6.0
+            } else { end = paint_age(mut v, th, short_words(s.stashes[f].age), y, end) }
+            label(mut v, stash_name(s.stashes[f]), ROW_NAME_X, y, std.f32.max(end - ROW_NAME_X, 20.0), SIDE_ROW, ink(if over { th.fg } else { soft(th) }), sans())
+        }
+        .Commit(f) => paint_commit(mut v, s, th, s.git_commits[f], y, side, over, f < s.git.ahead)
+        .Own(f) => paint_commit(mut v, s, th, s.own_commits[f], y, side, over, false)
+        .Part(f) => {
+            row_back(mut v, th, y, side, false, over)
+            let file = s.git_parts[f]
+            label_end(mut v, change_badge(file.kind), side - 32.0, y, 16.0, SIDE_ROW, ink(change_badge_color(th, file.kind)), ui.Font.sized(11.5, FACE_SANS_BOLD))
+            paint_path(mut v, th, file.path, ROW_NAME_X + 16.0, y, side - 38.0, over)
+        }
+        .Empty(sec) => {
+            let text = if sec == SEC_STASHES { "None" }
+                else if sec == SEC_OWN { if s.own_ready { "Not committed yet" } else { "Loading…" } }
+                else if sec == SEC_COMMITS { if s.git.tip == 0u64 { "Nothing committed yet" } else { "Loading…" } }
+                else if s.git_parts_ready { "No files" } else { "Loading…" }
+            label(mut v, text, ROW_NAME_X + if sec == SEC_PARTS { 16.0 } else { 0.0 }, y, side - 60.0, SIDE_ROW, ink(faint(th)), sans())
+        }
+    }
+}
+
+/// How old something is, against the right end. Where the text before it has to stop.
+fn paint_age(mut v: ui.View<Msg>, th: Theme, age: str, y: f32, end: f32) -> f32 {
+    let w = v.measure_text(age, sans()) + 2.0
+    label(mut v, age, end - w, y, w + 2.0, SIDE_ROW, ink(faint(th)), sans())
+    end - w - 8.0
+}
+
+fn paint_commit(mut v: ui.View<Msg>, s: State, th: Theme, c: CommitInfo, y: f32, side: f32, over: bool, ahead: bool) {
+    row_back(mut v, th, y, side, false, over)
+    let end = paint_age(mut v, th, short_age(c.author_time, s.now_sec), y, side - 16.0)
+    if ahead {
+        label_mid(mut v, "↑", end - 10.0, y, 12.0, SIDE_ROW, ink(th.number), sans())
+        end -= 16.0
+    }
+    label(mut v, c.summary, ROW_NAME_X, y, std.f32.max(end - ROW_NAME_X, 20.0), SIDE_ROW, ink(if over { th.fg } else { soft(th) }), sans())
+}
+
+/// An age that leaves room for what it is the age of.
+fn short_age(then: i64, now: i64) -> str {
+    let mins = std.num.max(now - then, 0i64) / 60i64
+    if mins < 1i64 { return copy_str("now") }
+    if mins < 60i64 { return "${mins}m" }
+    if mins < 1440i64 { return "${mins / 60i64}h" }
+    let days = mins / 1440i64
+    if days < 30i64 { "${days}d" } else if days < 365i64 { "${days / 30i64}mo" } else { "${days / 365i64}y" }
+}
+
+/// The same from git's own words, such as `3 days ago`.
+fn short_words(age: str) -> str {
+    let i: u64 = 0
+    while i < age.len() && age.byte(i) >= '0' && age.byte(i) <= '9' { i += 1u64 }
+    if i == 0u64 || i + 3u64 > age.len() { return copy_str(age) }
+    let unit = age.byte(i + 1u64)
+    if unit == 's' { return copy_str("now") }
+    if age[i + 1u64..age.len()].starts_with("mo") { "${copy_str(age[0u64..i])}mo" } else { "${copy_str(age[0u64..i])}${copy_str(age[i + 1u64..i + 2u64])}" }
+}
+
+/// A question about the row itself, with its two answers.
+fn paint_ask(mut v: ui.View<Msg>, s: State, th: Theme, k: u64, y: f32, side: f32) {
+    round_fill(mut v, 8.0, y + 1.0, side - 16.0, SIDE_ROW - 2.0, 6.0, ink(hovered(th)))
+    let no = side - CHANGE_BTN_PAD - ASK_NO_W
+    let yes = no - 4.0 - ASK_YES_W
+    let drop = s.git_ask == .DropStash
+    // The name keeps its place; the button beside it says what would happen to it.
+    let text = if drop { copy_str("Drop for good?") } else { change_name(s.git_ask_arg) }
+    label(mut v, text, ROW_NAME_X, y, std.f32.max(yes - ROW_NAME_X - 6.0, 10.0), SIDE_ROW, ink(th.fg), sans())
+    ask_button(mut v, th, if drop { "Drop" } else { "Discard" }, yes, y, ASK_YES_W, s.zone == .ChangeDiscard(k), true)
+    ask_button(mut v, th, "Keep", no, y, ASK_NO_W, s.zone == .ChangeAct(k), false)
+}
+
+fn ask_button(mut v: ui.View<Msg>, th: Theme, name: str, x: f32, y: f32, w: f32, hover: bool, danger: bool) {
+    round_fill(mut v, x, y + 3.0, w, SIDE_ROW - 6.0, 4.0, ink(if hover { mix(th.side, th.fg, 52u32) } else { picked(th) }))
+    label_mid(mut v, name, x, y, w, SIDE_ROW, ink(if danger { th.removed } else { th.fg }), sans())
+}
+
+/// A file's name, then its folder where there is room.
+fn paint_path(mut v: ui.View<Msg>, th: Theme, path: str, x: f32, y: f32, end: f32, bright: bool) {
+    let name = change_name(path)
+    let room = std.f32.max(end - x, 20.0)
+    let wide = v.measure_text(name, sans())
+    label(mut v, name, x, y, room, SIDE_ROW, ink(if bright { th.fg } else { soft(th) }), sans())
+    let dir = change_dir(path)
+    if dir.len() > 0u64 && wide + 28.0 < room { label(mut v, dir, x + wide + 8.0, y, room - wide - 8.0, SIDE_ROW, ink(faint(th)), sans()) }
+}
+
+fn paint_changed(mut v: ui.View<Msg>, s: State, th: Theme, f: ChangedFile, k: u64, y: f32, side: f32, over: bool, on: bool) {
+    row_back(mut v, th, y, side, on, over)
+    let bold = ui.Font.sized(11.5, FACE_SANS_BOLD)
+    let end = side - 16.0
     if over {
         let bx = side - CHANGE_BTN_PAD - CHANGE_BTN_W
-        if staged {
-            change_icon_btn(mut v, th, GLYPH_MINUS, bx, y, s.zone == .ChangeAct(k), false)
-            end = bx - 6.0
-        } else {
+        let loose = change_other(s, k).len() > 0u64
+        change_icon_btn(mut v, th, if loose { GLYPH_ADD } else { GLYPH_MINUS }, bx, y, SIDE_ROW, s.zone == .ChangeAct(k), false)
+        end = bx - 6.0
+        if loose {
             let dx = bx - CHANGE_BTN_GAP - CHANGE_BTN_W
-            change_icon_btn(mut v, th, GLYPH_UNDO, dx, y, s.zone == .ChangeDiscard(k), true)
-            change_icon_btn(mut v, th, GLYPH_ADD, bx, y, s.zone == .ChangeAct(k), false)
+            change_icon_btn(mut v, th, GLYPH_UNDO, dx, y, SIDE_ROW, s.zone == .ChangeDiscard(k), true)
             end = dx - 6.0
         }
     } else {
-        // Right-aligned color-coded Git status letter (`M`, `A`, `D`, `R`, `C`, `U`).
-        let badge = change_badge(f.kind)
-        let bw = v.measure_text(badge, ui.Font.sized(11.5, FACE_SANS_BOLD))
-        end -= bw
-        label(mut v, badge, end, y, bw + 4.0, SIDE_ROW, ink(change_badge_color(th, f.kind)), ui.Font.sized(11.5, FACE_SANS_BOLD))
-        end -= 8.0
-        if f.removed > 0u64 {
-            let t = "−${f.removed}"
-            let rw = v.measure_text(t, sans())
-            end -= rw
-            label(mut v, t, end, y, rw + 4.0, SIDE_ROW, ink(th.removed), sans())
-            end -= 6.0
-        }
-        if f.added > 0u64 {
-            let t = "+${f.added}"
-            let aw = v.measure_text(t, sans())
-            end -= aw
-            label(mut v, t, end, y, aw + 4.0, SIDE_ROW, ink(th.added), sans())
-            end -= 6.0
-        }
+        label_end(mut v, change_badge(f.kind), end - 16.0, y, 16.0, SIDE_ROW, ink(change_badge_color(th, f.kind)), bold)
+        end -= 22.0
     }
-    let name = change_name(f.path)
-    let name_room = std.f32.max(end - 28.0, 20.0)
-    let name_w = v.measure_text(name, sans())
-    label(mut v, name, 22.0, y, name_room, SIDE_ROW, ink(if on || over { th.fg } else { soft(th) }), sans())
-    // Show dimmed parent directory path when there is room so same-named files are distinct.
-    let dir = change_dir(f.path)
-    if dir.len() > 0u64 && name_w + 28.0 < name_room {
-        let dx = 22.0 + name_w + 8.0
-        label(mut v, dir, dx, y, std.f32.max(end - dx - 6.0, 10.0), SIDE_ROW, ink(faint(th)), sans())
-    }
+    paint_path(mut v, th, f.path, ROW_NAME_X, y, end, on || over)
 }
 
-/// What find in files found. Only rows in view are drawn.
+// ---- find in files ----------------------------------------------------------
+
+/// The fields of the search and what it found.
 fn paint_hunt(mut v: ui.View<Msg>, s: State, height: f32) {
     let th = theme(s.theme)
     let side = side_w(s)
+    let head = side_head(s)
     let k = (s.hunt.top / SIDE_ROW).to_u64()
     while k < s.hunt.rows.len() {
-        let y = HUNT_HEAD + k.to_f32() * SIDE_ROW - s.hunt.top
-        if y < HUNT_HEAD { k += 1u64; continue }
+        let y = head + k.to_f32() * SIDE_ROW - s.hunt.top
+        if y < head { k += 1u64; continue }
         if y > height { break }
-        let over = s.zone == .Found(k)
+        let over = s.zone == .Found(k) || s.zone == .FoundDrop(k)
         match s.hunt.rows[k] {
-            .File(i) => label(mut v, status_path(s.root, s.hunt.found[i].path), 16.0, y, side - 32.0, SIDE_ROW, ink(if over { th.fg } else { dimmed(th) }), sans())
+            .File(f) => {
+                row_back(mut v, th, y, side, false, over)
+                let file = s.hunt.files[f]
+                label_mid(mut v, if file.shut { GLYPH_RIGHT } else { GLYPH_DOWN }, 12.0, y, 12.0, SIDE_ROW, ink(if over { th.fg } else { dimmed(th) }), glyph(8.0))
+                let end = side - CHANGE_BTN_PAD - CHANGE_BTN_W
+                if over { change_icon_btn(mut v, th, GLYPH_CLOSE, end, y, SIDE_ROW, s.zone == .FoundDrop(k), false) }
+                else { label_end(mut v, "${file.n}", end - 10.0, y, CHANGE_BTN_W + 8.0, SIDE_ROW, ink(dimmed(th)), sans()) }
+                paint_path(mut v, th, status_path(s.root, s.hunt.found[file.from].path), 30.0, y, end - 14.0, true)
+            }
             .Hit(i) => {
-                let on = i == s.hunt.at
-                if on || over { round_fill(mut v, 8.0, y + 1.0, side - 16.0, SIDE_ROW - 2.0, 6.0, ink(if on { raised(th) } else { hovered(th) })) }
-                label(mut v, "${s.hunt.found[i].line + 1u64}", 16.0, y, 44.0, SIDE_ROW, ink(faint(th)), sans())
-                label(mut v, hit_text(s.hunt.found[i].label), 58.0, y, std.f32.max(side - 70.0, 20.0), SIDE_ROW, ink(if on || over { th.fg } else { soft(th) }), sans())
+                row_back(mut v, th, y, side, i == s.hunt.at, over)
+                let line = "${s.hunt.found[i].line + 1u64}"
+                let x = 38.0 + std.f32.max(v.measure_text(line, sans()), 24.0)
+                label(mut v, line, 30.0, y, x - 30.0, SIDE_ROW, ink(faint(th)), sans())
+                label(mut v, hit_text(s.hunt.found[i].label), x, y, std.f32.max(side - x - 16.0, 20.0), SIDE_ROW, ink(if i == s.hunt.at || over { th.fg } else { soft(th) }), sans())
             }
         }
         k += 1u64
     }
+    paint_side_head(mut v, th, side, head)
+    let wide = side - 16.0
+    let flags = HUNT_BTN_W * 3.0 + 4.0
+    paint_side_field(mut v, s, th, .Search, "Search", HUNT_Y, wide, wide - flags - 14.0)
+    let names = ["Aa", "ab", ".*"]
+    for b in 0..3u64 { paint_hunt_btn(mut v, s, th, b, names[b], side - 8.0 - flags + b.to_f32() * HUNT_BTN_W, HUNT_Y, HUNT_BOX_H, sans()) }
+    if s.hunt.with_on {
+        let y = HUNT_Y + HUNT_STEP
+        let w = wide - HUNT_ALL_W - 6.0
+        paint_side_field(mut v, s, th, .With, "Replace with", y, w, w - 20.0)
+        side_button(mut v, th, replace_label(s), side - 8.0 - HUNT_ALL_W, y, HUNT_ALL_W, HUNT_BOX_H, s.zone == .HuntBtn(HUNT_ALL), replace_can(s))
+    }
+    if s.hunt.only_on { paint_side_field(mut v, s, th, .Only, "app/, *.blood, !*_tests.blood", hunt_only_y(s.hunt.with_on), wide, wide - 20.0) }
+    let y = hunt_line_y(s.hunt.only_on, s.hunt.with_on)
+    label(mut v, hunt_status(s), 16.0, y, std.f32.max(wide - HUNT_BTN_W * 2.0 - 16.0, 20.0), HUNT_LINE, ink(dimmed(th)), sans())
+    paint_hunt_btn(mut v, s, th, HUNT_ONLY, GLYPH_FILTER, side - 8.0 - HUNT_BTN_W * 2.0, y, HUNT_LINE, glyph(11.0))
+    paint_hunt_btn(mut v, s, th, HUNT_WITH, GLYPH_SWAP, side - 8.0 - HUNT_BTN_W, y, HUNT_LINE, glyph(11.0))
     paint_side_scroll(mut v, s, height, side)
-    fill(mut v, 0.0, 0.0, side - 1.0, HUNT_HEAD, ink(th.side))
-    let q_rect = ui.Rect.new(8.0, 8.0, side - 16.0, 28.0)
-    let _ = v.paint_rect(ui.PaintRect { at: q_rect, fill: ink(th.bg), radius: 6.0, border_w: 1.0, border_color: ink(if s.zone == .HuntBox { faint(th) } else { edge(th) }) })
-    label(mut v, if s.hunt.q.len() > 0u64 { s.hunt.q } else { "Search" }, 18.0, 8.0, side - 36.0, 28.0, ink(if s.hunt.q.len() > 0u64 { th.fg } else { faint(th) }), sans())
-    // Include / exclude filter boxes.
-    let inc_rect = ui.Rect.new(8.0, 40.0, side - 16.0, 24.0)
-    let _ = v.paint_rect(ui.PaintRect { at: inc_rect, fill: ink(th.bg), radius: 5.0, border_w: 1.0, border_color: ink(if s.zone == .HuntFilter(0u64) { faint(th) } else { seam(th) }) })
-    label(mut v, "in", 16.0, 40.0, 18.0, 24.0, ink(dimmed(th)), sans())
-    label(mut v, if s.hunt.include.len() > 0u64 { s.hunt.include } else { "files to include (app/, *.blood)" }, 34.0, 40.0, std.f32.max(side - 50.0, 20.0), 24.0, ink(if s.hunt.include.len() > 0u64 { th.fg } else { faint(th) }), sans())
-    let exc_rect = ui.Rect.new(8.0, 68.0, side - 16.0, 24.0)
-    let _ = v.paint_rect(ui.PaintRect { at: exc_rect, fill: ink(th.bg), radius: 5.0, border_w: 1.0, border_color: ink(if s.zone == .HuntFilter(1u64) { faint(th) } else { seam(th) }) })
-    label(mut v, "ex", 16.0, 68.0, 18.0, 24.0, ink(dimmed(th)), sans())
-    label(mut v, if s.hunt.exclude.len() > 0u64 { s.hunt.exclude } else { "files to exclude (*_tests.blood)" }, 34.0, 68.0, std.f32.max(side - 50.0, 20.0), 24.0, ink(if s.hunt.exclude.len() > 0u64 { th.fg } else { faint(th) }), sans())
-    label(mut v, hunt_status(s), 16.0, 96.0, side - 32.0, 24.0, ink(dimmed(th)), sans())
+}
+
+/// A toggle of the search.
+fn paint_hunt_btn(mut v: ui.View<Msg>, s: State, th: Theme, k: u64, name: str, x: f32, y: f32, tall: f32, font: ui.Font) {
+    let on = hunt_btn_on(s, k)
+    let hover = s.zone == .HuntBtn(k)
+    if on || hover { round_fill(mut v, x + 1.0, y + tall / 2.0 - 10.0, HUNT_BTN_W - 2.0, 20.0, 4.0, ink(if on { picked(th) } else { hovered(th) })) }
+    label_mid(mut v, name, x, y, HUNT_BTN_W, tall, ink(if on || hover { th.fg } else { dimmed(th) }), font)
 }
 
 /// The line of a match, without the path and number its label starts with (`path:N   line`).

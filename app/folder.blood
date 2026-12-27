@@ -78,6 +78,8 @@ fn refresh_tree(mut s: State) -> bool needs { std.sys.Fs } {
     }
     if same { return false }
     s.tree = move next
+    // The row a name is being typed in may have moved.
+    seat_name(mut s)
     true
 }
 

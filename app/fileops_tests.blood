@@ -86,6 +86,22 @@ fn recycle_round_trip() needs { std.sys.Env, std.sys.Fs, Win32 } fails { std.sys
     let abs = path.replace("/", "\\")
     assert recycle_path(abs)
     assert !std.sys.Fs.exists(path)?
+    // Deleted again with other text: Undo brings back the last one.
+    std.sys.write_text(path, "again\n")?
+    assert recycle_path(abs)
+    assert unrecycle_path(path)
+    assert std.sys.Fs.read_text(path)? == "again\n"
+    // Nothing is put over what stands there by now.
+    assert !unrecycle_path(path)
+    assert std.sys.Fs.read_text(path)? == "again\n"
+    // A folder comes back with what is in it.
+    let sub = slashes("${dir.path()}/sub")
+    std.sys.Fs.make_dir_all("${sub}/in")?
+    std.sys.write_text("${sub}/in/a.txt", "a\n")?
+    assert recycle_path(sub.replace("/", "\\"))
+    assert !std.sys.Fs.exists(sub)?
+    assert unrecycle_path(sub)
+    assert std.sys.Fs.read_text("${sub}/in/a.txt")? == "a\n"
 }
 
 test "sidebar right-click empty area opens SideRoot menu" {
