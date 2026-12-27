@@ -3,8 +3,8 @@ namespace hema
 // Vim mode: its state, and the grammar that turns keys into commands. No window, disk or
 // clipboard here: `app/vim` runs the commands, with `vim_motion` and `vim_edit`.
 
-/// `Chars` and `Rows` are Visual mode by character and by line.
-@derive(Copy, Eq) pub enum VimMode { Normal, Insert, Chars, Rows }
+/// `Chars`, `Rows`, and `Block` are Visual mode by character, line, and column block.
+@derive(Copy, Eq) pub enum VimMode { Normal, Insert, Chars, Rows, Block }
 
 /// What the next key means.
 @derive(Copy, Eq) pub enum Await {
@@ -18,6 +18,12 @@ namespace hema
     Register
     /// The register to insert, after `Ctrl+R` in Insert.
     InsertRegister
+    /// Mark letter after `m`.
+    Mark
+    /// Mark letter after `'` or `` ` ``.
+    Jump(u8)
+    /// Register letter after `q` (record) or `@` (replay).
+    Macro(u8)
 }
 
 @derive(Copy, Eq) pub enum VimOp { Nothing, Delete, Change, Yank, Right, Left, Lower, Upper, Swap, Comment }
@@ -88,9 +94,45 @@ pub struct Vim {
 
     unnamed: VimReg = VimReg {}
     yanked: VimReg = VimReg {}
+    /// Lazy named registers `a`..`z` (allocated on first use).
+    named: Vec<VimReg> = []
+    /// Lazy numbered registers `1`..`9` stored as a ring rotated by `num_head`.
+    numbered: Vec<VimReg> = []
+    num_head: u64 = 0
+    /// Small-delete register `-`.
+    small: VimReg = VimReg {}
     /// Text for the system clipboard, which only `perform` can reach, and the paste that waits for it.
     clip: str = ""
     clip_cmd: VimCmd = VimCmd {}
+
+    // ---- macros ----
+    /// Register currently recording (`'a'..'z'`), or 0.
+    rec_reg: u8 = 0
+    /// Compact byte stream recorded for the active macro.
+    rec_buf: str = ""
+    /// Last replayed macro register (for `@@`).
+    last_macro: u8 = 0
+    /// Active macro playback queue.
+    play_buf: str = ""
+    play_pos: u64 = 0
+    play_left: u64 = 0
+    play_depth: u64 = 0
+    macro_running: bool = false
+
+    // ---- Visual Block & block insert ----
+    block_col_a: u64 = 0
+    block_col_b: u64 = 0
+    block_to_end: bool = false
+    block_insert: bool = false
+    block_append: bool = false
+    block_line0: u64 = 0
+    block_line1: u64 = 0
+    block_col: u64 = 0
+
+    // ---- marks ----
+    /// Previous jump offset (`''` / `` `` ``) and last change offset (`'.`).
+    last_jump: u64 = 0
+    last_change: u64 = 0
 
     /// The last change, what was typed for it and how much was selected.
     dot: VimCmd = VimCmd {}
@@ -156,7 +198,7 @@ pub struct Vim {
 
 @derive(Copy, Eq) pub enum Fed { More, Ready, Wrong }
 
-fn is_visual(v: Vim) -> bool { v.mode == .Chars || v.mode == .Rows }
+fn is_visual(v: Vim) -> bool { v.mode == .Chars || v.mode == .Rows || v.mode == .Block }
 
 /// Forget the command being typed.
 fn vim_reset(mut v: Vim) {
@@ -206,13 +248,36 @@ fn take_op(mut v: Vim, op: VimOp) -> Fed {
     .More
 }
 
+fn is_valid_reg(key: u32) -> bool {
+    key == 34u32 || key == 48u32 || key == 95u32 || key == 43u32 || key == 42u32 || key == 45u32
+        || (key >= 49u32 && key <= 57u32)
+        || (key >= 97u32 && key <= 122u32)
+        || (key >= 65u32 && key <= 90u32)
+}
+
 /// The next key of a command: a character, or one of the `VK_` keys.
 fn vim_feed(mut v: Vim, raw: u32) -> Fed {
-    let key = if v.wait == .Letter { raw } else { latin_key(raw) }
+    let key = if v.wait == .Letter || v.wait == .Mark { raw } else { latin_key(raw) }
     match v.wait {
         .Letter => { let c = v.cmd.key; return ready(mut v, 0u8, c, key) }
+        .Mark => {
+            if key >= 97u32 && key <= 122u32 { return ready(mut v, 0u8, 'm', key) }
+            return .Wrong
+        }
+        .Jump(kind) => {
+            if (key >= 97u32 && key <= 122u32) || key == 39u32 || key == 96u32 || key == 46u32 || key == 60u32 || key == 62u32 {
+                return ready(mut v, 0u8, kind, key)
+            }
+            return .Wrong
+        }
+        .Macro(kind) => {
+            if (key >= 97u32 && key <= 122u32) || (kind == 'q' && key >= 65u32 && key <= 90u32) || (kind == '@' && key == 64u32) {
+                return ready(mut v, 0u8, kind, key)
+            }
+            return .Wrong
+        }
         .Register => {
-            if key == 34u32 || key == 48u32 || key == 95u32 || key == 43u32 || key == 42u32 {
+            if is_valid_reg(key) {
                 v.cmd.reg = key.to_u8()
                 v.wait = .Command
                 return .More
@@ -252,6 +317,15 @@ fn vim_feed(mut v: Vim, raw: u32) -> Fed {
         'z' | 'Z' => { if op != .Nothing { return .Wrong }; v.wait = .Second(k); return .More }
         'f' | 'F' | 't' | 'T' => { v.cmd.key = k; v.wait = .Letter; return .More }
         'r' => { if op != .Nothing { return .Wrong }; v.cmd.key = k; v.wait = .Letter; return .More }
+        'm' => { if op != .Nothing { return .Wrong }; v.wait = .Mark; return .More }
+        '\'' | '`' => { v.wait = .Jump(k); return .More }
+        'q' => {
+            if op != .Nothing { return .Wrong }
+            if v.rec_reg != 0u8 { return ready(mut v, 0u8, 'q', 0u32) }
+            v.wait = .Macro('q')
+            return .More
+        }
+        '@' => { if op != .Nothing { return .Wrong }; v.wait = .Macro('@'); return .More }
         'i' | 'a' => if op != .Nothing || is_visual(v) { v.wait = .Object(k); return .More }
         'd' => return take_op(mut v, .Delete)
         'c' => return take_op(mut v, .Change)
@@ -289,6 +363,9 @@ fn pending_keys(v: Vim) -> str {
         .Object(k) => out.push(std.text.from_scalar(k.to_u32()))
         .Register => out.push("\"")
         .InsertRegister => out.push("Ctrl+R")
+        .Mark => out.push("m")
+        .Jump(k) => out.push(std.text.from_scalar(k.to_u32()))
+        .Macro(k) => out.push(std.text.from_scalar(k.to_u32()))
     }
     out
 }
@@ -299,5 +376,6 @@ fn mode_label(m: VimMode) -> str {
         .Insert => "INSERT"
         .Chars => "VISUAL"
         .Rows => "VISUAL LINE"
+        .Block => "VISUAL BLOCK"
     }
 }

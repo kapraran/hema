@@ -120,6 +120,41 @@ fn fold_row(mut s: State, vrow: u64) -> bool {
     true
 }
 
+/// Convert window coordinates `(wx, wy)` to `[pane, doc_line, col]` for editable source panes.
+fn pane_point_at(s: State, wx: f32, wy: f32, clamp_active: bool) -> Option<[u64; 3]> {
+    let boxes = pane_boxes(s)
+    let count = if s.panes.is_empty() { 1u64 } else { s.panes.len() }
+    let p: u64 = if clamp_active { s.pane } else { count }
+    if !clamp_active {
+        let k: u64 = 0
+        while k < count {
+            let b = boxes[k]
+            if wx >= b.x && wx < b.x + b.w && wy >= b.y + TAB_H && wy < b.y + b.h {
+                p = k
+                break
+            }
+            k += 1u64
+        }
+        if p >= count { return .None }
+    }
+    let b = boxes[p]
+    let d = pane_doc(s, p)
+    if d >= s.docs.len() || s.docs[d].view_mode != .Source || is_readonly_doc(s.docs[d]) || s.docs[d].term != 0u64 {
+        return .None
+    }
+    let top = if s.panes.is_empty() || p == s.pane { s.docs[d].top } else { s.panes[p].top }
+    let left = if s.panes.is_empty() || p == s.pane { s.docs[d].left } else { s.panes[p].left }
+    let gut = gutter_for(s, d)
+    let lh = line_h(s)
+    let cw = if s.cell_w > 0.0 { s.cell_w } else { 8.0 }
+    let px = std.f32.max(wx - b.x - gut, 0.0)
+    let py = std.f32.max(wy - b.y - TAB_H, 0.0)
+    let vrow = ((py + top) / lh).to_u64()
+    let col = left + (px / cw + 0.5).to_u64()
+    let dl = visual_to_doc_line(s.docs[d], vrow)
+    .Some([p, dl, col])
+}
+
 pub fn update(mut s: State, move msg: Msg) {
     let i = s.cur
     match move msg {
@@ -410,6 +445,33 @@ pub fn update(mut s: State, move msg: Msg) {
         .MenuScroll(by) => scroll_menu(mut s, by)
         .MenuPick(k) => { s.refocus = true; pick_entry(mut s, k) }
         .RightClick(x, y) => { let_go(mut s); right_click(mut s, x, y) }
+        .MiddleDown(wx, wy) => {
+            if pane_point_at(s, wx, wy, false) is .Some(hit) {
+                let p = hit[0u64]
+                if !s.panes.is_empty() && p != s.pane { focus_pane(mut s, p) }
+                let c = s.cur
+                if s.docs[c].view_mode == .Source && !is_readonly_doc(s.docs[c]) && s.docs[c].term == 0u64 {
+                    close_palette(mut s)
+                    s.armed = 0u64
+                    s.refocus = true
+                    s.box_drag = true
+                    s.dragging = true
+                    s.box_line = hit[1u64]
+                    s.box_col = hit[2u64]
+                    box_select(mut s.docs[c], hit[1u64], hit[2u64], hit[1u64], hit[2u64])
+                    reveal(mut s)
+                }
+            }
+        }
+        .MiddleDrag(wx, wy) => {
+            if !s.box_drag { return }
+            let c = s.cur
+            if s.docs[c].term != 0u64 { return }
+            if pane_point_at(s, wx, wy, true) is .Some(hit) {
+                box_select(mut s.docs[c], s.box_line, s.box_col, hit[1u64], hit[2u64])
+                reveal(mut s)
+            }
+        }
         .UnopenedAction(k) => {
             s.refocus = true
             if k == 0u64 { s.request = .OpenExternal }

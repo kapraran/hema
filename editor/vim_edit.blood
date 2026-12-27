@@ -113,6 +113,26 @@ fn move_is_rows(d: Doc, m: Move) -> bool {
     false
 }
 
+fn ensure_named(mut v: Vim) {
+    if v.named.len() < 26u64 {
+        while v.named.len() < 26u64 { v.named.push(VimReg {}) }
+    }
+}
+
+fn ensure_numbered(mut v: Vim) {
+    if v.numbered.len() < 9u64 {
+        while v.numbered.len() < 9u64 { v.numbered.push(VimReg {}) }
+        v.num_head = 0u64
+    }
+}
+
+/// Push a linewise/big delete into numbered register `1` by rotating `num_head` (O(1), no cloning).
+fn push_numbered(mut v: Vim, move reg: VimReg) {
+    ensure_numbered(mut v)
+    v.num_head = (v.num_head + 8u64) % 9u64
+    v.numbered[v.num_head] = move reg
+}
+
 /// Store text into a Vim register. Returns true when `v.clip` needs `.ClipWrite`.
 fn store_reg(mut v: Vim, reg: u8, text: str, rows: bool, is_yank: bool) -> bool {
     if reg == '_' { return false }
@@ -130,17 +150,305 @@ fn store_reg(mut v: Vim, reg: u8, text: str, rows: bool, is_yank: bool) -> bool 
         v.unnamed = VimReg { text: move norm, rows }
         return false
     }
+    if reg == '-' {
+        v.small = VimReg { text: copy_str(norm), rows: false }
+        v.unnamed = VimReg { text: move norm, rows: false }
+        return false
+    }
+    if reg >= 'a' && reg <= 'z' {
+        ensure_named(mut v)
+        let idx = (reg - 'a').to_u64()
+        v.named[idx] = VimReg { text: copy_str(norm), rows }
+        v.unnamed = VimReg { text: move norm, rows }
+        return false
+    }
+    if reg >= 'A' && reg <= 'Z' {
+        ensure_named(mut v)
+        let idx = (reg - 'A').to_u64()
+        let cur = copy_str(v.named[idx].text)
+        cur.push(norm)
+        let merged_rows = v.named[idx].rows || rows
+        v.named[idx] = VimReg { text: copy_str(cur), rows: merged_rows }
+        v.unnamed = VimReg { text: move cur, rows: merged_rows }
+        return false
+    }
     v.unnamed = VimReg { text: copy_str(norm), rows }
     if is_yank {
         v.yanked = VimReg { text: move norm, rows }
+    } else if rows || std.bytes.find_byte(norm, 0u64, norm.len(), 10u8) < norm.len() {
+        let nr = VimReg { text: move norm, rows }
+        push_numbered(mut v, move nr)
+    } else if norm.len() > 0u64 {
+        v.small = VimReg { text: move norm, rows: false }
     }
     false
+}
+
+fn store_named_raw(mut v: Vim, reg: u8, text: str, append: bool) {
+    let r = if reg >= 'A' && reg <= 'Z' { reg + 32u8 } else { reg }
+    if r < 'a' || r > 'z' { return }
+    ensure_named(mut v)
+    let idx = (r - 'a').to_u64()
+    if append {
+        let cur = copy_str(v.named[idx].text)
+        cur.push(text)
+        v.named[idx] = VimReg { text: move cur, rows: false }
+    } else {
+        v.named[idx] = VimReg { text: copy_str(text), rows: false }
+    }
 }
 
 fn load_reg(v: Vim, reg: u8) -> VimReg {
     if reg == '_' { return VimReg {} }
     if reg == '0' { return VimReg { text: copy_str(v.yanked.text), rows: v.yanked.rows } }
+    if reg == '-' { return VimReg { text: copy_str(v.small.text), rows: v.small.rows } }
+    if reg >= '1' && reg <= '9' {
+        if v.numbered.len() < 9u64 { return VimReg {} }
+        let idx = (v.num_head + (reg - '1').to_u64()) % 9u64
+        return VimReg { text: copy_str(v.numbered[idx].text), rows: v.numbered[idx].rows }
+    }
+    if (reg >= 'a' && reg <= 'z') || (reg >= 'A' && reg <= 'Z') {
+        let low = if reg >= 'A' && reg <= 'Z' { reg + 32u8 } else { reg }
+        if v.named.len() < 26u64 { return VimReg {} }
+        let idx = (low - 'a').to_u64()
+        return VimReg { text: copy_str(v.named[idx].text), rows: v.named[idx].rows }
+    }
     VimReg { text: copy_str(v.unnamed.text), rows: v.unnamed.rows }
+}
+
+// ---- marks ------------------------------------------------------------------
+
+/// Shift all document marks after an edit replacing `[at, at + old_len)` with `new_len` bytes.
+fn shift_vim_marks(mut marks: Vec<Mark>, at: u64, old_len: u64, new_len: u64) {
+    let end = at + old_len
+    let k: u64 = 0
+    while k < marks.len() {
+        let m = marks[k].at
+        if m >= end {
+            marks[k].at = m - old_len + new_len
+        } else if m > at {
+            marks[k].at = at
+        }
+        k += 1u64
+    }
+}
+
+fn doc_set_mark(mut d: Doc, ch: u8, at: u64) {
+    let k: u64 = 0
+    while k < d.marks.len() {
+        if d.marks[k].ch == ch {
+            d.marks[k].at = at
+            return
+        }
+        k += 1u64
+    }
+    d.marks.push(Mark { ch, at })
+}
+
+fn doc_get_mark(d: Doc, ch: u8) -> Option<u64> {
+    let k: u64 = 0
+    while k < d.marks.len() {
+        if d.marks[k].ch == ch {
+            return .Some(std.num.min(d.marks[k].at, d.text.len()))
+        }
+        k += 1u64
+    }
+    .None
+}
+
+// ---- Visual Block (single splice, no extra cursors) -------------------------
+
+/// Return `[l0, l1, col_lo, col_hi]` for a Visual Block selection.
+fn block_bounds(d: Doc, anchor: u64, caret: u64) -> [u64; 4] {
+    let n = d.text.len()
+    let a = std.num.min(anchor, n)
+    let c = std.num.min(caret, n)
+    let la = line_of(d, a)
+    let lc = line_of(d, c)
+    let ca = column(d.text, d.lines[la], a, d.tab)
+    let cc = column(d.text, d.lines[lc], c, d.tab)
+    [std.num.min(la, lc), std.num.max(la, lc), std.num.min(ca, cc), std.num.max(ca, cc)]
+}
+
+/// Byte span `[a, b)` on line `l` covering columns `[col_lo, col_hi]` (inclusive).
+fn block_line_span(d: Doc, l: u64, col_lo: u64, col_hi: u64, to_end: bool) -> [u64; 2] {
+    let e = line_end(d, l)
+    let i = d.lines[l]
+    let col: u64 = 0
+    let a = e
+    let found_a = false
+    let b = e
+    while i < e {
+        let next_col = if d.text.byte(i) == 9u8 { (col / d.tab + 1u64) * d.tab } else { col + 1u64 }
+        if !found_a && next_col > col_lo { a = i; found_a = true }
+        if to_end { b = e }
+        else if next_col > col_hi { b = next_char(d.text, i); break }
+        col = next_col
+        i = next_char(d.text, i)
+    }
+    if !found_a { return [e, e] }
+    if to_end { b = e }
+    [a, b]
+}
+
+fn vim_block_yank(d: Doc, mut v: Vim, anchor: u64, caret: u64, to_end: bool, reg: u8) -> bool {
+    let bb = block_bounds(d, anchor, caret)
+    let out = std.text.with_capacity((bb[1u64] - bb[0u64] + 1u64) * (bb[3u64] - bb[2u64] + 2u64))
+    let l = bb[0u64]
+    while l <= bb[1u64] {
+        let sp = block_line_span(d, l, bb[2u64], bb[3u64], to_end)
+        if sp[1u64] > sp[0u64] { out.push(d.text[sp[0u64]..sp[1u64]]) }
+        if l < bb[1u64] { out.push("\n") }
+        l += 1u64
+    }
+    store_reg(mut v, reg, out, false, true)
+}
+
+/// Delete a Visual Block in a single splice across `[l0, l1]`.
+fn vim_block_delete(mut d: Doc, mut v: Vim, anchor: u64, caret: u64, to_end: bool, reg: u8) -> bool {
+    let bb = block_bounds(d, anchor, caret)
+    let l0 = bb[0u64]
+    let l1 = bb[1u64]
+    let col_lo = bb[2u64]
+    let col_hi = bb[3u64]
+    let yanked = std.text.with_capacity((l1 - l0 + 1u64) * (col_hi - col_lo + 2u64))
+    let span = lines_span(d, l0, l1)
+    let a = span[0u64]
+    let b = span[1u64]
+    let out = std.text.with_capacity(b - a)
+    let last = d.lines.len() - 1u64
+    let l = l0
+    while l <= l1 {
+        let bol = d.lines[l]
+        let next = if l < last { d.lines[l + 1u64] } else { b }
+        let sp = block_line_span(d, l, col_lo, col_hi, to_end)
+        if sp[1u64] > sp[0u64] { yanked.push(d.text[sp[0u64]..sp[1u64]]) }
+        if l < l1 { yanked.push("\n") }
+        out.push(d.text[bol..sp[0u64]])
+        out.push(d.text[sp[1u64]..next])
+        l += 1u64
+    }
+    let clip = store_reg(mut v, reg, yanked, false, false)
+    edit(mut d, a, b, out)
+    let pos = cell_at(d, std.num.min(l0, d.lines.len() - 1u64), col_lo, false)
+    d.caret = pos
+    d.anchor = pos
+    clip
+}
+
+/// Replace every character in a Visual Block in a single splice.
+fn vim_block_replace_char(mut d: Doc, anchor: u64, caret: u64, to_end: bool, ch: u32) {
+    let bb = block_bounds(d, anchor, caret)
+    let l0 = bb[0u64]
+    let l1 = bb[1u64]
+    let col_lo = bb[2u64]
+    let col_hi = bb[3u64]
+    let rep = std.text.from_scalar(ch)
+    let span = lines_span(d, l0, l1)
+    let a = span[0u64]
+    let b = span[1u64]
+    let out = std.text.with_capacity(b - a)
+    let last = d.lines.len() - 1u64
+    let l = l0
+    while l <= l1 {
+        let bol = d.lines[l]
+        let next = if l < last { d.lines[l + 1u64] } else { b }
+        let sp = block_line_span(d, l, col_lo, col_hi, to_end)
+        out.push(d.text[bol..sp[0u64]])
+        let p = sp[0u64]
+        while p < sp[1u64] {
+            out.push(rep)
+            p = next_char(d.text, p)
+        }
+        out.push(d.text[sp[1u64]..next])
+        l += 1u64
+    }
+    edit(mut d, a, b, out)
+    let pos = cell_at(d, std.num.min(l0, d.lines.len() - 1u64), col_lo, false)
+    d.caret = pos
+    d.anchor = pos
+}
+
+/// Apply typed text from a Visual Block `I`, `A`, or `$A` across lines `[l0+1, l1]` in one splice.
+/// Short lines are skipped for `I` and space-padded for `A`.
+fn vim_block_insert_apply(mut d: Doc, l0: u64, l1: u64, col: u64, append: bool, to_end: bool, typed: str) {
+    if l1 <= l0 || typed.len() == 0u64 { return }
+    let first = l0 + 1u64
+    let last = d.lines.len() - 1u64
+    let hi = std.num.min(l1, last)
+    if first > hi { return }
+    let span = lines_span(d, first, hi)
+    let a = span[0u64]
+    let b = span[1u64]
+    let out = std.text.with_capacity(b - a + (hi - first + 1u64) * (typed.len() + 8u64))
+    let l = first
+    while l <= hi {
+        let bol = d.lines[l]
+        let e = line_end(d, l)
+        let next = if l < last { d.lines[l + 1u64] } else { b }
+        if to_end {
+            out.push(d.text[bol..e])
+            out.push(typed)
+            out.push(d.text[e..next])
+        } else {
+            let line_cols = column(d.text, bol, e, d.tab)
+            if if append { line_cols < col } else { line_cols <= col } {
+                if append {
+                    out.push(d.text[bol..e])
+                    let pad = col - line_cols
+                    for _ in 0..pad { out.push(" ") }
+                    out.push(typed)
+                    out.push(d.text[e..next])
+                } else {
+                    out.push(d.text[bol..next])
+                }
+            } else {
+                let at = cell_at(d, l, col, true)
+                out.push(d.text[bol..at])
+                out.push(typed)
+                out.push(d.text[at..next])
+            }
+        }
+        l += 1u64
+    }
+    edit(mut d, a, b, out)
+}
+
+fn is_ascii_digit(b: u8) -> bool { b >= '0' && b <= '9' }
+
+/// `Ctrl+A` / `Ctrl+X`: increment or decrement the decimal integer at or after caret on the line.
+fn vim_bump_number(mut d: Doc, dec: bool, count: u64) -> bool {
+    let at = d.caret
+    let l = line_of(d, at)
+    let bol = d.lines[l]
+    let e = line_end(d, l)
+    let p = at
+    if p < e && is_ascii_digit(d.text.byte(p)) {
+        while p > bol && is_ascii_digit(d.text.byte(p - 1u64)) { p -= 1u64 }
+    } else {
+        while p < e && !is_ascii_digit(d.text.byte(p)) { p += 1u64 }
+        if p >= e { return false }
+    }
+    let start = p
+    if start > bol && d.text.byte(start - 1u64) == '-' { start -= 1u64 }
+    let end = p
+    while end < e && is_ascii_digit(d.text.byte(end)) { end += 1u64 }
+    let neg = start < p
+    let val: i64 = 0
+    let k = p
+    while k < end {
+        val = val * 10i64 + (d.text.byte(k) - 48u8).to_i64()
+        k += 1u64
+    }
+    if neg { val = 0i64 - val }
+    let delta = count.to_i64()
+    let next_val = if dec { val - delta } else { val + delta }
+    let rep = "${next_val}"
+    edit(mut d, start, end, rep)
+    let pos = on_char(d.text, if rep.len() > 0u64 { start + rep.len() - 1u64 } else { start })
+    d.caret = pos
+    d.anchor = pos
+    true
 }
 
 /// Toggle line comments across lines `[l0, l1]` in a single splice.
@@ -608,8 +916,21 @@ fn vim_insert_end(mut d: Doc, mut v: Vim) {
             v.dot_text = copy_str(last.new)
         }
     }
-    // 3. Insert counts (`3ifoo<Esc>`): repeat the typed text `times - 1` more times.
-    if valid && v.times > 1u64 && v.dot_text.len() > 0u64 {
+    // 3. Visual Block insert (`I`, `A`, `$A`): apply typed text to remaining lines in ONE splice.
+    if valid && v.block_insert && v.dot_text.len() > 0u64 {
+        let saved_l0 = v.block_line0
+        let saved_col = v.block_col
+        let saved_to_end = v.block_to_end
+        vim_block_insert_apply(mut d, v.block_line0, v.block_line1, v.block_col, v.block_append, v.block_to_end, v.dot_text)
+        vim_fold_undo(mut d, v.undo_from, v.base)
+        let p = if saved_to_end { last_char(d, saved_l0) } else { cell_at(d, saved_l0, saved_col, false) }
+        d.caret = p
+        d.anchor = p
+        v.block_insert = false
+        v.block_append = false
+        v.block_to_end = false
+    } else if valid && v.times > 1u64 && v.dot_text.len() > 0u64 {
+        // Insert counts (`3ifoo<Esc>`): repeat the typed text `times - 1` more times.
         let more = std.text.with_capacity(v.dot_text.len() * (v.times - 1u64) + v.times)
         let ending = eol(d)
         for _ in 0..(v.times - 1u64) {
@@ -619,6 +940,11 @@ fn vim_insert_end(mut d: Doc, mut v: Vim) {
         let at = d.caret
         edit(mut d, at, at, more)
         vim_fold_undo(mut d, v.undo_from, v.base)
+    }
+    if v.block_insert {
+        v.block_insert = false
+        v.block_append = false
+        v.block_to_end = false
     }
     // 4. Move caret left one char if not at line start.
     d.extra.clear()

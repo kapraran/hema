@@ -170,17 +170,24 @@ fn vim_typed(mut s: State, t: str) -> bool {
         }
         return true
     }
-    if s.vim.mode == .Insert { return false }
+    if s.vim.mode == .Insert {
+        if s.vim.rec_reg != 0u8 && !s.vim.macro_running { s.vim.rec_buf.push(t) }
+        return false
+    }
     let pos: u64 = 0
     while pos < t.len() {
         let ch = std.text.scalar_at(t, pos)
         let next = next_char(t, pos)
+        if s.vim.rec_reg != 0u8 && !s.vim.macro_running {
+            s.vim.rec_buf.push(t[pos..next])
+        }
         if s.docs[i].view_mode != .Source || !can_edit(s.docs[i]) {
             vim_viewer_scalar(mut s, ch)
         } else {
             vim_feed_code(mut s, ch)
         }
         if s.vim.mode == .Insert && next < t.len() {
+            if s.vim.rec_reg != 0u8 && !s.vim.macro_running { s.vim.rec_buf.push(t[next..t.len()]) }
             type_text_paired(mut s.docs[i], t[next..t.len()], s.settings.auto_pairs)
             reveal(mut s)
             return true
@@ -209,7 +216,17 @@ fn vim_key(mut s: State, key: ui.KeyIn, mods: ui.Mods) -> bool {
     if mods.cmd && mods.shift { return false }
 
     if s.vim.mode == .Insert {
-        return vim_insert_key(mut s, key, mods)
+        let consumed = vim_insert_key(mut s, key, mods)
+        if s.vim.rec_reg != 0u8 && !s.vim.macro_running {
+            match key {
+                .Escape => s.vim.rec_buf.push("\u{001B}")
+                .Enter => s.vim.rec_buf.push("\r")
+                .Space => s.vim.rec_buf.push(" ")
+                .Backspace => s.vim.rec_buf.push("\u{0008}")
+                _ => {}
+            }
+        }
+        return consumed
     }
 
     // Viewers keep a focused subset (scroll, gt/gT, Ctrl+W, :).
@@ -223,11 +240,21 @@ fn vim_key(mut s: State, key: ui.KeyIn, mods: ui.Mods) -> bool {
 
     match key {
         .Escape => {
+            if s.vim.macro_running {
+                s.vim.macro_running = false
+                s.vim.play_buf = copy_str("")
+                s.vim.play_pos = 0u64
+                s.vim.play_left = 0u64
+                s.vim.play_depth = 0u64
+                s.note = copy_str("macro stopped")
+                return true
+            }
             if is_visual(s.vim) {
                 s.vim.last_mode = s.vim.mode
                 s.vim.last_anchor = s.docs[i].anchor
                 s.vim.last_caret = s.docs[i].caret
                 s.vim.mode = .Normal
+                s.vim.block_to_end = false
                 let p = on_char(s.docs[i].text, s.docs[i].caret)
                 s.docs[i].anchor = p
                 s.docs[i].caret = p
@@ -353,6 +380,34 @@ fn vim_ctrl_key(mut s: State, key: ui.KeyIn) -> bool {
             // Ctrl+O / Ctrl+I: jump list.
             if c == 111u32 { vim_reset(mut s.vim); nav_back(mut s); return true }
             if c == 105u32 { vim_reset(mut s.vim); nav_forward(mut s); return true }
+            // Ctrl+V: enter/exit Visual Block mode.
+            if c == 118u32 {
+                vim_reset(mut s.vim)
+                if s.vim.mode == .Block {
+                    s.vim.last_mode = .Block
+                    s.vim.last_anchor = s.docs[i].anchor
+                    s.vim.last_caret = s.docs[i].caret
+                    s.vim.mode = .Normal
+                    s.vim.block_to_end = false
+                    let p = on_char(s.docs[i].text, s.docs[i].caret)
+                    s.docs[i].anchor = p
+                    s.docs[i].caret = p
+                } else {
+                    s.vim.mode = .Block
+                    s.vim.block_to_end = false
+                }
+                return true
+            }
+            // Ctrl+A / Ctrl+X: increment / decrement decimal number.
+            if c == 97u32 || c == 120u32 {
+                let n = std.num.max(s.vim.count, 1u64)
+                vim_reset(mut s.vim)
+                if vim_bump_number(mut s.docs[i], c == 120u32, n) {
+                    s.vim.last_change = s.docs[i].caret
+                    reveal(mut s)
+                }
+                return true
+            }
             // Ctrl+W: window prefix.
             if c == 119u32 {
                 if s.vim.wait == .Second('w') {
@@ -450,6 +505,94 @@ fn vim_feed_code(mut s: State, raw: u32) {
 
 fn vim_run_cmd(mut s: State, cmd: VimCmd) {
     let i = s.cur
+    // Macros (`q` record/stop, `@` replay).
+    if cmd.op == .Nothing && cmd.pre == 0u8 && cmd.key == 'q' {
+        if s.vim.rec_reg != 0u8 {
+            let reg = s.vim.rec_reg
+            let buf = copy_str(s.vim.rec_buf)
+            // Trim the trailing 'q' that stopped recording.
+            if buf.len() > 0u64 && buf.byte(buf.len() - 1u64) == 'q' {
+                buf = copy_str(buf[0u64..buf.len() - 1u64])
+            }
+            store_named_raw(mut s.vim, reg, buf, reg >= 'A' && reg <= 'Z')
+            s.vim.rec_reg = 0u8
+            s.vim.rec_buf = copy_str("")
+            s.note = copy_str("")
+        } else if cmd.arg != 0u32 {
+            s.vim.rec_reg = cmd.arg.to_u8()
+            s.vim.rec_buf = copy_str("")
+            let disp = if s.vim.rec_reg >= 'A' && s.vim.rec_reg <= 'Z' { s.vim.rec_reg + 32u8 } else { s.vim.rec_reg }
+            s.note = "recording @${std.text.from_scalar(disp.to_u32())}"
+        }
+        return
+    }
+    if cmd.op == .Nothing && cmd.pre == 0u8 && cmd.key == '@' {
+        let reg = cmd.arg.to_u8()
+        if reg == '@' { reg = s.vim.last_macro }
+        if reg == 0u8 { return }
+        let body = load_reg(s.vim, reg).text
+        if body.len() == 0u64 { return }
+        s.vim.last_macro = reg
+        vim_macro_start(mut s, body, cmd.n)
+        return
+    }
+    // Marks (`m{a-z}`, `'{a-z}`, `` `{a-z} ``).
+    if cmd.op == .Nothing && cmd.pre == 0u8 && cmd.key == 'm' {
+        doc_set_mark(mut s.docs[i], cmd.arg.to_u8(), s.docs[i].caret)
+        return
+    }
+    if cmd.pre == 0u8 && (cmd.key == '\'' || cmd.key == '`') {
+        let mch = cmd.arg.to_u8()
+        let line_jump = cmd.key == '\''
+        let target: Option<u64> = if mch == '\'' || mch == '`' {
+            .Some(std.num.min(s.vim.last_jump, s.docs[i].text.len()))
+        } else if mch == '.' {
+            .Some(std.num.min(s.vim.last_change, s.docs[i].text.len()))
+        } else if mch == '<' {
+            .Some(std.num.min(std.num.min(s.vim.last_anchor, s.vim.last_caret), s.docs[i].text.len()))
+        } else if mch == '>' {
+            .Some(std.num.min(std.num.max(s.vim.last_anchor, s.vim.last_caret), s.docs[i].text.len()))
+        } else {
+            doc_get_mark(s.docs[i], mch)
+        }
+        if target is .Some(pos) {
+            let dest = if line_jump { first_text(s.docs[i], line_of(s.docs[i], pos)) } else { on_char(s.docs[i].text, pos) }
+            if cmd.op != .Nothing {
+                let m = Move { from: s.docs[i].caret, to: dest, how: if line_jump { .Rows } else { .Before } }
+                vim_run_op_move(mut s, cmd, m)
+            } else {
+                s.vim.last_jump = s.docs[i].caret
+                push_nav(mut s)
+                s.docs[i].caret = dest
+                if !is_visual(s.vim) { s.docs[i].anchor = dest }
+                reveal(mut s)
+            }
+        }
+        return
+    }
+    // Visual Block `$` sets `$A` mode.
+    if s.vim.mode == .Block && cmd.op == .Nothing && cmd.pre == 0u8 && cmd.key == '$' {
+        s.vim.block_to_end = true
+    }
+    // Visual Block `I` / `A` (single-splice insert on Esc).
+    if s.vim.mode == .Block && cmd.op == .Nothing && cmd.pre == 0u8 && (cmd.key == 'I' || cmd.key == 'A') {
+        let bb = block_bounds(s.docs[i], s.docs[i].anchor, s.docs[i].caret)
+        let append = cmd.key == 'A'
+        let to_end = append && s.vim.block_to_end
+        let col = if append { bb[3u64] + 1u64 } else { bb[2u64] }
+        s.vim.block_insert = true
+        s.vim.block_append = append
+        s.vim.block_to_end = to_end
+        s.vim.block_line0 = bb[0u64]
+        s.vim.block_line1 = bb[1u64]
+        s.vim.block_col = col
+        let start_at = if to_end { line_end(s.docs[i], bb[0u64]) } else { cell_at(s.docs[i], bb[0u64], col, true) }
+        s.docs[i].caret = start_at
+        s.docs[i].anchor = start_at
+        vim_insert_begin(mut s.docs[i], mut s.vim, false, false, 1u64)
+        reveal(mut s)
+        return
+    }
     // Command line triggers.
     if cmd.op == .Nothing && cmd.pre == 0u8 && (cmd.key == ':' || cmd.key == '/' || cmd.key == '?') {
         vim_line_open(mut s, cmd.key)
@@ -689,7 +832,12 @@ fn vim_run_cmd(mut s: State, cmd: VimCmd) {
         }
         if cmd.key == 'r' {
             if !s.vim.repeating { s.vim.dot = cmd; s.vim.dot_span = VimSpan {} }
-            if is_visual(s.vim) {
+            if s.vim.mode == .Block {
+                vim_block_replace_char(mut s.docs[i], s.docs[i].anchor, s.docs[i].caret, s.vim.block_to_end, cmd.arg)
+                s.vim.mode = .Normal
+                s.vim.block_to_end = false
+                s.vim.last_change = s.docs[i].caret
+            } else if is_visual(s.vim) {
                 let r = visual_range(s.docs[i], s.vim.mode, s.docs[i].anchor, s.docs[i].caret)
                 let rep = std.text.from_scalar(cmd.arg)
                 let out = std.text.with_capacity(r[1u64] - r[0u64])
@@ -817,6 +965,39 @@ fn vim_run_cmd(mut s: State, cmd: VimCmd) {
 
 fn vim_run_op_visual(mut s: State, cmd: VimCmd) {
     let i = s.cur
+    if s.vim.mode == .Block {
+        let anchor = s.docs[i].anchor
+        let caret = s.docs[i].caret
+        let to_end = s.vim.block_to_end
+        s.vim.last_mode = .Block
+        s.vim.last_anchor = anchor
+        s.vim.last_caret = caret
+        s.vim.mode = .Normal
+        s.vim.block_to_end = false
+        if cmd.op == .Yank {
+            if vim_block_yank(s.docs[i], mut s.vim, anchor, caret, to_end, cmd.reg) { s.request = .ClipWrite }
+            let bb = block_bounds(s.docs[i], anchor, caret)
+            let p = cell_at(s.docs[i], bb[0u64], bb[2u64], false)
+            s.docs[i].caret = p
+            s.docs[i].anchor = p
+        } else if cmd.op == .Delete || cmd.op == .Change {
+            let bb = block_bounds(s.docs[i], anchor, caret)
+            let clip = vim_block_delete(mut s.docs[i], mut s.vim, anchor, caret, to_end, cmd.reg)
+            if clip { s.request = .ClipWrite }
+            if cmd.op == .Change {
+                s.vim.block_insert = true
+                s.vim.block_append = false
+                s.vim.block_to_end = false
+                s.vim.block_line0 = bb[0u64]
+                s.vim.block_line1 = bb[1u64]
+                s.vim.block_col = bb[2u64]
+                vim_insert_begin(mut s.docs[i], mut s.vim, false, false, 1u64)
+            }
+            s.vim.last_change = s.docs[i].caret
+        }
+        reveal(mut s)
+        return
+    }
     let r = visual_range(s.docs[i], s.vim.mode, s.docs[i].anchor, s.docs[i].caret)
     let rows = s.vim.mode == .Rows
     s.vim.last_mode = s.vim.mode
@@ -1320,7 +1501,7 @@ fn vim_exec_ex(mut s: State, raw: str) {
     let arg = copy_str(if sp < text.len() { text[sp + 1u64..text.len()].trim() } else { "" })
     match cmd {
         "w" | "write" => s.request = .Save
-        "wa" => s.request = .Save
+        "wa" => s.request = .SaveAll
         "q" | "quit" => vim_close_checked(mut s)
         "q!" | "quit!" => vim_close_discard(mut s)
         "wq" | "x" => vim_save_and_close(mut s)
@@ -1338,5 +1519,78 @@ fn vim_exec_ex(mut s: State, raw: str) {
             }
         }
         _ => s.note = "not an editor command: ${cmd}"
+    }
+}
+
+// ---- time-sliced macro playback ---------------------------------------------
+
+const MACRO_SLICE_NS: u64 = 8000000
+const MACRO_MAX_DEPTH: u64 = 16
+
+fn vim_macro_start(mut s: State, body: str, count: u64) {
+    if s.vim.play_depth >= MACRO_MAX_DEPTH {
+        s.note = copy_str("macro recursion limit")
+        return
+    }
+    s.vim.play_buf = copy_str(body)
+    s.vim.play_pos = 0u64
+    s.vim.play_left = std.num.max(count, 1u64)
+    s.vim.play_depth += 1u64
+    s.vim.macro_running = true
+}
+
+/// Execute macro keys until `s.request != .Nothing`, `max_steps` is reached, or done.
+fn vim_macro_run_steps(mut s: State, max_steps: u64) {
+    if !s.vim.macro_running { return }
+    let i = s.cur
+    let steps: u64 = 0
+    while s.vim.macro_running && s.request == .Nothing && steps < max_steps {
+        if s.vim.play_pos >= s.vim.play_buf.len() {
+            if s.vim.play_left <= 1u64 {
+                s.vim.macro_running = false
+                s.vim.play_buf = copy_str("")
+                s.vim.play_pos = 0u64
+                s.vim.play_left = 0u64
+                if s.vim.play_depth > 0u64 { s.vim.play_depth -= 1u64 }
+                break
+            }
+            s.vim.play_left -= 1u64
+            s.vim.play_pos = 0u64
+        }
+        let pos = s.vim.play_pos
+        let next = next_char(s.vim.play_buf, pos)
+        let ch = std.text.scalar_at(s.vim.play_buf, pos)
+        s.vim.play_pos = next
+        if ch == 27u32 {
+            if s.vim.mode == .Insert { vim_insert_end(mut s.docs[s.cur], mut s.vim) }
+            else if is_visual(s.vim) { s.vim.mode = .Normal; vim_reset(mut s.vim) }
+            else { vim_reset(mut s.vim) }
+        } else if s.vim.line_on {
+            if ch == 13u32 { vim_line_key(mut s, .Enter, ui.Mods {}) }
+            else if ch == 8u32 { vim_line_key(mut s, .Backspace, ui.Mods {}) }
+            else { vim_line_type(mut s, s.vim.play_buf[pos..next]) }
+        } else if s.vim.mode == .Insert {
+            if ch == 13u32 { type_text_paired(mut s.docs[s.cur], eol(s.docs[s.cur]), false) }
+            else if ch == 8u32 { backspace_paired(mut s.docs[s.cur], false) }
+            else { type_text_paired(mut s.docs[s.cur], s.vim.play_buf[pos..next], false) }
+        } else {
+            if ch == 13u32 { vim_feed_code(mut s, VK_ENTER.to_u32()) }
+            else if ch == 8u32 { vim_feed_code(mut s, VK_BACK.to_u32()) }
+            else if ch == 32u32 { vim_feed_code(mut s, VK_SPACE.to_u32()) }
+            else { vim_feed_code(mut s, ch) }
+        }
+        steps += 1u64
+    }
+    if i < s.docs.len() { reveal(mut s) }
+}
+
+/// Run macro playback in `perform` for up to `MACRO_SLICE_NS` (8 ms).
+/// Stops immediately whenever an async `s.request` is queued so saves/clipboard stay ordered.
+fn vim_macro_step(mut s: State) needs { std.sys.Clock } {
+    if !s.vim.macro_running { return }
+    let t0 = std.sys.Clock.now()
+    while s.vim.macro_running && s.request == .Nothing {
+        vim_macro_run_steps(mut s, 64u64)
+        if std.sys.Clock.now() - t0 >= MACRO_SLICE_NS { break }
     }
 }

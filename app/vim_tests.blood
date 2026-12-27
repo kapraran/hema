@@ -115,3 +115,89 @@ test "app vim tab switch during Insert ends session safely" {
     vim_settle(mut s)
     assert(s.vim.mode == .Normal)
 }
+
+test "app vim named append numbered and small delete registers" {
+    let s = vim_test_state("one\ntwo\nthree\nfour")
+    // Named register "a and append "A
+    update(mut s, .Typed("\"ayw"))
+    assert(load_reg(s.vim, 'a').text == "one")
+    update(mut s, .Typed("j\"Ayw"))
+    assert(load_reg(s.vim, 'a').text == "onetwo")
+    // Numbered register ring buffer for linewise deletes
+    update(mut s, .Typed("ggdd"))
+    assert(load_reg(s.vim, '1').text == "one\n")
+    update(mut s, .Typed("dd"))
+    assert(load_reg(s.vim, '1').text == "two\n")
+    assert(load_reg(s.vim, '2').text == "one\n")
+    // Small delete register `-`
+    update(mut s, .Typed("x"))
+    assert(load_reg(s.vim, '-').text == "t")
+}
+
+test "app vim macro record replay and repeat @@" {
+    let s = vim_test_state("a\nb\nc")
+    update(mut s, .Typed("qaA!"))
+    assert(s.vim.rec_reg == 'a')
+    update(mut s, .Key(.Escape, ui.Mods {}))
+    update(mut s, .Typed("jq"))
+    assert(s.vim.rec_reg == 0u8)
+    assert(s.docs[0u64].text == "a!\nb\nc")
+    update(mut s, .Typed("@a"))
+    while s.vim.macro_running { vim_macro_run_steps(mut s, 64u64) }
+    assert(s.docs[0u64].text == "a!\nb!\nc")
+    update(mut s, .Typed("@@"))
+    while s.vim.macro_running { vim_macro_run_steps(mut s, 64u64) }
+    assert(s.docs[0u64].text == "a!\nb!\nc!")
+}
+
+test "app vim marks shift across edits" {
+    let s = vim_test_state("alpha\nbeta\ngamma")
+    update(mut s, .Typed("jjma"))
+    let orig = doc_get_mark(s.docs[0u64], 'a')
+    assert(orig is .Some(p) && p == 11u64)
+    update(mut s, .Typed("ggOzero"))
+    update(mut s, .Key(.Escape, ui.Mods {}))
+    update(mut s, .Typed("`a"))
+    assert(line_of(s.docs[0u64], s.docs[0u64].caret) == 3u64)
+}
+
+test "app vim visual block delete replace I A and $A" {
+    let s = vim_test_state("ab\ncde\nf")
+    let cmd = ui.Mods { cmd: true }
+    // Visual block I (skips short line 'f')
+    update(mut s, .Typed("l"))
+    update(mut s, .Key(ui.KeyIn.Char { ch: 118u32 }, cmd))
+    assert(s.vim.mode == .Block)
+    update(mut s, .Typed("jjI>"))
+    update(mut s, .Key(.Escape, ui.Mods {}))
+    assert(s.docs[0u64].text == "a>b\nc>de\nf")
+
+    // Visual block across 3 lines with $A
+    let s2 = vim_test_state("one\ntwo\nthree")
+    update(mut s2, .Key(ui.KeyIn.Char { ch: 118u32 }, cmd))
+    update(mut s2, .Typed("jj$$A;"))
+    update(mut s2, .Key(.Escape, ui.Mods {}))
+    assert(s2.docs[0u64].text == "one;\ntwo;\nthree;")
+
+    // Visual block delete
+    let s3 = vim_test_state("1234\n5678\n90ab")
+    update(mut s3, .Key(ui.KeyIn.Char { ch: 118u32 }, cmd))
+    update(mut s3, .Typed("jld"))
+    assert(s3.docs[0u64].text == "34\n78\n90ab")
+
+    // Visual block replace char
+    let s4 = vim_test_state("aaa\nbbb")
+    update(mut s4, .Key(ui.KeyIn.Char { ch: 118u32 }, cmd))
+    update(mut s4, .Typed("jlrx"))
+    assert(s4.docs[0u64].text == "xxa\nxxb")
+}
+
+test "app vim Ctrl+A and Ctrl+X bump numbers" {
+    let s = vim_test_state("count = 9")
+    let cmd = ui.Mods { cmd: true }
+    update(mut s, .Key(ui.KeyIn.Char { ch: 97u32 }, cmd))
+    assert(s.docs[0u64].text == "count = 10")
+    update(mut s, .Typed("3"))
+    update(mut s, .Key(ui.KeyIn.Char { ch: 120u32 }, cmd))
+    assert(s.docs[0u64].text == "count = 7")
+}

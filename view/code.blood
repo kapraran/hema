@@ -307,12 +307,32 @@ fn paint_code_pane(mut v: ui.View<Msg>, s: State, n: u64, top: f32, view_left: u
         }
         if active {
             if s.settings.vim && is_visual(s.vim) {
-                let vr = visual_range(s.docs[n], s.vim.mode, s.docs[n].anchor, caret)
-                if s.vim.mode == .Rows {
+                if s.vim.mode == .Block {
+                    let bb = block_bounds(s.docs[n], s.docs[n].anchor, caret)
+                    if row.line >= bb[0u64] && row.line <= bb[1u64] {
+                        let col_lo = bb[2u64]
+                        let col_hi = bb[3u64]
+                        if s.vim.block_to_end {
+                            let sp = block_line_span(s.docs[n], row.line, col_lo, col_hi, true)
+                            if sp[1u64] > sp[0u64] {
+                                let x0 = gut + (if col_lo > left { col_lo - left } else { 0u64 }).to_f32() * cw
+                                let end_col = column(s.docs[n].text, a, sp[1u64], s.docs[n].tab)
+                                let x1 = gut + (if end_col > left { end_col - left } else { 0u64 }).to_f32() * cw
+                                if x1 > x0 { fill(mut v, x0, y, x1 - x0, lh, ink(th.sel)) }
+                            }
+                        } else if col_hi >= left {
+                            let c0 = std.num.max(col_lo, left)
+                            let x0 = gut + (c0 - left).to_f32() * cw
+                            let w_b = (col_hi - c0 + 1u64).to_f32() * cw
+                            fill(mut v, x0, y, w_b, lh, ink(th.sel))
+                        }
+                    }
+                } else if s.vim.mode == .Rows {
                     let la = line_of(s.docs[n], std.num.min(s.docs[n].anchor, caret))
                     let lc = line_of(s.docs[n], std.num.max(s.docs[n].anchor, caret))
                     if row.line >= la && row.line <= lc { fill(mut v, gut, y, std.f32.max(wide - gut, 0.0), lh, ink(th.sel)) }
                 } else {
+                    let vr = visual_range(s.docs[n], s.vim.mode, s.docs[n].anchor, caret)
                     paint_selection(mut v, s, n, gut, cw, a, row, left, y, vr[0u64], vr[1u64])
                 }
             } else {
@@ -341,8 +361,13 @@ fn paint_code_pane(mut v: ui.View<Msg>, s: State, n: u64, top: f32, view_left: u
                 else if gm == GIT_DELETED { fill(mut v, 2.0, y + lh - 2.0, 7.0, 2.0, ink(th.removed)) }
             }
             if show_nums {
-                let wide_d = digits(row.line + 1u64).to_f32() * cw
-                code_put(mut v, s, "${row.line + 1u64}", number_right - wide_d, y + 1.0, wide_d + 10.0, if active && row.line == caret_line { ink(th.fg) } else { number_ink }, ui.FACE_MONO)
+                let num = if s.settings.relative_numbers && active && row.line != caret_line {
+                    if row.line > caret_line { row.line - caret_line } else { caret_line - row.line }
+                } else {
+                    row.line + 1u64
+                }
+                let wide_d = digits(num).to_f32() * cw
+                code_put(mut v, s, "${num}", number_right - wide_d, y + 1.0, wide_d + 10.0, if active && row.line == caret_line { ink(th.fg) } else { number_ink }, ui.FACE_MONO)
             }
             // What a click here folds away, or brings back.
             let shut = has_folds && !fold_at_start(s.docs[n], row.line).is_none()

@@ -87,6 +87,25 @@ fn right_press(mut s: State, window: u64) -> Option<[f32; 2]> needs { Win32 } {
     if pressed { pointer_at(s, window) } else { .None }
 }
 
+/// Poll the middle mouse button (wheel press) for vertical box selection.
+/// Returns 0 = idle, 1 = just pressed, 2 = held, 3 = just released.
+fn middle_event(mut s: State, window: u64, mut at: [f32; 2]) -> u8 needs { Win32 } {
+    // VK_MBUTTON = 0x04
+    let state = Win32.key_state(4i32)
+    let down = state < 0i16
+    let was = s.middle_down
+    s.middle_down = down
+    if down {
+        if pointer_at(s, window) is .Some(p) {
+            at[0u64] = p[0u64]
+            at[1u64] = p[1u64]
+            return if was { 2u8 } else { 1u8 }
+        }
+        return if was { 2u8 } else { 0u8 }
+    }
+    if was { 3u8 } else { 0u8 }
+}
+
 /// The pointer over this window, in its points; nothing while another one is in front.
 fn pointer_at(s: State, window: u64) -> Option<[f32; 2]> needs { Win32 } {
     if Win32.foreground() != window { return .None }

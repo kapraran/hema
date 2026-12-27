@@ -456,7 +456,8 @@ const GIT_FIRST: u64 = 85
 const SPLIT_DOWN: u64 = 106
 const CMD_ABOUT: u64 = 107
 const CMD_CHECK_UPDATES: u64 = 108
-const ACTION_COUNT: u64 = 110
+const CMD_REL_NUMBERS: u64 = 110
+const ACTION_COUNT: u64 = 111
 
 /// Entry `i` of the command palette: editor actions, then one per color scheme.
 fn command_name(i: u64) -> str {
@@ -571,6 +572,7 @@ fn command_name(i: u64) -> str {
         SPLIT_DOWN => "View: Split Down"
         CMD_ABOUT => "Help: About Hema"
         CMD_CHECK_UPDATES => "Help: Check for Updates"
+        CMD_REL_NUMBERS => "View: Toggle Relative Line Numbers"
         _ => "Git: Revert This Change"
     }
     copy_str(n)
@@ -698,6 +700,7 @@ fn run_command(mut s: State, k: u64) {
         105u64 => revert_change(mut s)
         CMD_ABOUT => open_about(mut s)
         CMD_CHECK_UPDATES => start_update_check(mut s)
+        CMD_REL_NUMBERS => toggle_relative_numbers(mut s)
         _ => git_do(mut s, GIT_CMDS[k - GIT_FIRST])
     }
 }

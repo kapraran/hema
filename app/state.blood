@@ -280,6 +280,9 @@ pub enum Msg {
     MenuPick(u64)
     /// The right button was pressed at this point of the window.
     RightClick(f32, f32)
+    /// Middle mouse button (wheel press): start or extend vertical box selection.
+    MiddleDown(f32, f32)
+    MiddleDrag(f32, f32)
     /// Click on an action button of an unopenable-file placeholder tab.
     UnopenedAction(u64)
     /// Click on the indentation, line ending or language in the status bar.
@@ -459,6 +462,7 @@ pub struct State {
     entries: Vec<str> = []
     /// The right button was down at the last look.
     right_down: bool = false
+    middle_down: bool = false
     /// The existing file Save As asked about; choosing it again replaces it.
     confirm: str = ""
     /// Recently closed file paths for Ctrl+Shift+T (newest last, capped at 32).

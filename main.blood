@@ -102,6 +102,7 @@ pub fn main() -> u8 {
         let lsp_starts = std.sync.Shared.new_mutex(move lsp_waiting)
         // Where the pointer was at the last check, and whether what it rests on was looked up.
         let mouse_at: [f32; 2] = [0.0, 0.0]
+        let mid_at: [f32; 2] = [-1.0, -1.0]
         let asked = true
         state.now_sec = unix_now_sec()
         scope {
@@ -182,6 +183,26 @@ pub fn main() -> u8 {
             }
             if inited && right_press(mut state, Dwm.hwnd(host)) is .Some(at) {
                 let _ = r.send(mut state, ui.app.MAIN, .RightClick(at[0u64], at[1u64]), |mut s, move msg, mut cmds| { update(mut s, move msg); perform(mut s, mut cmds, host) })
+            }
+            if inited {
+                let mp: [f32; 2] = [0.0, 0.0]
+                let me = middle_event(mut state, Dwm.hwnd(host), mut mp)
+                if me == 1u8 {
+                    mid_at = mp
+                    r.wake_now()
+                    let _ = r.send(mut state, ui.app.MAIN, .MiddleDown(mp[0u64], mp[1u64]), |mut s, move msg, mut cmds| { update(mut s, move msg); perform(mut s, mut cmds, host) })
+                } else if me == 2u8 {
+                    if state.box_drag { r.wake_now() }
+                    if state.box_drag && (mp[0u64] != mid_at[0u64] || mp[1u64] != mid_at[1u64]) {
+                        mid_at = mp
+                        let _ = r.send(mut state, ui.app.MAIN, .MiddleDrag(mp[0u64], mp[1u64]), |mut s, move msg, mut cmds| { update(mut s, move msg); perform(mut s, mut cmds, host) })
+                    }
+                } else if me == 3u8 {
+                    mid_at = [-1.0, -1.0]
+                    if state.box_drag {
+                        let _ = r.send(mut state, ui.app.MAIN, .Release, |mut s, move msg, mut cmds| { update(mut s, move msg); perform(mut s, mut cmds, host) })
+                    }
+                }
             }
             if state.terms.len() + live.len() > 0u64 && inited {
                 // Tabs that are gone: end their shells, off this thread.
@@ -358,6 +379,11 @@ pub fn main() -> u8 {
                         let _ = r.send(mut state, ui.app.MAIN, .Nudge, |mut s, move msg, mut cmds| { update(mut s, move msg); perform(mut s, mut cmds, host) })
                         q += 1u64
                     }
+                }
+                // Keep pumping time-sliced Vim macros without waiting for the 250 ms tick.
+                if state.vim.macro_running {
+                    r.wake_now()
+                    let _ = r.send(mut state, ui.app.MAIN, .Nudge, |mut s, move msg, mut cmds| { update(mut s, move msg); perform(mut s, mut cmds, host) })
                 }
                 // Saved as tabs change too: Windows shutting down never gets to the end of `main`.
                 let tabs_now = session_signature(state)

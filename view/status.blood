@@ -314,7 +314,8 @@ fn paint_status(mut v: ui.View<Msg>, s: State, width: f32, marks: [f32; 5], bran
         }
         else if editing && s.settings.vim {
             let pk = pending_keys(s.vim)
-            let keys = if pk.len() > 0u64 { "${mode_label(s.vim.mode)}  ${pk}" } else { copy_str(mode_label(s.vim.mode)) }
+            let rec = if s.vim.rec_reg != 0u8 { "  recording @${std.text.from_scalar((if s.vim.rec_reg >= 'A' && s.vim.rec_reg <= 'Z' { s.vim.rec_reg + 32u8 } else { s.vim.rec_reg }).to_u32())}" } else { copy_str("") }
+            let keys = if pk.len() > 0u64 { "${mode_label(s.vim.mode)}  ${pk}${rec}" } else { "${mode_label(s.vim.mode)}${rec}" }
             if s.note.len() > 0u64 { "${keys}     ${s.note}" } else { keys }
         }
         else { copy_str(s.note) }

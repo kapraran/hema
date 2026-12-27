@@ -12,6 +12,7 @@ pub struct Settings {
     pub side_wide: f32 = 230.0
     pub minimap: bool = true
     pub line_numbers: bool = true
+    pub relative_numbers: bool = false
     pub indent_guides: bool = true
     pub highlight_line: bool = true
     pub git_gutter: bool = true
@@ -67,6 +68,7 @@ const DIRTY_VIM: u64 = 512
 const DIRTY_GIT_BLAME: u64 = 1024
 const DIRTY_HIGHLIGHT_WORD: u64 = 2048
 const DIRTY_DIAGNOSTICS: u64 = 4096
+const DIRTY_RELATIVE_NUMBERS: u64 = 8192
 
 fn home_file(name: str) -> str needs { std.sys.Env } {
     if std.sys.Env.var("USERPROFILE") is .Some(home) { "${slashes(home)}/${name}" } else { copy_str(name) }
@@ -166,6 +168,7 @@ fn read_settings(text: str, mut out: Settings) -> str {
         set.side_wide = std.f32.round(std.num.clamp(c.f64_or("ui.sidebarWidth", SIDE_W.to_f64())?, SIDE_MIN.to_f64(), SIDE_MAX.to_f64()).to_f32())
         set.minimap = c.bool_or("ui.minimap", true)?
         set.line_numbers = c.bool_or("ui.lineNumbers", true)?
+        set.relative_numbers = c.bool_or("ui.relativeNumbers", false)?
         set.indent_guides = c.bool_or("ui.indentGuides", true)?
         set.highlight_line = c.bool_or("ui.highlightLine", true)?
         set.git_gutter = c.bool_or("ui.gitGutter", true)?
@@ -378,6 +381,11 @@ fn toggle_line_numbers(mut s: State) {
     s.dirty_settings = s.dirty_settings | DIRTY_LINE_NUMBERS
 }
 
+fn toggle_relative_numbers(mut s: State) {
+    s.settings.relative_numbers = !s.settings.relative_numbers
+    s.dirty_settings = s.dirty_settings | DIRTY_RELATIVE_NUMBERS
+}
+
 fn toggle_indent_guides(mut s: State) {
     s.settings.indent_guides = !s.settings.indent_guides
     s.dirty_settings = s.dirty_settings | DIRTY_INDENT_GUIDES
@@ -479,6 +487,7 @@ fn settings_text(s: State) -> str {
   \"ui.sidebarWidth\": ${fmt_f32(s.side_wide)},
   \"ui.minimap\": ${s.map},
   \"ui.lineNumbers\": ${s.settings.line_numbers},
+  \"ui.relativeNumbers\": ${s.settings.relative_numbers},
   \"ui.indentGuides\": ${s.settings.indent_guides},
   \"ui.highlightLine\": ${s.settings.highlight_line},
   \"ui.gitGutter\": ${s.settings.git_gutter},
@@ -588,6 +597,9 @@ fn save_dirty_settings(mut s: State) needs { std.sys.Fs, std.sys.Env } {
             }
             if cur.len() > 0u64 && (mask & DIRTY_LINE_NUMBERS) != 0u64 {
                 cur = patch_setting(cur, "ui.lineNumbers", if s.settings.line_numbers { "true" } else { "false" })
+            }
+            if cur.len() > 0u64 && (mask & DIRTY_RELATIVE_NUMBERS) != 0u64 {
+                cur = patch_setting(cur, "ui.relativeNumbers", if s.settings.relative_numbers { "true" } else { "false" })
             }
             if cur.len() > 0u64 && (mask & DIRTY_INDENT_GUIDES) != 0u64 {
                 cur = patch_setting(cur, "ui.indentGuides", if s.settings.indent_guides { "true" } else { "false" })

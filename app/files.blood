@@ -719,6 +719,8 @@ fn perform(mut s: State, mut cmds: ui.Cmds<Msg>, host: u64) needs { std.sys.Fs, 
             else { s.untitled_stuck = true; s.armed = ARMED_QUIT }
         }
     }
+    // Continue any active Vim macro slice (stops immediately if another request was queued).
+    if s.vim.macro_running && s.request == .Nothing { vim_macro_step(mut s) }
     load_pics(mut s)
     flush_images(mut s, host)
     flush_mark(mut s, host)

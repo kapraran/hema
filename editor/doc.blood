@@ -49,6 +49,12 @@ const DIFF_CHG: u8 = 3
     b1: u64 = 0
 }
 
+/// A Vim mark stored on a document so `apply` shifts it with edits.
+@derive(Copy, Eq) pub struct Mark {
+    ch: u8 = 0
+    at: u64 = 0
+}
+
 pub struct Doc {
     path: str
     text: str
@@ -124,6 +130,8 @@ pub struct Doc {
     spans: Vec<TokSpan> = []
     /// Active code folds (sorted, non-overlapping).
     folds: Vec<Fold> = []
+    /// Vim marks (`a`..`z`), shifted automatically on every edit.
+    marks: Vec<Mark> = []
     /// Stable id for Vim Insert sessions (tab indices move when tabs are reordered or closed).
     vid: u64 = 0
     /// Which terminal this tab shows (`app/term`), 0 for a file. It has no text, only a title.
@@ -518,6 +526,7 @@ fn apply(mut d: Doc, at: u64, old_len: u64, ins: str) {
     d.lsp_dirty = true
     if !d.lsp_diags.is_empty() { shift_diags(mut d, l0, after - l0 - 1u64, added) }
     if !d.git_head.is_empty() { shift_marks(mut d, l0, after - l0 - 1u64, added) }
+    if !d.marks.is_empty() { shift_vim_marks(mut d.marks, at, old_len, ins.len()) }
 }
 
 /// An undoable replacement of `[a, b)` by `ins`.
