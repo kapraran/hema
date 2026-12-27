@@ -161,6 +161,7 @@ const ARMED_QUIT: u64 = 18446744073709551615
     /// A row of the Changes tab, and the word at its end that stages or unstages it.
     Change(u64)
     ChangeAct(u64)
+    ChangeDiscard(u64)
     /// A commit in the sidebar of a history tab.
     Past(u64)
     /// A button at the right of the status bar (`Bar`), or on the red bar.
@@ -302,6 +303,7 @@ pub enum Msg {
     CommitPick(u64)
     ChangePick(u64)
     ChangeActPick(u64)
+    ChangeDiscardPick(u64)
     PastPick(u64)
     BarPick(u64)
     GhostPick

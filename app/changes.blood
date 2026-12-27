@@ -13,11 +13,12 @@ const COMMIT_LINE: f32 = 18.0
 /// The strip of the box under the message, and the buttons in it.
 const COMMIT_BAR: f32 = 34.0
 const COMMIT_BTN: f32 = 26.0
-const COMMIT_GO_W: f32 = 132.0
 const COMMIT_WAYS_W: f32 = 28.0
 const CHANGE_FOOT: f32 = 44.0
-/// The end of a row that stages or unstages it.
-const CHANGE_ACT: f32 = 86.0
+/// Icon buttons at the end of a change row (Stage/Unstage, Discard).
+const CHANGE_BTN_W: f32 = 22.0
+const CHANGE_BTN_GAP: f32 = 2.0
+const CHANGE_BTN_PAD: f32 = 14.0
 const PAST_HEAD: f32 = 40.0
 const PAST_ROW: f32 = 52.0
 
@@ -113,7 +114,7 @@ fn side_zone(m: SideMap, x: f32, y: f32) -> Zone {
             if y >= end - COMMIT_BAR {
                 let ways = m.wide - 14.0 - COMMIT_WAYS_W
                 if x >= ways { return .Commit(GIT_WAYS) }
-                if x >= ways - 6.0 - COMMIT_GO_W && x < ways - 6.0 { return .Commit(GIT_GO) }
+                if x >= 14.0 && x < ways - 6.0 { return .Commit(GIT_GO) }
             }
             return .Commit(GIT_BOX)
         }
@@ -126,7 +127,10 @@ fn side_zone(m: SideMap, x: f32, y: f32) -> Zone {
     if row >= m.rows { return .Nowhere }
     if m.view == .Past { return .Past(row) }
     if m.view == .Found { return .Found(row) }
-    if x >= m.wide - CHANGE_ACT { .ChangeAct(row) } else { .Change(row) }
+    let act_left = m.wide - CHANGE_BTN_PAD - CHANGE_BTN_W
+    if x >= act_left && x < m.wide - CHANGE_BTN_PAD { .ChangeAct(row) }
+    else if x >= act_left - CHANGE_BTN_GAP - CHANGE_BTN_W && x < act_left - CHANGE_BTN_GAP { .ChangeDiscard(row) }
+    else { .Change(row) }
 }
 
 // ---- the changes ------------------------------------------------------------
@@ -321,6 +325,15 @@ fn press_act(mut s: State, k: u64) {
         .Head(1u64) => git_do(mut s, .StageAll)
         .Staged(_) => queue_action(mut s, "unstage", path, "", "Unstaging…")
         .Loose(_) => stage_file(mut s, path)
+        _ => press_change(mut s, k)
+    }
+}
+
+fn press_discard(mut s: State, k: u64) {
+    if k >= s.git_rows.len() { return }
+    s.commit_on = false
+    match s.git_rows[k] {
+        .Loose(f) => ask_discard(mut s, copy_str(s.git.loose[f].path))
         _ => press_change(mut s, k)
     }
 }

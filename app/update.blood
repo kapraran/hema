@@ -7,7 +7,7 @@ fn cursor_for(z: Zone) -> ui.PointerCursor {
     match z {
         .Code => ui.PointerCursor.Text
         .Gutter | .Tab(_, _) | .TabClose(_, _) | .More(_) | .Side(_) | .Row | .Title(_) | .Folder | .SideToggle | .Flag(_) | .Hello(_) | .Unopened(_) | .Status(_) | .Branch | .Lsp
-            | .Ghost | .Mark | .Bar(_) | .SideTabs(_) | .HuntBox | .Found(_) | .Change(_) | .ChangeAct(_) | .Past(_) => ui.PointerCursor.Pointer
+            | .Ghost | .Mark | .Bar(_) | .SideTabs(_) | .HuntBox | .Found(_) | .Change(_) | .ChangeAct(_) | .ChangeDiscard(_) | .Past(_) => ui.PointerCursor.Pointer
         .Commit(k) => if k == GIT_BOX { ui.PointerCursor.Text } else { ui.PointerCursor.Pointer }
         .Diff(_, _) => ui.PointerCursor.Pointer
         .Card(k) => if k == NONE { ui.PointerCursor.Default } else { ui.PointerCursor.Pointer }
@@ -51,7 +51,7 @@ fn right_click(mut s: State, x: f32, y: f32) {
         let zone = side_zone(map, x, y - top)
         if map.view != .Files {
             // Only the changed files have a menu: a head or a stash has its own buttons.
-            let k = match zone { .Change(k) | .ChangeAct(k) => k, _ => NONE }
+            let k = match zone { .Change(k) | .ChangeAct(k) | .ChangeDiscard(k) => k, _ => NONE }
             let path = change_path(s, k)
             if path.len() == 0u64 { close_menu(mut s); return }
             open_menu(mut s, .Change, x, y)
@@ -511,6 +511,7 @@ pub fn update(mut s: State, move msg: Msg) {
         .CommitPick(k) => { s.refocus = true; close_palette(mut s); press_commit(mut s, k) }
         .ChangePick(k) => { s.refocus = true; close_palette(mut s); press_change(mut s, k) }
         .ChangeActPick(k) => { s.refocus = true; close_palette(mut s); press_act(mut s, k) }
+        .ChangeDiscardPick(k) => { s.refocus = true; close_palette(mut s); press_discard(mut s, k) }
         .PastPick(k) => { s.refocus = true; close_palette(mut s); pick_past(mut s, k) }
         .BarPick(k) => { s.refocus = true; press_bar(mut s, k) }
         .GhostPick => {

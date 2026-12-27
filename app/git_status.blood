@@ -182,7 +182,7 @@ fn run_git_all(sets: Vec<Vec<str>>) -> Vec<str> needs { std.sys.Process } {
 /// again nothing is read. The locks are left alone, so asking never touches the index.
 fn git_status_job(print: u64, mut out: GitDone) needs { std.sys.Process } {
     let got = run_git_all([
-        ["--no-optional-locks", "status", "--porcelain=v2", "--branch", "-z"]
+        ["--no-optional-locks", "status", "--porcelain=v2", "--branch", "-z", "-uall"]
         ["--no-optional-locks", "diff", "--numstat", "-z"]
         ["--no-optional-locks", "diff", "--cached", "--numstat", "-z"]
         ["stash", "list", "--format=%gd%x09%cr%x09%gs"]

@@ -32,6 +32,9 @@ const GLYPH_STYLE: str = "\u{E790}"
 const GLYPH_LOCK: str = "\u{E72E}"
 const GLYPH_SEARCH: str = "\u{E721}"
 const GLYPH_FOLDER: str = "\u{E8B7}"
+const GLYPH_ADD: str = "\u{E710}"
+const GLYPH_MINUS: str = "\u{E738}"
+const GLYPH_UNDO: str = "\u{E7A7}"
 
 fn ink(rgb: u32) -> ui.Color { ui.Color.from_rgb(rgb, 1.0) }
 fn tint(rgb: u32, alpha: f32) -> ui.Color { ui.Color.from_rgb(rgb, alpha) }

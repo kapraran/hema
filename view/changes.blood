@@ -42,6 +42,13 @@ fn change_badge_color(th: Theme, kind: u8) -> u32 {
     else { th.number }
 }
 
+/// A small square icon button in the Changes sidebar.
+fn change_icon_btn(mut v: ui.View<Msg>, th: Theme, icon: str, x: f32, y: f32, hover: bool, danger: bool) {
+    if hover { round_fill(mut v, x, y + 3.0, CHANGE_BTN_W, SIDE_ROW - 6.0, 4.0, ink(raised(th))) }
+    let color = if hover && danger { th.removed } else if hover { th.fg } else { dimmed(th) }
+    label_mid(mut v, icon, x, y, CHANGE_BTN_W, SIDE_ROW, ink(color), glyph(11.0))
+}
+
 fn paint_changes(mut v: ui.View<Msg>, s: State, height: f32) {
     let th = theme(s.theme)
     let side = side_w(s)
@@ -49,28 +56,39 @@ fn paint_changes(mut v: ui.View<Msg>, s: State, height: f32) {
     let shown = copy_str(s.docs[s.cur].diff_path)
     let shown_staged = s.docs[s.cur].view_mode == .Diff && s.docs[s.cur].diff_of == .Staged
     let head = change_head(s)
+    let head_font = ui.Font.sized(11.5, FACE_SANS_BOLD)
+    let count_font = ui.Font.sized(10.5, FACE_SANS_BOLD)
     let k = (s.change_top / SIDE_ROW).to_u64()
     while k < s.git_rows.len() {
         let y = head + k.to_f32() * SIDE_ROW - s.change_top
         if y > height - CHANGE_FOOT { break }
-        let over = s.zone == .Change(k) || s.zone == .ChangeAct(k)
+        let over = s.zone == .Change(k) || s.zone == .ChangeAct(k) || s.zone == .ChangeDiscard(k)
         match s.git_rows[k] {
             .Head(g) => {
-                let name = if g == 0u64 { "Staged  ${s.git.staged.len()}" }
-                    else if g == 1u64 { "Not staged  ${s.git.loose.len()}" }
-                    else { "Stashes  ${s.stashes.len()}" }
-                label(mut v, name, 16.0, y, right - 90.0, SIDE_ROW, ink(dimmed(th)), sans())
+                let name = if g == 0u64 { "Staged" } else if g == 1u64 { "Not staged" } else { "Stashes" }
+                let count = if g == 0u64 { s.git.staged.len() } else if g == 1u64 { s.git.loose.len() } else { s.stashes.len() }
+                let stripe = if g == 0u64 { th.added } else if g == 1u64 { th.number } else { faint(th) }
+                round_fill(mut v, 8.0, y + 2.0, side - 16.0, SIDE_ROW - 4.0, 5.0, ink(mix(th.side, th.fg, 16u32)))
+                round_fill(mut v, 12.0, y + 7.0, 2.5, SIDE_ROW - 14.0, 1.5, ink(stripe))
+                let tw = v.measure_text(name, head_font)
+                label(mut v, name, 20.0, y, tw + 4.0, SIDE_ROW, ink(soft(th)), head_font)
+                let ct = "${count}"
+                let cw = std.f32.max(v.measure_text(ct, count_font) + 10.0, 18.0)
+                round_fill(mut v, 20.0 + tw + 6.0, y + 5.0, cw, SIDE_ROW - 10.0, 4.0, ink(mix(th.side, th.fg, 28u32)))
+                label_mid(mut v, ct, 20.0 + tw + 6.0, y + 5.0, cw, SIDE_ROW - 10.0, ink(dimmed(th)), count_font)
+                let bx = side - CHANGE_BTN_PAD - CHANGE_BTN_W
                 if g == 0u64 {
-                    label_end(mut v, "Unstage all", right - 82.0, y, 82.0, SIDE_ROW, ink(if s.zone == .ChangeAct(k) { th.fg } else { soft(th) }), sans())
+                    change_icon_btn(mut v, th, GLYPH_MINUS, bx, y, s.zone == .ChangeAct(k), false)
                 } else if g == 1u64 {
-                    label_end(mut v, "Stage all", right - 80.0, y, 80.0, SIDE_ROW, ink(if s.zone == .ChangeAct(k) { th.fg } else { soft(th) }), sans())
+                    change_icon_btn(mut v, th, GLYPH_ADD, bx, y, s.zone == .ChangeAct(k), false)
                 }
             }
-            .Staged(f) => paint_changed(mut v, s, th, s.git.staged[f], k, y, side, over, s.git.staged[f].path == shown && shown_staged)
-            .Loose(f) => paint_changed(mut v, s, th, s.git.loose[f], k, y, side, over, s.git.loose[f].path == shown && !shown_staged)
+            .Staged(f) => paint_changed(mut v, s, th, s.git.staged[f], k, y, side, over, s.git.staged[f].path == shown && shown_staged, mix(th.side, th.added, 72u32), true)
+            .Loose(f) => paint_changed(mut v, s, th, s.git.loose[f], k, y, side, over, s.git.loose[f].path == shown && !shown_staged, mix(th.side, th.number, 72u32), false)
             .Kept(f) => {
                 if over { round_fill(mut v, 8.0, y + 1.0, side - 16.0, SIDE_ROW - 2.0, 6.0, ink(hovered(th))) }
-                label(mut v, stash_name(s.stashes[f]), 16.0, y, right - 24.0, SIDE_ROW, ink(if over { th.fg } else { soft(th) }), sans())
+                fill(mut v, 12.5, y, 1.5, SIDE_ROW, ink(seam(th)))
+                label(mut v, stash_name(s.stashes[f]), 22.0, y, right - 30.0, SIDE_ROW, ink(if over { th.fg } else { soft(th) }), sans())
             }
         }
         k += 1u64
@@ -134,28 +152,43 @@ fn paint_composer(mut v: ui.View<Msg>, s: State, th: Theme, side: f32) {
         a = e + 1u64
         y += COMMIT_LINE
     }
-    let by = COMMIT_Y + tall - COMMIT_BAR + 2.0
+    let by = COMMIT_Y + tall - COMMIT_BAR + 3.0
     // How long the summary line is, once it is longer than Git shows well.
     let first = std.bytes.find_byte(text, 0u64, n, 10u8)
-    if first > 50u64 { label(mut v, "${first}", 18.0, by, 40.0, COMMIT_BTN, ink(th.number), sans()) }
+    if first > 50u64 { label_end(mut v, "${first}", side - 44.0, COMMIT_Y + 6.0, 28.0, COMMIT_LINE, ink(th.number), sans()) }
+    let has_msg = s.commit_text.trim().len() > 0u64
     let can = s.git.count > 0u64 && s.git_busy.len() == 0u64
     let ways = side - 14.0 - COMMIT_WAYS_W
-    let go = ways - 6.0 - COMMIT_GO_W
+    let go: f32 = 14.0
+    let go_w = std.f32.max(ways - 6.0 - go, 40.0)
     let lit = s.zone == .Commit(GIT_GO)
-    round_fill(mut v, go, by, COMMIT_GO_W, COMMIT_BTN, 5.0, ink(if !can { raised(th) } else if lit { mix(th.fg, th.bg, 30u32) } else { th.fg }))
-    label_mid(mut v, commit_label(s), go, by, COMMIT_GO_W, COMMIT_BTN, ink(if can { th.bg } else { faint(th) }), sans())
+    let btn_fill = if !can { hovered(th) }
+        else if has_msg { mix(th.bg, th.accent, if lit { 76u32 } else { 52u32 }) }
+        else if lit { mix(th.side, th.fg, 40u32) }
+        else { raised(th) }
+    let btn_edge = if can && has_msg { mix(th.bg, th.accent, if lit { 140u32 } else { 100u32 }) } else { btn_fill }
+    let btn_ink = if !can { faint(th) } else if has_msg { th.fg } else { soft(th) }
+    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(go, by, go_w, COMMIT_BTN), fill: ink(btn_fill), radius: 5.0, border_w: 1.0, border_color: ink(btn_edge) })
+    label_mid(mut v, commit_label(s), go, by, go_w, COMMIT_BTN, ink(btn_ink), sans())
     side_button(mut v, th, "▾", ways, by, COMMIT_WAYS_W, COMMIT_BTN, s.zone == .Commit(GIT_WAYS), s.git_busy.len() == 0u64)
 }
 
-fn paint_changed(mut v: ui.View<Msg>, s: State, th: Theme, f: ChangedFile, k: u64, y: f32, side: f32, over: bool, on: bool) {
+fn paint_changed(mut v: ui.View<Msg>, s: State, th: Theme, f: ChangedFile, k: u64, y: f32, side: f32, over: bool, on: bool, guide: u32, staged: bool) {
     let right = side - 16.0
     if on || over { round_fill(mut v, 8.0, y + 1.0, side - 16.0, SIDE_ROW - 2.0, 6.0, ink(if on { raised(th) } else { hovered(th) })) }
+    fill(mut v, 12.5, y, 1.5, SIDE_ROW, ink(guide))
     let end = right
     if over {
-        let act = change_act(s, k)
-        let aw = v.measure_text(act, sans())
-        label_end(mut v, act, right - 70.0, y, 70.0, SIDE_ROW, ink(if s.zone == .ChangeAct(k) { th.fg } else { soft(th) }), sans())
-        end = right - aw - 6.0
+        let bx = side - CHANGE_BTN_PAD - CHANGE_BTN_W
+        if staged {
+            change_icon_btn(mut v, th, GLYPH_MINUS, bx, y, s.zone == .ChangeAct(k), false)
+            end = bx - 6.0
+        } else {
+            let dx = bx - CHANGE_BTN_GAP - CHANGE_BTN_W
+            change_icon_btn(mut v, th, GLYPH_UNDO, dx, y, s.zone == .ChangeDiscard(k), true)
+            change_icon_btn(mut v, th, GLYPH_ADD, bx, y, s.zone == .ChangeAct(k), false)
+            end = dx - 6.0
+        }
     } else {
         // Right-aligned color-coded Git status letter (`M`, `A`, `D`, `R`, `C`, `U`).
         let badge = change_badge(f.kind)
@@ -179,13 +212,13 @@ fn paint_changed(mut v: ui.View<Msg>, s: State, th: Theme, f: ChangedFile, k: u6
         }
     }
     let name = change_name(f.path)
-    let name_room = std.f32.max(end - 22.0, 20.0)
+    let name_room = std.f32.max(end - 28.0, 20.0)
     let name_w = v.measure_text(name, sans())
-    label(mut v, name, 16.0, y, name_room, SIDE_ROW, ink(if on || over { th.fg } else { soft(th) }), sans())
+    label(mut v, name, 22.0, y, name_room, SIDE_ROW, ink(if on || over { th.fg } else { soft(th) }), sans())
     // Show dimmed parent directory path when there is room so same-named files are distinct.
     let dir = change_dir(f.path)
     if dir.len() > 0u64 && name_w + 28.0 < name_room {
-        let dx = 16.0 + name_w + 8.0
+        let dx = 22.0 + name_w + 8.0
         label(mut v, dir, dx, y, std.f32.max(end - dx - 6.0, 10.0), SIDE_ROW, ink(faint(th)), sans())
     }
 }

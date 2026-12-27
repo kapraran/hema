@@ -156,6 +156,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                                 .Commit(k) => .Send(.CommitPick(k))
                                 .Change(k) => .Send(.ChangePick(k))
                                 .ChangeAct(k) => .Send(.ChangeActPick(k))
+                                .ChangeDiscard(k) => .Send(.ChangeDiscardPick(k))
                                 .Past(k) => .Send(.PastPick(k))
                                 .HuntBox => .Send(.HuntEdit)
                                 .Found(k) => .Send(.HuntPick(k))
