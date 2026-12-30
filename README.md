@@ -1,3 +1,5 @@
+[![BloodPkg](https://bloodpkg.org/badge/kapraran/hema.svg)](https://bloodpkg.org/pkg/kapraran/hema/)
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/logo-dark.png">
   <img src="docs/logo-light.png" alt="Hema: a white Greek alpha on crimson, and the name" height="72">
